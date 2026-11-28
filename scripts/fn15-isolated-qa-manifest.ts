@@ -7,7 +7,7 @@ const sources = [
   { name: '0001_projects_access.sql', byteLength: 7372, sha256: '353D28D657794D47B84DB0C8A4D9481C8EBC9BF73278614578C6CF5CFD4C3643', ledgerId: '0001_projects_access' },
   { name: '0017_execution_authority.sql', byteLength: 54901, sha256: '40C8666FE6FB8F9D1D027D9F15D03E8A71F2B608887343E9A92B49C72220B1F3' },
   { name: '0025_result_submissions.sql', byteLength: 21367, sha256: '426EC20615003F0FEF5F87F175A7E11F425DA51DBC952F1530C292821932325A' },
-  { name: '0041_control_handoff_source.sql.pending', byteLength: 21780, sha256: 'C6BD081FC7A70F8EAA68AC673CCE6F8E41549D98F2C3E5BB3C22833874B0E522', ledgerId: '0041_control_handoff_source' },
+  { name: '0041_control_handoff_source.sql.pending', byteLength: 21478, sha256: '6D4FF443936004655C6EB4BBC478FCE55C87F763074A0570DF303526FD5C7EC3', ledgerId: '0041_control_handoff_source' },
 ] as const;
 
 const helpers = [
