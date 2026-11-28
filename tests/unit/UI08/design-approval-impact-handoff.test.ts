@@ -85,7 +85,9 @@ async function mount(initial=sourceRoute,mode:'OK'|'CROSS'|'OVERFLOW'='OK'){
  const flush=async()=>ui.React.act(async()=>{await new Promise(resolve=>setImmediate(resolve));});
  const until=async(condition:()=>boolean)=>{const end=Date.now()+2000;while(!condition()&&Date.now()<end)await flush();assert(condition(),container.textContent);};
  const click=async(label:string)=>{const node=button(label);assert(node&&!node.disabled,label);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0,bubbles:true}));};
- const announceRoute=async()=>ui.React.act(async()=>{for(const listener of events.get('hashchange')??[])listener();});
+ // 실제 브라우저처럼 직전 주소와 새 주소를 담은 hashchange 이벤트를 전달한다.
+ let announcedHash=location.hash;
+ const announceRoute=async()=>ui.React.act(async()=>{const event={type:'hashchange',oldURL:location.origin+'/'+announcedHash,newURL:location.origin+'/'+location.hash};announcedHash=location.hash;for(const listener of events.get('hashchange')??[])listener(event);});
  const go=async(hash:string)=>{location.hash=hash;await announceRoute();await flush();};
  await ui.React.act(async()=>root.render(ui.React.createElement(ui.App)));
  return{calls,page,changeRef,oldRef,latestImpactRef,container,nodes,button,click,until,go,announceRoute,flush,
