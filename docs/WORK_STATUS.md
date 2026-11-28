@@ -18,6 +18,14 @@
 최신 상세 근거: [작업 branch WORK_STATUS](https://github.com/sinsan-develop/Anvil/blob/codex/av3-settings-panel-keys/docs/WORK_STATUS.md), [WORK_CHECK](https://github.com/sinsan-develop/Anvil/blob/codex/av3-settings-panel-keys/docs/WORK_CHECK.md).
 <!-- CURRENT_WORK_ENTRY_END -->
 
+## 2026-11-29 Stage B / UI01 새로고침 실패 브라우저 시험 계약 갱신
+
+- **재개 요약:** Stage B / UI01(작업 중 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer(시험 1파일). 직전 PR #162(main `e7ea0fc8`) 병합·정리 완료.
+- **변경:** `tests/browser/UI01/projects.spec.ts` 135행 시험만. 새로고침 실패 뒤 열기 링크를 기대하던 낡은 단언(`1000da26a`)을 현재 잠금 계약(`d4d0d5157`, `ProjectsPage.tsx:15,19,22,26`, `FN01/project-list-results.test.ts:20`)에 맞춤: 재확인 안내 글자·"오래된 자료 · 현재 상태 미확인" 표시, 열기·인계 링크 0, 요청 ≥2, 빈 목록 문구 0 유지. 제품 코드 변경 0.
+- **검증:** typecheck exit0, UI01·FN01 단위 19/19, `git diff --check` exit0. Main 실제 Edge 실행: 임시 `vite preview` http://127.0.0.1:4173(정적 build, API는 spec의 route fixture)로 기존 단언은 143행 `toBeVisible` 실패, 갱신 후 해당 시험 1/1·UI01 spec 전체 14/14 PASS. 임시 설정 `D:\tmp\anvil-ui01-spec-qa`·preview 프로세스·dist 정리 후 잔여 0 확인.
+- **오류:** 임시 Playwright 설정 모듈 해석 실패 2회(외부 경로 import 원인) → import 없는 독립 설정으로 해소. 제품 무관, 동일 원인 3회 미도달.
+- **미검증:** 정식 served HTTPS(localhost:3830)·실제 API/DB·Network same-origin 운영 확인. 서비스 미기동·개발 CA 만료.
+
 ## 2026-11-29 Stage B / UI01 목록 도구줄·링크 버튼 경계 — 소스·합성 단위
 
 - **재개 요약:** Stage B / UI01(작업 중 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 소스 단위 완료·Main 검수 통과. 직전 UI00 PR #161(main `9e0c087f`) 병합·정리 완료, UI00 소스 범위 잔여 없음(실제 화면 검수만 환경 결정 대기).
