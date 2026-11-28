@@ -241,7 +241,9 @@ test('source build list는 기존 30행을 유지하고 한 reader 감독만 추
   const { createRequire } = await import('node:module');
   const require = createRequire(import.meta.url);
   const { SOURCE_FILES } = require('../../../apps/desktop/scripts/desktop-trust-key-host-build.cjs') as { SOURCE_FILES: string[] };
-  assert.equal(SOURCE_FILES.length, 31);
+  // IX02 custody/keeper slot source(e85b8bf14, 033ad87fa)가 이후 같은 목록에 각 1행씩 추가됐다.
+  assert.equal(SOURCE_FILES.length, 33);
+  for (const added of ['/NormalStartPreparationCustodySource.cs', '/NormalStartKeeperInstallationSlotSource.cs']) assert.equal(SOURCE_FILES.filter(p => p.endsWith(added)).length, 1);
   assert.equal(SOURCE_FILES.filter(p => p.endsWith('/NormalUnderstandingReadSupervisorSource.cs')).length, 1);
   assert.equal(new Set(SOURCE_FILES).size, SOURCE_FILES.length);
 });
