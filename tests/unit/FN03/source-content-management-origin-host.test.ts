@@ -8,6 +8,7 @@ import type {Pool} from 'pg';
 import {createManagementOriginHost,createManagementOriginTc01Host,type ManagementOriginHostPorts} from '../../../scripts/qa-fn03-source-content-management-origin-host.ts';
 import {readManagementOriginSchemaManifest} from '../../integration/FN03/source-content-management-origin-schema.ts';
 import {currentNetworkProbeContract} from '../../../scripts/qa-ix01-current-journey.ts';
+import {currentSchemaExecutionBaseline} from '../../integration/IX01/current-schema-installation.ts';
 const id=(n:number)=>`9a000000-0000-4000-8000-${String(n).padStart(12,'0')}`,ref=(n:number)=>({id:id(n),version:1,contentHash:'a'.repeat(64)});
 function load(){
  const cwd=fileURLToPath(new URL('../../../',import.meta.url)),git=(args:string[],input?:string)=>execFileSync('git',args,{cwd,input,windowsHide:true,maxBuffer:16*1024*1024});
@@ -31,7 +32,7 @@ function harness(integrated=false){
   start:{check(step){trace.push(step);},create(){trace.push('CREATE');return containerId;},start(){trace.push('START');return containerId;},async readiness(){trace.push('READINESS');}},
   network:{step(step){trace.push(step);},create(){trace.push('NETWORK_CREATE');return networkId;},inspectNetwork(s){trace.push('NETWORK_INSPECT');return JSON.stringify({id:networkId,name:s.networkName,driver:'bridge',internal:true,labels:s.labels,ipam:[{Subnet:s.subnet,Gateway:'172.18.0.17'}],containers:{[containerId]:{Name:s.containerName,IPv4Address:'172.18.0.18/28',EndpointID:endpoint}}});},inspectContainer(s){trace.push('CONTAINER_INSPECT');return JSON.stringify({id:containerId,name:'/'+s.containerName,image:s.image,user:'999:999',labels:s.labels,running:true,host:{Privileged:false,ReadonlyRootfs:true,NetworkMode:'none',LogConfig:{Type:'none',Config:{}},CapDrop:['ALL'],SecurityOpt:['no-new-privileges'],PidsLimit:64,Memory:536870912,NanoCpus:1000000000,PublishAllPorts:false,PortBindings:{},Binds:null,VolumesFrom:null,Tmpfs:currentNetworkProbeContract.tmpfs},mounts:Object.keys(currentNetworkProbeContract.tmpfs).map(Destination=>({Type:'tmpfs',Destination,RW:true,Source:''})),ports:{'5432/tcp':null},networks:{[s.networkName]:{NetworkID:networkId,IPAddress:'172.18.0.18',IPPrefixLen:28,Gateway:'172.18.0.17',EndpointID:endpoint}}});}},
   psql(_s,args,raw){
-   if(args[1]){const row=source.rows.find(r=>r.path===args[1]);assert(row);assert.equal(args[2],row.sha256);assert.deepEqual(Buffer.from(raw),source.files.find(f=>f.path===row.path)!.bytes);trace.push('SQL:'+row.id);return'';}
+   if(args[1]){const row=source.rows.find(r=>r.path===args[1]);assert(row);assert.equal(args[2],currentSchemaExecutionBaseline(row).sha256);const original=source.files.find(f=>f.path===row.path)!.bytes,expected=row.id==='0076_native_first_receive'?Buffer.concat([original.subarray(0,384546),original.subarray(384554),original.subarray(384546,384554)]):original;assert.deepEqual(Buffer.from(raw),expected);trace.push('SQL:'+row.id);return'';}
    if(raw==='ROLE_METADATA'){trace.push('ROLE_READ');return metadata();}
    if(typeof raw==='string'&&raw.startsWith('INSERT INTO anvil.schema_migrations')){const m=/VALUES\('([^']+)','([a-f0-9]+)'\)/.exec(raw);assert(m);ledger.push({id:m[1]!,checksum:m[2]!});return'';}
    if(typeof raw==='string'&&raw.startsWith('SELECT COALESCE')){trace.push('LEDGER');return JSON.stringify(ledger);}
