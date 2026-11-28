@@ -58,7 +58,7 @@ test('선택한 방법론을 프로젝트 전용으로 복사하며 늦은 조�
   await page.route('**/api/v1/forms', route => route.fulfill({ json: { items: [], observedAt: new Date().toISOString(), nextCursor: null, hasMore: false, baselineVersion: null } }));
   await page.route(`**/api/v1/methodologies/${ref.id}/versions/2`, async route => { await gate; await route.fulfill({ json: { ...summary, graph, confirmation: null, validation: { validForConfirmation: true, issues: [] }, runtimeReadiness: 'PROJECT_BINDINGS_REQUIRED' } }); });
   await page.route('**/api/v1/project-drafts', route => { writes.push(route.request().postDataJSON()); draft = { draftId: id, version: 1, step: 1, input }; return route.fulfill({ status: 201, json: draft }); });
-  await page.route('**/api/v1/project-drafts/' + id, route => { const body = route.request().postDataJSON(); writes.push(body); draft = { draftId: id, version: 2, step: 2, input: body.input }; return route.fulfill({ json: draft }); });
+  await page.route('**/api/v1/project-drafts/' + id, route => { if (route.request().method() === 'GET') return route.fulfill({ json: { ...draft, editable: true, consumedProjectId: null } }); const body = route.request().postDataJSON(); writes.push(body); draft = { draftId: id, version: 2, step: 2, input: body.input }; return route.fulfill({ json: draft }); });
   await page.goto('/#/projects/new'); await page.getByLabel('프로젝트 이름', { exact: true }).fill(input.name); await page.getByLabel('왜 만드는가', { exact: true }).fill(input.purpose); await page.getByLabel('기대 결과', { exact: true }).fill(input.desiredOutcome);
   await page.getByRole('button', { name: '중간 저장', exact: true }).click(); await expect(page.getByRole('status').last()).toContainText('초안 버전 1');
   await page.getByRole('button', { name: '방법론·자료로 다음', exact: true }).click();
@@ -102,10 +102,17 @@ test('저장한 목적에서 내 확정 방법론을 선택해 초안2단계에 
   expect(draft.input.methodologySelection).toEqual({ kind: 'CONFIRMED_REFERENCE', versionRef: ref });
   await page.reload();
   await expect(page.getByText('선택한 고정 방법론 · 버전 2', { exact: true })).toBeVisible();
-  // 승인된 최초 생성 연결 후에는 저장한 확정 선택에서만 활성화한다. 자동 생성0은 catch-all API로 검사한다.
-  await expect(page.getByRole('button', { name: '저장 초안으로 프로젝트 생성', exact: true })).toBeEnabled();
+  // 4단계 마법사(e5c5f9206): 생성은 저장한 확정 선택으로 마지막 '생성 전 확인' 단계에서만 활성화한다. 자동 생성0은 catch-all API로 검사한다.
+  const create = page.getByRole('button', { name: '저장 초안으로 프로젝트 생성', exact: true });
+  await expect(create).toBeDisabled();
+  await page.getByRole('button', { name: '총괄·환경으로 다음', exact: true }).click();
+  await page.getByRole('button', { name: '생성 전 확인으로 다음', exact: true }).click();
+  await expect(create).toBeEnabled();
+  for (const label of ['총괄·환경으로 이전', '방법론·자료로 이전', '목적·소스로 이전']) await page.getByRole('button', { name: label, exact: true }).click();
   await page.getByLabel('왜 만드는가', { exact: true }).fill('아직 저장하지 않은 목적 변경');
-  await expect(page.getByRole('button', { name: '저장 초안으로 프로젝트 생성', exact: true })).toBeDisabled();
+  // 미저장 변경은 생성을 잠그고 생성 단계로 다시 나아가지도 못한다.
+  await expect(create).toBeDisabled();
+  await expect(page.getByRole('button', { name: '방법론·자료로 다음', exact: true })).toBeDisabled();
   expect(writes).toHaveLength(2);
 });
 test('초안 화면 계약: 중간 저장/재조회는 최종 생성이나 Agent 실행이 아니며 새로고침 뒤 저장본이 유지된다', async ({ page }) => {
@@ -122,7 +129,7 @@ test('초안 화면 계약: 중간 저장/재조회는 최종 생성이나 Agent
   });
   await page.route('**/api/v1/project-drafts/' + id, route => route.fulfill({ json: { ...(draft as object), editable: true, consumedProjectId: null } }));
   await page.goto('/#/projects/new');
-  await expect(page.getByRole('heading', { name: '목적·소스', exact: true })).toBeVisible({ timeout: 1000 });
+  await expect(page.getByRole('group', { name: '목적·소스', exact: true })).toBeVisible({ timeout: 1000 });
   await page.getByLabel('프로젝트 이름', { exact: true }).fill(input.name);
   await page.getByLabel('왜 만드는가', { exact: true }).fill(input.purpose);
   await page.getByLabel('기대 결과', { exact: true }).fill(input.desiredOutcome);
@@ -141,6 +148,7 @@ test('초안 화면 계약: 응답 단절 뒤 같은 명령을 명시 재확인�
     if (commands.length === 1) return route.abort('failed');
     return route.fulfill({ status: 201, json: { draftId: id, version: 1, step: 1, input } });
   });
+  await page.route('**/api/v1/project-drafts/' + id, route => route.fulfill({ json: { draftId: id, version: 1, step: 1, input, editable: true, consumedProjectId: null } }));
   await page.goto('/#/projects/new');
   await page.getByLabel('프로젝트 이름', { exact: true }).fill(input.name, { timeout: 1000 });
   await page.getByLabel('왜 만드는가', { exact: true }).fill(input.purpose);

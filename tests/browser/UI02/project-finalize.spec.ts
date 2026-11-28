@@ -20,9 +20,14 @@ test('저장 초안 생성 결과 단절은 새 명령 없이 유지하고 같�
   await page.route('**/api/v1/project-drafts/' + id, route => route.fulfill({ json: { draftId: id, version: 2, step: 2, input, editable: true, consumedProjectId: null, methodologyState: null } }));
   await page.route('**/api/v1/projects', route => { calls.push(route.request().postDataJSON()); return calls.length === 1 ? route.abort('connectionreset') : route.fulfill({ status: 201, json: project }); });
   await page.goto('/?draftId=' + id + '#/projects/new');
+  // 4단계 마법사(e5c5f9206): 2단계로 저장된 초안은 생성 전 확인 단계까지 명시 이동한 뒤에만 생성한다.
+  await expect(page.getByRole('button', { name: '저장 초안으로 프로젝트 생성', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: '총괄·환경으로 다음', exact: true }).click();
+  await page.getByRole('button', { name: '생성 전 확인으로 다음', exact: true }).click();
   await page.getByRole('button', { name: '저장 초안으로 프로젝트 생성', exact: true }).click();
   await expect(page.getByRole('button', { name: '같은 생성 명령 결과 확인', exact: true })).toBeVisible();
-  await expect(page.getByLabel('왜 만드는가', { exact: true })).toHaveValue(input.purpose);
+  // 생성 전 확인 단계의 원입력 검토에 저장 목적이 그대로 남는다.
+  await expect(page.getByText(input.purpose, { exact: true })).toBeVisible();
   expect(calls).toHaveLength(1);
   await page.getByRole('button', { name: '같은 생성 명령 결과 확인', exact: true }).click();
   await expect(page.getByText('프로젝트 원본 생성 확인', { exact: true })).toBeVisible();
@@ -64,8 +69,13 @@ test('전용 초안은 사람의 항목별 검토와 별도 확정을 저장한 
   await page.getByLabel('초안 검토 종합 이유', { exact: true }).fill('합성 검토 판단');
   await page.getByRole('button', { name: '초안 내용 검토 기록', exact: true }).click();
   await expect(page.getByText('작성 기록자와 같은 사용자 · 독립 검수 아님', { exact: true })).toBeVisible();
+  // 검토만 기록된 전용 초안은 생성 전 확인 단계에서도 생성할 수 없다(4단계 마법사, e5c5f9206).
+  const toFinal = async () => { await page.getByRole('button', { name: '총괄·환경으로 다음', exact: true }).click(); await page.getByRole('button', { name: '생성 전 확인으로 다음', exact: true }).click(); };
+  await toFinal();
   await expect(page.getByRole('button', { name: '저장 초안으로 프로젝트 생성', exact: true })).toBeDisabled();
+  for (const label of ['총괄·환경으로 이전', '방법론·자료로 이전']) await page.getByRole('button', { name: label, exact: true }).click();
   await page.getByRole('button', { name: '이 초안 방법론 확정', exact: true }).click();
+  await toFinal();
   await expect(page.getByRole('button', { name: '저장 초안으로 프로젝트 생성', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: '저장 초안으로 프로젝트 생성', exact: true }).click();
   await expect(page.getByText('프로젝트 원본 생성 확인', { exact: true })).toBeVisible();
