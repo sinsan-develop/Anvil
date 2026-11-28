@@ -18,6 +18,15 @@
 최신 상세 근거: [작업 branch WORK_STATUS](https://github.com/sinsan-develop/Anvil/blob/codex/av3-settings-panel-keys/docs/WORK_STATUS.md), [WORK_CHECK](https://github.com/sinsan-develop/Anvil/blob/codex/av3-settings-panel-keys/docs/WORK_CHECK.md).
 <!-- CURRENT_WORK_ENTRY_END -->
 
+## 2026-11-29 Stage B / UI01 목록 도구줄·링크 버튼 경계 — 소스·합성 단위
+
+- **재개 요약:** Stage B / UI01(작업 중 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 소스 단위 완료·Main 검수 통과. 직전 UI00 PR #161(main `9e0c087f`) 병합·정리 완료, UI00 소스 범위 잔여 없음(실제 화면 검수만 환경 결정 대기).
+- **변경:** `apps/web/src/styles/app.css` `.project-toolbar input`·`.project-toolbar select`·`.button-link` border `var(--line)`→`#54799e`(2.27→4.10:1). `tests/unit/UI00/contrast.test.ts` 1건 추가. 영향: UI01 ProjectsPage 검색·새 프로젝트 링크, DocumentsPage 버전 입력, FormsCatalog 양식 선택.
+- **검증:** branch `codex/ui01-toolbar-contrast` 기준 `9e0c087f`. RED contrast 1실패(`.project-toolbar input 2.27`, exit1) Main 재현. GREEN UI00+UI01 단위 53/53·typecheck/build/`git diff --check` exit0. 오류 0회.
+- **UI01 카드 대응:** filters/stale/open/unauthorized 4항목은 FN01·UI01 단위(`project-list-results.test.ts:14-31`, `project-list-snapshot.test.ts:14-18`, `FN01/project-list.test.ts:6`)로 소스 범위 확인. 진행/완료 탭·상태 필터·단계/다음 행동/담당자는 API 응답 필드 부재로 계약 변경 없이는 구현 불가(화면은 "미확인" 표시).
+- **발견:** `tests/browser/UI01/projects.spec.ts:143`은 새로고침 실패 뒤 열기 링크를 기대하나 현재 소스(`ProjectsPage.tsx:15,22`, `d4d0d5157`)는 오류 시 링크를 잠근다. 브라우저 시험 갱신 필요 — 서비스 환경에서 실행 확인 전까지 미검증.
+- **미검증:** 렌더링 대비, UI01 브라우저 spec, 다른 QA 사용자 목록 제한(실제 DB), 200%·PC·모바일. 서비스 미기동·개발 CA 만료.
+
 ## 2026-11-29 Stage B / UI00 공통 입력 경계·select 초점 — 소스·합성 단위
 
 - **재개 요약:** Stage B / UI00(부분 구현 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 소스 단위 완료·Main 검수 통과. 직전 PR #160(main `74971b9c`) 병합·worktree/브랜치 정리 완료.
