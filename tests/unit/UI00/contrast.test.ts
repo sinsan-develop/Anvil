@@ -64,6 +64,14 @@ test('공통 입력 양식(.auth-form)의 입력·선택·여러 줄 입력 경�
       assert(ratio(value, bgColor) >= 3, `${selector} border ${value} / ${bg} ${bgColor} = ${ratio(value, bgColor).toFixed(2)}`);
 });
 
+test('공통 목록 도구줄 입력·선택과 링크 버튼 경계는 배경에 대해 3:1 이상이다', () => {
+  for (const selector of ['.project-toolbar input', '.project-toolbar select', '.button-link']) {
+    const value = lineColor(declaration(selector, 'border'));
+    for (const [bg, bgColor] of Object.entries(surfaces))
+      assert(ratio(value, bgColor) >= 3, `${selector} border ${value} / ${bg} ${bgColor} = ${ratio(value, bgColor).toFixed(2)}`);
+  }
+});
+
 test('공통 focus-visible 표시 규칙은 select도 같은 outline으로 포함한다', () => {
   const shared = rules.filter(r => r.selectors.includes('button:focus-visible') && r.declarations.has('outline'));
   assert.equal(shared.length, 1, '공통 focus-visible 규칙은 하나여야 합니다');
