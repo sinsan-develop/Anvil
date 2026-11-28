@@ -23,7 +23,7 @@ export function draftArtifactFixture(options: { empty?: boolean } = {}) {
     queries.push(sql); const rows = (v: any[]) => ({ rows: v, rowCount: v.length });
     if (sql === 'BEGIN') { assert(!active); active = true; snapshot = structuredClone(state); events.push('BEGIN'); return rows([]); }
     assert(active, '진짜 AccessRepository transaction 안에서만 DB double을 소비한다');
-    if (sql === 'COMMIT') { if (failCommit) { failCommit = false; throw Error('SYNTHETIC_COMMIT_LOST'); } active = false; snapshot = null; events.push('COMMIT'); return rows([]); }
+    if (sql === 'COMMIT') { if (failCommit) { failCommit = false; throw Error('SYNTHETIC_COMMIT_LOST'); } active = false; snapshot = null; events.push('COMMIT'); return { ...rows([]), command: 'COMMIT' }; }
     if (sql === 'ROLLBACK') { state = snapshot; active = false; snapshot = null; events.push('ROLLBACK'); return rows([]); }
     if (control.rejectNextCommitAfter && sql.includes(control.rejectNextCommitAfter)) { failCommit = true; control.rejectNextCommitAfter = ''; }
     if (sql.includes('FROM anvil.auth_sessions s JOIN anvil.users u')) { assert.equal(p[0], sha(token)); return rows([{ id: sessionId, uid: control.actor, client_id: control.client, server_owner: false, user_status: control.active ? 'ACTIVE' : 'DISABLED', credential_generation: 1, current_generation: 1, csrf_digest: sha(csrf), revoked_at: null, user_revoked_at: null, client_revoked_at: null, idle_expires_at: new Date(Date.now()+600000), absolute_expires_at: new Date(Date.now()+600000), reauth_until: null }]); }
