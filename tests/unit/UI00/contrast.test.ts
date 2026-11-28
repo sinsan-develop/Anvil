@@ -54,3 +54,19 @@ test('버튼·도움말 경계와 초점 표시는 배경에 대해 3:1 이상�
     for (const [bg, bgColor] of Object.entries(surfaces))
       assert(ratio(value, bgColor) >= 3, `${name} ${value} / ${bg} ${bgColor} = ${ratio(value, bgColor).toFixed(2)}`);
 });
+
+test('공통 입력 양식(.auth-form)의 입력·선택·여러 줄 입력 경계는 배경에 대해 3:1 이상이다', () => {
+  const fields = rules.flatMap(r => r.selectors.filter(s => /^\.auth-form\s.*\b(input|select|textarea)\b/.test(s) && r.declarations.has('border')).map(s => [s, lineColor(r.declarations.get('border')!)] as const));
+  for (const required of ['.auth-form input:not([type=checkbox])', '.auth-form textarea'])
+    assert(fields.some(([s]) => s === required), `${required} 경계 규칙이 필요합니다`);
+  for (const [selector, value] of fields)
+    for (const [bg, bgColor] of Object.entries(surfaces))
+      assert(ratio(value, bgColor) >= 3, `${selector} border ${value} / ${bg} ${bgColor} = ${ratio(value, bgColor).toFixed(2)}`);
+});
+
+test('공통 focus-visible 표시 규칙은 select도 같은 outline으로 포함한다', () => {
+  const shared = rules.filter(r => r.selectors.includes('button:focus-visible') && r.declarations.has('outline'));
+  assert.equal(shared.length, 1, '공통 focus-visible 규칙은 하나여야 합니다');
+  for (const selector of ['button:focus-visible', 'a:focus-visible', 'input:focus-visible', 'textarea:focus-visible', 'select:focus-visible', 'summary:focus-visible'])
+    assert(shared[0]!.selectors.includes(selector), `${selector}가 공통 focus-visible 규칙에 없습니다`);
+});
