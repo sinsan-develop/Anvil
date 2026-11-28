@@ -3,6 +3,7 @@ export const policyEditorOperations={
  CANDIDATE:[['registerConnection','도구 후보·별도 연결 정의 저장'],['readConnectionDefinition','연결 정의 고정 조회'],['saveEnvironment','환경 후보 저장'],['recordCapabilityReport','사람 능력보고 보관']],
  PROJECT_ENVIRONMENT:[['saveEnvironmentHostDeclaration','환경 host 선언 저장·개정'],['revokeEnvironmentHostDeclaration','환경 host 선언 신규 사용 회수'],['saveCommandProfileMetadata','명령 profile 저장·개정'],['revokeCommandProfileMetadata','명령 profile 신규 사용 회수'],['saveSecretReferenceMetadata','비밀 참조 metadata 저장·개정'],['revokeSecretReferenceMetadata','비밀 참조 metadata 신규 사용 회수'],['saveEnvironment','환경 구성 저장·개정'],['readEnvironmentHostDeclaration','환경 host 선언 목록·고정 조회'],['readCommandProfileMetadata','명령 profile 목록·고정 조회'],['readSecretReferenceMetadata','비밀 참조 metadata 목록·고정 조회'],['readEnvironmentVersion','환경 구성 목록·고정 조회']],
  PROJECT_MATERIAL:[
+  ['defineSourceContentPolicy','소스 내용 정책 관리 저장'],['readSourceContentPolicyManagementOrigin','소스 내용 정책 관리 출처 내부 조회'],
   ['recordNodeDecision','사람 판단 기록·정정'],['revokeNodeDecision','사람 판단 철회'],['readNodeDecisions','사람 판단 보호 조회'],
   ['saveProjectMembership','프로젝트 참여권한 저장'],['readProjectSetupCopy','선택한 도구·환경 사본 고정 조회'],
   ['exportProject','선택 문서 원본 1개 반출'],['uploadArtifact','원문 파일 보관'],['saveDocumentDraft','문서 초안 저장'],['recordContentReview','내용 검토 기록'],['confirmDocument','문서 확정'],
@@ -16,6 +17,8 @@ export const policyEditorOperations={
   ['registerExecutionStartOrigin','START 원자료 명시 저장'],['readExecutionStartOrigins','START 원자료 보호 조회·이력'],
   ['prepareNativeReceiveWindow','최초 수신 창 준비'],['offerNativeReceiveCommand','최초 수신 원명령 제안 저장'],['closeNativeReceiveWindow','최초 수신 창 닫기'],['readNativeChannelProfile','보호 수신 프로필 조회'],['readNativeReceiveWindow','최초 수신 창 조회'],['readNativeReceiveOffer','최초 수신 제안 원문 조회'],
   ['prepareAssignment','임무 초안 저장'],['reviewAssignmentContent','임무 내용 검토'],['confirmAssignment','임무 별도 확정'],['buildTaskContext','임무 맥락 구성'],
+  ['readNormalUnderstandingResponse','최초 이해 자료 탐색 요청 (AUTO 허용 시)'],
+  ['createTransferManifest','불변 인계본 저장'],['readTransferManifest','불변 인계본 고정 조회'],
   ['defineProjectRole','프로젝트 책임 역할 정의'],['bindResponsibleSession','책임 세션 예약'],['prepareExecution','실행 준비 기록'],['reviewUnderstanding','임무 이해 검토'],['createTransferPreparationRecord','인계 준비기록 저장'],['readTransferPreparationRecord','인계 준비기록 고정 조회'],['prepareNativeBoundary','실행 경계 준비 원명령 저장'],['readNativePreparationAuthority','실행 경계 준비 고정 조회']
  ],
  PROJECT_LIMITS:[['applyLimitPolicy','한도 정책 작성·개정'],['revokeLimitPolicy','한도 정책 회수']],

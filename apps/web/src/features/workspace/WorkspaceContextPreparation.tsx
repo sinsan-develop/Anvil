@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { documentControl, type DocumentSession } from '../design-trace/editor-api.ts';
 import type { PlanRef } from '../design-trace/work-plan-api.ts';
@@ -18,15 +18,24 @@ import {editContextPreparationBuffer} from './context-preparation-edit.ts';
 import type { ContextSourceSelection } from '../../../../server/modules/context/context-input.ts';
 
 const labels = { PURPOSE_REASON: '목적과 이유', RULES_SCOPE: '헌법과 범위', LATEST_INSTRUCTIONS: '최신 관련 지시', DECISIONS_REASON: '결정과 이유', CURRENT_POSITION: '현재 위치', ACTUAL_GAPS: '실제 공백', NEXT_ACTION: '다음 행동' };
-export function WorkspaceContextPreparation({ client, confirmed, session, buffer, onChange, owner, busy, run }: { client: ApiClient; confirmed: ConfirmedAssignmentView; session: DocumentSession; buffer: ContextPreparationBuffer | null; onChange: Dispatch<SetStateAction<ContextPreparationBuffer | null>>; owner: boolean; busy: boolean; run: (action: () => Promise<void>) => void }) {
+export interface OpenedContextSelection { ref: PlanRef; isCurrent: () => boolean }
+
+export function WorkspaceContextPreparation({ client, confirmed, session, buffer, onChange, owner, busy, run, onOpenedContext }: { client: ApiClient; confirmed: ConfirmedAssignmentView; session: DocumentSession; buffer: ContextPreparationBuffer | null; onChange: Dispatch<SetStateAction<ContextPreparationBuffer | null>>; owner: boolean; busy: boolean; run: (action: () => Promise<void>) => void; onOpenedContext?: (selection: OpenedContextSelection | null) => void }) {
  const live=useRef({client,session,transport:client.transport,confirmed:ordered(confirmed.ref),binding:buffer?.bindingId,epoch:0});
  if(live.current.client!==client||live.current.session!==session||live.current.transport!==client.transport||live.current.confirmed!==ordered(confirmed.ref)||live.current.binding!==buffer?.bindingId)live.current={client,session,transport:client.transport,confirmed:ordered(confirmed.ref),binding:buffer?.bindingId,epoch:live.current.epoch+1};
  const epoch=live.current.epoch,transport=client.transport;
  const alive = useRef(true), sequence = useRef(0); useEffect(() => { alive.current = true; return () => { alive.current = false; sequence.current++; }; }, []);
+ const routeEpoch=useRef(0),renderedRoute=useRef(typeof window==='undefined'?'':window.location.hash).current;
+ useEffect(()=>{
+  const routeChanged=()=>{routeEpoch.current++;};
+  window.addEventListener('hashchange',routeChanged);
+  return ()=>{window.removeEventListener('hashchange',routeChanged);routeEpoch.current++;};
+ },[]);
  const [original,setOriginal]=useState<{itemId:string;nonce:number;contextId:string;kind:ContextSourceSelection['kind']}|null>(null);
  const [selected, setSelected] = useState<keyof typeof labels>('PURPOSE_REASON');
  const [{ opened, page }, observe] = useReducer(contextObservation, { sequence: 0, opened: null, page: null });
- const begin = () => { const next = ++sequence.current; observe({ kind: 'BEGIN', sequence: next }); return next; };
+ const renderedSequence=sequence.current,renderedRouteEpoch=routeEpoch.current;
+ const begin = () => { const next = ++sequence.current; onOpenedContext?.(null); observe({ kind: 'BEGIN', sequence: next }); return next; };
  const current = (ticket: number) => alive.current && sequence.current === ticket && live.current.epoch===epoch && client.transport===transport;
  const bound = !buffer || buffer.projectId === confirmed.projectId && buffer.ownerUserId === session.user.id && buffer.ownerClientId === session.clientId;
  const sameTarget = !buffer || ordered(buffer.assignmentRef) === ordered(confirmed.ref);
@@ -58,10 +67,15 @@ export function WorkspaceContextPreparation({ client, confirmed, session, buffer
   }
  }
  async function read(ref: PlanRef) {
-  if (!bound || !sameTarget) return; const ticket = begin();
-  const value = await readContextPreparation(client, confirmed.projectId, ref); if (!current(ticket)) return;
-  if (ordered(value.manifest.assignmentRef) !== ordered(confirmed.ref)) throw new ApiError('CONTEXT_ASSIGNMENT_INVALID');
-  observe({ kind: 'OPENED', sequence: ticket, value });
+  if (!bound || !sameTarget || (onOpenedContext && (!current(renderedSequence)||routeEpoch.current!==renderedRouteEpoch||window.location.hash!==renderedRoute))) return;
+  const ticket=begin(),route=routeEpoch.current;
+  const isCurrent=()=>current(ticket)&&(!onOpenedContext||routeEpoch.current===route&&window.location.hash===renderedRoute);
+  try{
+   const value=await readContextPreparation(client,confirmed.projectId,ref);if(!isCurrent())return;
+   if(ordered(value.manifest.assignmentRef)!==ordered(confirmed.ref))throw new ApiError('CONTEXT_ASSIGNMENT_INVALID');
+   observe({kind:'OPENED',sequence:ticket,value});
+   onOpenedContext?.({ref:value.ref,isCurrent});
+  }catch(error){if(isCurrent())throw error;}
  }
  async function list() { const ticket = begin(); const value = await listContextPreparations(client, confirmed.projectId, confirmed.ref); if (current(ticket)) observe({ kind: 'LISTED', sequence: ticket, value }); }
  async function reuse(ref: PlanRef) {
@@ -72,7 +86,22 @@ export function WorkspaceContextPreparation({ client, confirmed, session, buffer
  }
  const locked = busy || !owner || !bound || !sameTarget || !!buffer?.pending || !!buffer?.uncertain || !!buffer?.resultRef;
  const selectionState=buffer?contextSourceSelectionState(buffer.input,selected):'SLOT_MISSING';
- function attach(selection: ContextSourceSelection) {if(locked)return;onChange(current=>appendContextSourceToBuffer(current,buffer,session,selected,selection));}
+ const rulesSource = useMemo(() => ({buffer, owner, bound, sameTarget, epoch, selected}), [buffer, owner, bound, sameTarget, epoch, selected]);
+ const committedRulesSource = useRef<typeof rulesSource | null>(null);
+ useLayoutEffect(() => {
+  committedRulesSource.current = rulesSource;
+  return () => { committedRulesSource.current = null; };
+ }, [rulesSource]);
+ const rulesSourceCurrent = useCallback(() => committedRulesSource.current === rulesSource && live.current.epoch === epoch
+  && client.transport === transport && rulesSource.selected === 'RULES_SCOPE' && rulesSource.owner && rulesSource.bound && rulesSource.sameTarget,
+ [rulesSource, epoch, client, transport]);
+ function attach(selection: ContextSourceSelection) {
+  if (locked) return;
+  if (selected === 'RULES_SCOPE') {
+   if (!rulesSourceCurrent()) return;
+   onChange(current => current === buffer && rulesSourceCurrent() ? appendContextSourceToBuffer(current,buffer,session,selected,selection) : current);
+  } else onChange(current => appendContextSourceToBuffer(current,buffer,session,selected,selection));
+ }
  return <section aria-label="임무 맥락 준비"><h6>임무 맥락 준비</h6><p>Agent 전달·실행 허가 아님 · 예산·선정의 의미·최신 관련 지시 전체성은 미확인입니다.</p>
   <button disabled={busy || !owner || !bound || !!buffer?.pending || !!buffer?.uncertain} onClick={() => run(prepare)}>새 맥락 준비 입력</button><button disabled={busy || !bound || !sameTarget} onClick={() => run(list)}>확정 임무의 준비 후보 목록</button>
   {!bound ? <p>보관 입력의 사용자·기기가 다릅니다. 원 입력과 미확인 명령은 유지합니다.</p> : !sameTarget ? <p>보관 준비의 확정 임무가 다릅니다. 원 임무로 돌아가세요.</p> : buffer ? <>
@@ -82,7 +111,7 @@ export function WorkspaceContextPreparation({ client, confirmed, session, buffer
     <label>{labels[slot.code]} 선택/미선택 이유<textarea maxLength={20000} value={slot.reason} onChange={event=>{const value=event.target.value;onChange(current=>editContextPreparationBuffer(current,buffer,session,{kind:'SLOT_REASON',code:slot.code,value}));}} /></label>
    </fieldset>)}<label>원문을 추가할 필수 슬롯<select value={selected} onChange={event => setSelected(event.target.value as keyof typeof labels)}>{Object.entries(labels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
     {selectionState==='SLOT_FULL'?<p role="status">이 슬롯은 원문 1개만 선택합니다. 조회는 가능하며, 다른 원문을 추가하려면 기존 선택을 먼저 해제하세요.</p>:selectionState==='TOTAL_FULL'?<p role="status">전체 원문 선택 200개에 도달했습니다. 조회는 가능하며, 추가하려면 기존 선택을 먼저 해제하세요.</p>:null}
-    <ContextSourcePicker key={selected + ':' + buffer.bindingId} client={client} projectId={confirmed.projectId} code={selected} disabled={locked} selectionBlocked={selectionState!=='AVAILABLE'} run={run} onSelect={attach} />
+    <ContextSourcePicker key={selected + ':' + buffer.bindingId + ':' + epoch} client={client} projectId={confirmed.projectId} taskRef={confirmed.snapshot.definition.taskRef} code={selected} disabled={locked} isSourceCurrent={selected==='RULES_SCOPE'?rulesSourceCurrent:undefined} selectionBlocked={selectionState!=='AVAILABLE'} run={run} onSelect={attach} />
     <label>준비 이유<textarea maxLength={20000} value={buffer.input.reason} onChange={event=>{const value=event.target.value;onChange(current=>editContextPreparationBuffer(current,buffer,session,{kind:'PREPARATION_REASON',value}));}} /></label>
     <ContextDeliveryLimits limits={buffer.input.limits} disabled={locked} onChange={(limits,field)=>onChange(current=>editContextPreparationBuffer(current,buffer,session,{kind:'DELIVERY_LIMIT',field,value:limits[field]}))}/>
    </fieldset>

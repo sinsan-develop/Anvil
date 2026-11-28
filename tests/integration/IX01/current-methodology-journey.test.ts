@@ -17,8 +17,10 @@ test('IX01 TC01 현재 격리 저장 여정',{
   if(failed)throw Error('IX01_CURRENT_CHILD_CLOSE');
  }
  let code='HANDOFF',passed=false;
+ let failure:((stage:unknown)=>void)|undefined;
  try{
   const child=openCurrentChild(),{handoff}=child;
+  failure=child.failure;
   const fresh=()=>{if(t.signal.aborted)throw Error('IX01_CURRENT_CHILD_DEADLINE');child.fresh();};
   const bound=async <T>(work:()=>Promise<T>)=>{fresh();const result=await work();fresh();return result;};
   const {Pool}=await bound(()=>import('pg'));
@@ -69,16 +71,18 @@ test('IX01 TC01 현재 격리 저장 여정',{
   const session=await bound(()=>access.reauthenticate(loginResult.token,loginResult.csrfToken,password,'ix01-current-tc01'));
   const identity=await bound(()=>access.authenticated(session.token,session.csrfToken,async(_db,actor)=>actor));
   assert.equal(identity.actorId,id);assert.equal(identity.clientId,session.clientId);assert.equal(identity.credentialGeneration,1);assert.ok(identity.reauthUntil);
-  code='TC01';
+  code='APP_LOAD';
   const {buildApp}=await bound(()=>import('../../../apps/server/app.ts'));
   const {runMethodologyCopyApplicationScenario}=await bound(()=>import('./methodology-copy-application-scenario.ts'));
+  code='APP_BUILD';
   fresh();const app=buildApp({},undefined,{repository:access,origin,artifactRoot:currentProfile.artifact});
   registerJourneyClose(owned,'APP',()=>app.close());
-  await bound(()=>runMethodologyCopyApplicationScenario({app,session,origin,assertCurrent:fresh}));
+  code='TC01';
+  await bound(()=>runMethodologyCopyApplicationScenario({app,session,origin,assertCurrent:fresh,onStage(stage){code=stage;}}));
   code='CLOSE';
   await closeOwned();fresh();
   code='RESULT';
   child.finish();passed=true;
- }catch{throw Error('IX01_CURRENT_CHILD_'+code);}
+ }catch{failure?.(code);throw Error('IX01_CURRENT_CHILD_'+code);}
  finally{if(!passed)try{await closeOwned();}catch{/* 결과는 미확정이며 부모는 자원을 보존한다. */}}
 });

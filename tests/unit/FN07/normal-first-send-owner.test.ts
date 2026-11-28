@@ -7,6 +7,167 @@ import {normalInstructionPollingFixture} from '../FN08/normal-instruction-dispat
 
 const ref=()=>({id:randomUUID(),version:1,contentHash:'a'.repeat(64)});
 const digest=(x:unknown)=>contentHash(canonicalJson(x));
+async function readyFirst(f:Awaited<ReturnType<typeof firstSendFixture>>){
+ const {receiveNormalStart}=await import('../../../apps/connector/runtime/normal-start-intake.ts');
+ const {NormalStartCoordinator}=await import('../../../apps/connector/runtime/normal-start-coordinator.ts');
+ const options=f.options(),start=f.page.items[0]!;assert.ok(start.materials!==null);
+ await receiveNormalStart(f.get,options.start.intake,start,f.page.proofResultRef,f.signal);
+ assert.equal((await new NormalStartCoordinator(options.start).startPage(start,f.signal))?.state,'START_READY_RECORDED');
+ await f.receive();return f.make();
+}
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('C FIRST native 읽기 수송은 원 자료와 slot을 보존하며 취소·교체·초과 뒤 추가 전송을 막는다',async()=>{
+ const {takeNormalFirstPermitHandoff}=await import('../../../apps/connector/runtime/normal-first-send-owner.ts');
+ const {inspectNormalFirstPermitHandoff}=await import('../../../apps/connector/runtime/normal-owned-spool-profile.ts');
+ const f=await firstSendFixture();let handoff:NonNullable<ReturnType<typeof takeNormalFirstPermitHandoff>>['value']|undefined;
+ const create=f.source.create.bind(f.source);
+ f.source.create=async(request,prompt,signal)=>{handoff=takeNormalFirstPermitHandoff(request,f.source)!.value;return create(request,prompt,signal);};
+ try{
+  const coordinator=await readyFirst(f),selection=coordinator.selectFirstPermit(f.wire,f.signal);
+  const prepared=await coordinator.prepare(f.item.envelope,f.signal,selection);
+  await coordinator.dispatch(f.item.envelope,prepared,f.wire,f.signal);assert.ok(handoff);
+  for(const mode of ['ok','unicode','input-change','multipart','partial-cancel','cancel','slot-change','bad-ack','close-unknown','expired','oversize','budget-missing','budget-exhausted','budget-preused','budget-time','old-shape','extra-key','sid-mismatch','sid-empty','sid-control','sid-surrogate','sid-long','slot-mismatch'] as const){
+   const life=new AbortController(),frames:any[]=[],closed:string[]=[];let opens=0,now=f.clock();
+   const slot={slotId:randomUUID(),receiptRef:structuredClone(handoff.scope.slotRef),origin:'https://anvil-synthetic.invalid',scope:structuredClone(f.scope),expiresAt:new Date(now+30000).toISOString(),caHash:'a'.repeat(64)};
+   const input:NonNullable<ReturnType<typeof takeNormalFirstPermitHandoff>>['value']=structuredClone(handoff);
+   if(mode==='old-shape')delete (input as any).plannedSid;
+   if(mode==='extra-key')(input as any).extra='not-accepted';
+   if(mode==='sid-mismatch')(input as any).plannedSid='different-session';
+   if(mode==='sid-empty')(input as any).plannedSid='';
+   if(mode==='sid-control')(input as any).plannedSid='sid\u0000';
+   if(mode==='sid-surrogate')(input as any).plannedSid='sid\ud800';
+   if(mode==='sid-long')(input as any).plannedSid='s'.repeat(513);
+   if(mode==='slot-mismatch')input.scope.slotRef=ref();
+   if(mode==='unicode'){input.plannedSid='원 "SID"\\🙂';input.scope.plannedSidDigest=digest(input.plannedSid);}
+   // 이 변경은 수송 한도만 검사한다. native 검산/권위의 양성 fixture로 쓰지 않는다.
+   if(mode==='oversize')(input.executionAuthority.permitSnapshot.currentFact as any).intent.reason='가'.repeat(800000);
+   if(mode==='multipart'||mode==='partial-cancel'||mode==='budget-preused')(input.executionAuthority.permitSnapshot.currentFact as any).intent.reason='가'.repeat(20000);
+   if(mode==='expired')now=Date.parse(input.permit.expiresAt);
+   const expected=structuredClone(input);
+   const ports={attemptId:randomUUID(),slot,now:()=>now,signal:life.signal,check(){},host:{async open(_signal:AbortSignal,metadata:any){
+    opens++;assert.deepEqual(metadata,slot);
+    if(mode==='input-change'){input.plannedSid='changed-after-copy';input.scope.plannedSidDigest=digest(input.plannedSid);}
+    return{...(mode==='budget-missing'?{}:{inspectionBudget:()=>({frames:mode==='budget-exhausted'?0:mode==='budget-preused'?1:60,remainingMs:mode==='budget-time'?0:9000})}),async send(operation:string,value:any){
+     assert.equal(operation,'NORMAL_SDK_FIRST_INSPECT');assert.equal(value.index,frames.length);assert.equal(value.slotId,slot.slotId);
+     const bytes=Buffer.from(value.data,'base64');assert(bytes.length<=32768);assert(Buffer.byteLength(canonicalJson(value))<64500);frames.push(structuredClone(value));
+     if(mode==='cancel'||mode==='partial-cancel')life.abort();if(mode==='slot-change')slot.receiptRef=ref();
+     if(mode==='bad-ack')return{state:'PART_ACCEPTED',transferId:randomUUID(),index:value.index};
+     return value.final?{state:'SDK_CONFIGURATION_UNAVAILABLE'}:{state:'PART_ACCEPTED',transferId:value.transferId,index:value.index};
+    },async close(disposition:string){closed.push(disposition);return{state:mode==='close-unknown'?'UNKNOWN':'CLOSED_CONFIRMED'};}};
+   }}};
+   if(mode==='ok'||mode==='unicode'||mode==='input-change'||mode==='multipart'){
+    await inspectNormalFirstPermitHandoff(input,ports);assert.equal(opens,1);assert.deepEqual(closed,['HOST_REQUEST_VALIDATED']);
+    const bytes=Buffer.concat(frames.map(x=>Buffer.from(x.data,'base64'))),decoded=JSON.parse(bytes.toString('utf8'));
+    assert.equal(contentHash(bytes),frames[0].contentHash);assert.deepEqual(decoded.handoff,expected);assert.deepEqual(decoded.scope,expected.scope);
+    assert.equal(digest(decoded.handoff.plannedSid),decoded.scope.plannedSidDigest);
+    if(mode==='multipart')assert(frames.length>1);
+    assert(frames.length>=1&&frames.length<=64);assert.equal(frames.at(-1).final,true);
+   }else{
+    await assert.rejects(inspectNormalFirstPermitHandoff(input,ports));
+    if(mode==='expired'||mode==='oversize'||mode==='old-shape'||mode==='extra-key'||mode.startsWith('sid-')||mode==='slot-mismatch'){assert.equal(opens,0);assert.equal(frames.length,0);assert.equal(closed.length,0);}
+    else{assert.equal(opens,1);assert.equal(frames.length,mode.startsWith('budget-')?0:1);assert.equal(closed.length,1);}
+   }
+  }
+ }finally{f.authority.abort();await f.h.close();}
+});
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('C FIRST private handoff는 원 claim과 create 수명에만 전체 보호 자료를 단회 전달한다',async()=>{
+ const messages:unknown[]=[];
+ const f=await firstSendFixture('yield-first',{async provide(_query,input){for await(const value of input)messages.push(value);}}),owner:any=await import('../../../apps/connector/runtime/normal-first-send-owner.ts');
+ let seen:any,requestSaved:unknown;const create=f.source.create.bind(f.source);
+ f.source.create=async(request,prompt,signal)=>{
+  requestSaved=request;
+  assert.throws(()=>owner.takeNormalFirstPermitHandoff({...request},f.source));
+  assert.throws(()=>owner.takeNormalFirstPermitHandoff(request,{...f.source}));
+  request.plannedSid='changed-request-alias';
+  seen=owner.takeNormalFirstPermitHandoff(request,f.source).value;
+  assert.equal(seen.plannedSid,f.source.plannedSid);request.plannedSid=f.source.plannedSid;
+  assert.throws(()=>owner.takeNormalFirstPermitHandoff(request,f.source));
+  assert.equal(Object.hasOwn(request,'executionAuthority'),false);
+  return create(request,prompt,signal);
+ };
+ try{
+  const c:any=await readyFirst(f),selection=c.selectFirstPermit(f.wire,f.signal);
+  assert.throws(()=>c.selectFirstPermit(f.wire,f.signal));
+  assert.throws(()=>f.make().selectFirstPermit(f.wire,f.signal));
+  const prepared=await c.prepare(f.item.envelope,f.signal,selection);assert.equal(prepared.state,'PERMIT_RECORDED');
+  assert.equal(Object.hasOwn(prepared,'executionAuthority'),false);
+  assert.equal((await c.dispatch(f.item.envelope,prepared,f.wire,f.signal)).state,'FIRST_SEND_INPUT_AND_INIT_RECORDED');
+  assert.equal(f.effects.create,1);assert.ok(seen);
+  assert.equal(seen.plannedSid,f.source.plannedSid);assert.equal(digest(seen.plannedSid),seen.scope.plannedSidDigest);
+  assert.deepEqual(Object.keys(seen).sort(),['startEnvelope','sendEnvelope','grantRef','startReadyRef','localAttemptRef','dispatchAttemptRef','permit','proofResultRef','scope','executionAuthority','plannedSid'].sort());
+  assert.equal(digest(seen.executionAuthority.permitSnapshot),prepared.permit.ref.contentHash);
+  assert.equal(seen.sendEnvelope.envelopeHash,f.item.envelope.envelopeHash);
+  assert.equal(seen.startEnvelope.envelopeHash,f.page.items[0]!.envelope.envelopeHash);
+  assert.ok(canonicalJson(seen.permit)===canonicalJson(prepared.permit));
+  assert.equal(seen.executionAuthority.permitSnapshot.request.representation,'SEND_PERMIT_SOURCE_V1');
+  assert.throws(()=>owner.takeNormalFirstPermitHandoff(requestSaved,f.source));
+  const calls=f.calls.length;
+  assert.equal((await f.make().prepare(f.item.envelope,f.signal)).state,'FIRST_SEND_INPUT_AND_INIT_RECORDED');assert.equal(f.calls.length,calls);
+  for(const [,file] of f.fs.files)if(file.bytes){assert.equal(file.bytes.includes(Buffer.from('executionAuthority')),false);assert.equal(file.bytes.includes(Buffer.from('"plannedSid":')),false);}
+  await assert.rejects(c.prepare(f.item.envelope,f.signal,selection));
+  assert.throws(()=>f.make().selectFirstPermit(f.wire,f.signal));
+  const {prepareLiveFollowup}=await import('../FN08/normal-instruction-dispatch-fixture.ts');
+  const followup=await prepareLiveFollowup(f,'동일 Query 후속 입력');
+  assert.equal(Object.hasOwn(f.h.permits.at(-1)!.snapshot_json.request,'representation'),false);
+  assert.equal((await followup.c.dispatch(followup.item.envelope,followup.prepared,f.wire,f.signal)).state,'LIVE_SEND_INPUT_YIELDED');
+  assert.equal(messages.length,1);assert.equal(f.effects.create,1);
+  assert.throws(()=>owner.takeNormalFirstPermitHandoff(requestSaved,f.source));
+ }finally{f.authority.abort();await f.h.close();}
+});
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('C FIRST private handoff는 정상 해시의 다른 원 세션·연결 자료도 envelope와 다르면 거절한다',async()=>{
+ for(const field of ['session','connection']){
+  const f=await firstSendFixture();try{
+   const c=await readyFirst(f),selection=c.selectFirstPermit(f.wire,f.signal);
+   f.mode.mutatePermit=(reply:any)=>{
+    const snapshot=reply.executionAuthority.permitSnapshot,fact=snapshot.currentFact;
+    if(field==='session')fact.agentSession.sessionRef=ref();else fact.intent.connectionRef=ref();
+    const {checkedAt:_,expires:__,...binding}=fact;
+    snapshot.bindingHash=digest({scope:snapshot.scope,commandRef:snapshot.commandRef,authorizationReceiptRef:snapshot.authorizationReceiptRef,reservationRef:snapshot.reservationRef,fact:binding});
+    reply.permit.ref.contentHash=digest(snapshot);
+   };
+   assert.equal((await c.prepare(f.item.envelope,f.signal,selection)).state,'UNKNOWN');
+   assert.equal(f.effects.create,0);
+  }finally{f.authority.abort();await f.h.close();}
+ }
+});
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('C FIRST private handoff는 교차 wire·만료·취소 뒤 소비와 재dispatch를 막는다',async()=>{
+ for(const mode of ['wire','expiry','abort','source-sid']){
+  const f=await firstSendFixture();try{
+   const c=await readyFirst(f),selection=c.selectFirstPermit(f.wire,f.signal);
+   const prepared=await c.prepare(f.item.envelope,f.signal,selection);assert.equal(prepared.state,'PERMIT_RECORDED');
+   if(mode==='wire'){
+    const {NormalInstructionWire}=await import('../../../apps/connector/adapters/secondary/normal-instruction-wire.ts');
+    const other=NormalInstructionWire.forFirstSend(f.worker,f.source);
+    await assert.rejects(c.dispatch(f.item.envelope,prepared,other,f.signal));
+    await assert.rejects(c.dispatch(f.item.envelope,prepared,f.wire,f.signal));assert.equal(f.effects.create,0);
+   }else if(mode==='expiry'){
+    f.mode.wall+=30001;await assert.rejects(c.dispatch(f.item.envelope,prepared,f.wire,f.signal));assert.equal(f.effects.create,0);
+   }else{
+    const owner=await import('../../../apps/connector/runtime/normal-first-send-owner.ts');
+    f.source.create=async(request)=>{if(mode==='source-sid')f.source.plannedSid='changed-owner';else f.authority.abort();assert.throws(()=>owner.takeNormalFirstPermitHandoff(request,f.source));throw Error('RAM_CANCELLED');};
+    assert.equal((await c.dispatch(f.item.envelope,prepared,f.wire,f.signal)).state,'UNKNOWN');
+   }
+  }finally{f.authority.abort();await f.h.close();}
+ }
+});
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('C FIRST private handoff의 복제·교차 coordinator 선택과 기본 호출은 보호 자료를 발급하지 않는다',async()=>{
+ const f=await firstSendFixture(),owner:any=await import('../../../apps/connector/runtime/normal-first-send-owner.ts');
+ const create=f.source.create.bind(f.source);
+ f.source.create=async(request,prompt,signal)=>{assert.equal(owner.takeNormalFirstPermitHandoff(request,f.source),null);return create(request,prompt,signal);};
+ try{
+  const c:any=await readyFirst(f),selection=c.selectFirstPermit(f.wire,f.signal),before=f.calls.length;
+  await assert.rejects(f.make().prepare(f.item.envelope,f.signal,{...selection} as any));
+  await assert.rejects(f.make().prepare(f.item.envelope,f.signal,selection));assert.equal(f.calls.length,before);
+  const plainCoordinator=f.make(),prepared=await plainCoordinator.prepare(f.item.envelope,f.signal);assert.equal(prepared.state,'PERMIT_RECORDED');
+  const permit=f.h.permits.at(-1)!;assert.equal(Object.hasOwn(permit.snapshot_json.request,'representation'),false);
+  assert.equal((await plainCoordinator.dispatch(f.item.envelope,prepared,f.wire,f.signal)).state,'FIRST_SEND_INPUT_AND_INIT_RECORDED');
+ }finally{f.authority.abort();await f.h.close();}
+ const plain=await firstSendFixture();try{assert.equal((await plain.run()).state,'LIMIT_REACHED');assert.equal(plain.effects.create,1);}finally{plain.authority.abort();await plain.h.close();}
+});
 export async function firstSendFixture(order='yield-first',followup?:{provide(query:AsyncIterable<unknown>,input:AsyncIterable<unknown>,signal:AbortSignal):Promise<void>}){
  const f=await normalInstructionPollingFixture(Infinity,{text:'원문 🙂\n두 번째 줄',mediaType:'text/plain;charset=utf-8'});
  const {NormalClaudeStartWire}=await import('../../../apps/connector/adapters/secondary/normal-start-wire.ts');
@@ -92,6 +253,40 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   }finally{f.authority.abort();await f.h.close();}
  });
 }
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('원 Query의 scalar iterator는 같은 handle만 정리하고 함수·Proxy와 동일 SEND 재생성은 건드리지 않는다',async()=>{
+ let foreignTouches=0;
+ const foreign=()=>{foreignTouches++;throw Error('FOREIGN_ITERATOR_TOUCHED');};
+ const references=[foreign,new Proxy(foreign,{apply:foreign,get:foreign,getOwnPropertyDescriptor:foreign,getPrototypeOf:foreign}),new Proxy({},{get:foreign,getOwnPropertyDescriptor:foreign,getPrototypeOf:foreign})];
+ const malformed=[null,undefined,0,'비반복자',Symbol('non-iterator')];
+ for(const [returned,closeCount] of [...malformed.map(value=>[value,1] as const),...references.map(value=>[value,0] as const)]){
+  const f=await firstSendFixture(),create=f.source.create.bind(f.source);
+  let query:object|undefined;
+  const closed:unknown[]=[];
+  f.source.create=async(...args)=>{
+   await create(...args);
+   const own={
+    [Symbol.asyncIterator](){f.effects.iterate++;return returned as unknown as AsyncIterator<unknown>;}
+   };
+   query=own;return own as Awaited<ReturnType<typeof create>>;
+  };
+  f.source.close=async(target?:unknown)=>{closed.push(target);f.effects.close++;};
+  try{
+   const result=await f.run();
+   assert.equal(result.state,'UNKNOWN');assert.equal(result.cursor.afterSequence,0);
+   assert.deepEqual([f.effects.create,f.effects.iterate,f.effects.next,f.effects.close],[1,1,0,closeCount]);
+   assert.equal(closed.length,closeCount);
+   if(closeCount===1)assert.equal(closed[0],query);
+   assert.equal(f.effects.rows.length,0);assert.equal(f.lifetime()?.aborted,true);
+   assert.equal(f.h.observations.some((row:any)=>row.snapshot_json.event.type==='PROVIDER_RESPONSE_RECEIVED'),false);
+   assert.equal((await f.make().observations(f.item.envelope,f.signal)).state,'UNKNOWN');
+   const replay=await f.run();
+   assert.equal(replay.state,'UNKNOWN');assert.equal(replay.cursor.afterSequence,0);
+   f.authority.abort();assert.equal(foreignTouches,0);assert.equal(closed.length,closeCount);
+   assert.deepEqual([f.effects.create,f.effects.iterate,f.effects.next,f.effects.close],[1,1,0,closeCount]);
+  }finally{f.authority.abort();await f.h.close();}
+ }
+});
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('보호 scope 현재성 부재는 create 전 거절한다',async()=>{
  const f=await firstSendFixture();try{
@@ -304,4 +499,62 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('
   assert.equal(result.state,'LIVE_SEND_INPUT_YIELDED');assert.deepEqual(messages,['선점한 원문']);assert.equal(calls,1);
   assert.notEqual((await f.make().history(b.item,f.signal)).state,'LIVE_SEND_INPUT_YIELDED');assert.equal(f.effects.create,1);assert.equal(f.effects.iterate,1);
  }finally{f.authority.abort();await f.h.close();}
+});
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('등록되지 않은 직접 RAM source의 null SID는 자동 발급하거나 Query를 만들지 않는다',async()=>{
+ const f=await firstSendFixture();try{
+  (f.source as any).plannedSid=null;
+  const result=await f.run();assert.equal(result.state,'UNKNOWN');assert.equal(f.effects.create,0);assert.equal(f.effects.inputs.length,0);assert.equal(f.effects.rows.length,0);
+ }finally{f.authority.abort();await f.h.close();}
+});
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('raw ticket은 원 FIRST claim의 SID 발급 근거를 만들지 않는다',async()=>{
+ const f=await firstSendFixture(),{takeFirstSidOrigin}=await import('../../../apps/connector/runtime/normal-first-send-owner.ts');try{
+  assert.throws(()=>takeFirstSidOrigin({},f.source,f.worker),/NORMAL_FIRST_SEND_UNKNOWN/);
+  assert.equal(f.effects.create,0);assert.equal(f.effects.rows.length,0);
+ }finally{f.authority.abort();await f.h.close();}
+});
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)test('C FIRST 인계 소비 뒤 원 현재성이 끝나면 다음 효과 없이 취득한 원 소유자만 닫는다',async()=>{
+ const {takeNormalFirstPermitHandoff}=await import('../../../apps/connector/runtime/normal-first-send-owner.ts');
+ const {prepareNormalSdkChildHandoff}=await import('../../../apps/connector/runtime/normal-owned-spool-profile.ts');
+ for(const mode of ['BEFORE_OPEN','AFTER_OPEN','AFTER_OWNER','DURING_CLOSE','LATE_OWNER'] as const){
+  const f=await firstSendFixture();const trace:string[]=[];
+  let entered=false,verified=false,releaseLateOwner:(()=>void)|undefined,finished!:()=>void;
+  const finishedCreate=new Promise<void>(resolve=>{finished=resolve;});
+  f.source.create=async(request,_prompt,life)=>{
+   const {value:handoff,check}=takeNormalFirstPermitHandoff(request,f.source)!;
+   const now=f.clock();
+   const slot={slotId:randomUUID(),receiptRef:structuredClone(handoff.scope.slotRef),origin:'https://anvil-synthetic.invalid',scope:structuredClone(f.scope),expiresAt:new Date(now+30000).toISOString(),caHash:'a'.repeat(64)};
+   const expire=()=>{descriptorDeadline=f.clock();assert.equal(life.aborted,false);};
+   if(mode==='BEFORE_OPEN')expire();
+   entered=true;
+   try{
+    const owner=await prepareNormalSdkChildHandoff(handoff,{attemptId:randomUUID(),slot,now:()=>now,signal:life,check,host:{async open(){
+    trace.push('OPEN');if(mode==='AFTER_OPEN')expire();
+    return {async send(){assert.fail('not a general request');},async close(disposition){trace.push(disposition);if(mode==='DURING_CLOSE')f.authority.abort();return {state:'CLOSED_CONFIRMED'};},
+     async prepareSdkChildSource(raw){trace.push('PREPARE');return {async acknowledge(){trace.push('ACK');},
+      async afterClose(){trace.push('AFTER_CLOSE');if(mode==='AFTER_OWNER')expire();const supervisor={read(){trace.push('READ_OWNER');return {
+       leaseId:randomUUID(),endpointId:randomUUID(),sourceHash:digest(raw),bindingHash:'a'.repeat(64),expiresAt:new Date(now+1000).toISOString(),childCreated:false as const,executionAuthorized:false as const,dispatchPerformed:false as const};},
+       async close(){trace.push('OWNER_CLOSE');return {state:'UNKNOWN' as const};}};
+       if(mode!=='LATE_OWNER')return supervisor;
+       return new Promise(resolve=>{releaseLateOwner=()=>resolve(supervisor);f.authority.abort();});},
+      async discard(){trace.push('DISCARD');releaseLateOwner?.();return {state:'UNKNOWN'};}};}};
+   }}});
+    await owner.close();verified=true;throw Error('UNEXPECTED_HANDOFF');
+   }finally{finished();}
+  };
+  let descriptorDeadline=Infinity;const originalCheck=f.source.check;
+  f.source.check=function(scope){const clocked=originalCheck.call(this,scope);return clocked&&{...clocked,expiresAt:Math.min(clocked.expiresAt,descriptorDeadline)};};
+  try{
+   const c=await readyFirst(f),selection=c.selectFirstPermit(f.wire,f.signal);
+   const prepared=await c.prepare(f.item.envelope,f.signal,selection);assert.equal(prepared.state,'PERMIT_RECORDED');
+   assert.equal((await c.dispatch(f.item.envelope,prepared,f.wire,f.signal)).state,'UNKNOWN');
+   assert.equal(entered,true);await finishedCreate;assert.equal(verified,false);
+   const acknowledged=['OPEN','PREPARE','ACK','HOST_REQUEST_VALIDATED'];
+   const expected={BEFORE_OPEN:[],AFTER_OPEN:['OPEN','OPERATION_UNKNOWN'],AFTER_OWNER:[...acknowledged,'AFTER_CLOSE','OWNER_CLOSE'],
+    DURING_CLOSE:[...acknowledged,'DISCARD'],LATE_OWNER:[...acknowledged,'AFTER_CLOSE','DISCARD','OWNER_CLOSE']};
+   assert.deepEqual(trace,expected[mode]);
+  }finally{f.authority.abort();await f.h.close();}
+ }
 });

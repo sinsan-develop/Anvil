@@ -1,4 +1,4 @@
-import {preparationIntentValid,preparationMissingConditions,preparationOptionsValid} from '../session-detail/preparation-history-api.ts';
+import {preparationIntentValid,preparationMissingConditions,preparationOptionsValid,preparationUnderstandingBasisValid} from '../session-detail/preparation-history-api.ts';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { documentControl, postDocumentCommand, type DocumentSession, type DocumentWrite } from '../design-trace/editor-api.ts';
 import type { PlanRef } from '../design-trace/work-plan-api.ts';
@@ -36,6 +36,20 @@ async function record(value:any,projectId:string) {
   if(!value||value.projectId!==projectId||!ref(value.ref)||!value.snapshot||typeof value.snapshot!=='object')throw new ApiError('RESPONSE_INVALID');
   await verifyHash(value.snapshot,value.ref);
 }
+async function savedBinding(value:any,confirmed:ConfirmedAssignmentView) {
+  await record(value,confirmed.projectId);const s=value.snapshot;
+  if(!exact(value,['projectId','ref','snapshot'])||!exact(s,[...['assignmentRef','roleRef','connectionRef','existingSessionBindingRef','reason','sessionRef','generation','state','externalSessionHandleRef','connectionReadiness','executionAuthorized','dispatchPerformed','boundBy','boundAt'],...(Object.hasOwn(s,'connectionKind')?['connectionKind']:[])])
+    ||Object.hasOwn(s,'connectionKind')&&s.connectionKind!=='REGISTERED_DEFINITION'||![s.assignmentRef,s.roleRef,s.connectionRef,s.sessionRef].every(ref)||s.existingSessionBindingRef!==null&&!ref(s.existingSessionBindingRef)
+    ||!same(s.assignmentRef,confirmed.ref)||s.generation!==value.ref.version||!text(s.reason)||!person(s.boundBy)||!date(s.boundAt)||s.state!=='RESERVED'||s.externalSessionHandleRef!==null
+    ||s.connectionReadiness!==(s.connectionKind==='REGISTERED_DEFINITION'?'REGISTERED_DEFINITION_ONLY':'CANDIDATE_ONLY')||s.executionAuthorized!==false||s.dispatchPerformed!==false)throw new ApiError('RESPONSE_INVALID');
+}
+export async function readSavedResponsibleSession(client:ApiClient,confirmed:ConfirmedAssignmentView,receipt:NonNullable<ResponsibleSessionBuffer['savedReceipt']>,active:()=>boolean):Promise<PreparationRecord|null> {
+  confirmedBinding(confirmed);const transport=client.transport,current=()=>active()&&client.transport===transport,expected={projectId:confirmed.projectId,ref:structuredClone(receipt.ref),snapshot:structuredClone(receipt.snapshot)};
+  if(!current())throw new ApiError('RESPONSIBLE_SESSION_INPUT_CHANGED',409);await savedBinding(expected,confirmed);if(!current())return null;
+  const value=await client.get<PreparationRecord>(`/api/v1/projects/${confirmed.projectId}/role-bindings/${expected.ref.id}/versions/${expected.ref.version}`);if(!current())return null;
+  if(!same(value?.ref,expected.ref)||!same(value?.snapshot?.assignmentRef,expected.snapshot.assignmentRef))throw new ApiError('RESPONSE_INVALID');
+  await savedBinding(value,confirmed);if(!current())return null;if(!same(value,expected))throw new ApiError('RESPONSE_INVALID');return structuredClone(value);
+}
 export async function readResponsibleSessionState(client:ApiClient,confirmed:ConfirmedAssignmentView):Promise<ResponsibleSessionState> {
   confirmedBinding(confirmed);const pid=confirmed.projectId,a=confirmed.ref,task=confirmed.snapshot.definition.taskRef;
   const v=await client.get<ResponsibleSessionState>('/api/v1/projects/'+pid+'/assignments/'+a.id+'/versions/'+a.version+'/execution-preparation-state');
@@ -53,7 +67,7 @@ export async function readResponsibleSessionState(client:ApiClient,confirmed:Con
   }
   if(new Set(v.bindings.map(r=>r.snapshot.roleRef.id)).size!==v.bindings.length)throw new ApiError('RESPONSE_INVALID');
   for(const preparation of v.preparations){await record(preparation,pid);const s=preparation.snapshot,i=s.intent;
-    if(preparation.ref.version!==1||!exact(s,['intent','basisRefs','latestInstructionRefs','checkedAt','missingConditions','authorizationState','preparedBy','executionAuthorized','dispatchPerformed',...(i?.connectionKind==='REGISTERED_DEFINITION'?['options']:[])])
+    if(preparation.ref.version!==1||!exact(s,['intent','basisRefs','latestInstructionRefs','checkedAt','missingConditions','authorizationState','preparedBy','executionAuthorized','dispatchPerformed',...(i?.connectionKind==='REGISTERED_DEFINITION'?['options']:[]),...(Object.hasOwn(s,'understandingBasis')?['understandingBasis']:[])])||!preparationUnderstandingBasisValid(s)
       ||!preparationIntentValid(i)||i.projectId!==pid||!same(i.assignmentRef,a)||!['CONTEXT_REVIEW','WORK'].includes(i.mode)||!text(i.reason)||!scopesWithin(i.sourceScopes,confirmed.snapshot.definition.allowedScopes)||!['assignmentRef','roleBindingRef','contextBundleRef','connectionRef','environmentRef','capabilityRef','budgetPolicyRef'].every(k=>ref(i[k]))
       ||!Array.isArray(s.basisRefs)||s.basisRefs.length>200||!s.basisRefs.every(ref)||!Array.isArray(s.latestInstructionRefs)||s.latestInstructionRefs.length>200||s.latestInstructionRefs.some((r:any)=>!exact(r,['kind','id','contentHash'])||r.kind!=='CONVERSATION'||!uuid(r.id)||!/^[a-f0-9]{64}$/.test(r.contentHash))
       ||!preparationMissingConditions(s.missingConditions,i?.connectionKind==='REGISTERED_DEFINITION')||i?.connectionKind==='REGISTERED_DEFINITION'&&!await preparationOptionsValid(s.options)

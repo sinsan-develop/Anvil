@@ -1,7 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {H,artifactCalls,executionStartOriginFixture,installExecutionStartOriginMemoryFS} from './execution-start-origin-fixture.ts';
+import {H,id as originFixtureId,artifactCalls,executionStartOriginFixture,installExecutionStartOriginMemoryFS} from './execution-start-origin-fixture.ts';
 await installExecutionStartOriginMemoryFS();
+
+test('원자료 환경 fixture의 실제 서명은 통과하고 두 사본 서명 변조는 원키 재검산에서 쓰기 없이 거절한다',async()=>{
+ const f=await executionStartOriginFixture({connectorEnvironment:true,snapshotRoot:true});
+ const{SourceReadRecords}=await import('../../../apps/server/modules/connections/source-read-records.ts');
+ const records=new SourceReadRecords(f.access.installationId),snapshotId=originFixtureId(219);
+ const valid=await f.run(actor=>records.readSnapshot(f.db,actor,f.pid,snapshotId));
+ assert.equal(valid.rawAllowed,true);assert.equal(valid.osVerification,'UNVERIFIED');assert.equal(valid.executionAuthorized,false);
+ const query=f.db.query,before=f.commands.size;let keyReads=0;
+ f.db.query=async(sql:string,args:any[]=[])=>{
+  const result=await query(sql,args);
+  if(sql.startsWith('SELECT project_id,id,registration_id,public_key_spki FROM anvil.connectors'))keyReads++;
+  if(sql==='SELECT * FROM anvil.source_snapshots WHERE project_id=$1 AND id=$2 AND version=1')return{...result,rows:result.rows.map((row:any)=>{const value=structuredClone(row),bytes=Buffer.from(value.signature,'base64url');bytes[0]=bytes[0]!^1;value.signature=value.report_json.signature=bytes.toString('base64url');return value;})};
+  return result;
+ };
+ await assert.rejects(f.run(actor=>records.readSnapshot(f.db,actor,f.pid,snapshotId)),(e:any)=>e.message==='SOURCE_READ_INTEGRITY_FAILED'&&e.statusCode===503);
+ assert(keyReads>0);assert.equal(f.commands.size,before);
+});
 const {materialRules}=await import('../../../apps/server/modules/access/project-command.ts');
 const id=(n:number)=>`b2090000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const rules=(operations:string[])=>[{ruleId:'origin',subjectRef:{kind:'HUMAN',userId:id(1)},operations,targetScopes:[{kind:'PROJECT',projectId:id(2)}],disposition:'AUTO',limitPolicyRef:null,expiresAt:'2099-01-01T00:00:00.000Z'}];
@@ -1170,7 +1187,9 @@ test('원자료 START는 거절·변경요청 결정 또는 교차 명령에서 
  }finally{await j.app.close();}
 });
 
-test('원자료 START 정산 마지막 await의 source 교체는 rollback하고 같은 DB 다음 거래는 새 lease로만 소비한다',async()=>{
+test('원자료 START 정산 마지막 await의 source 교체는 rollback하고 같은 DB 다음 거래는 새 lease로만 소비한다',async t=>{
+ // fixture의 DB 시각과 같은 논리 시각으로 source 교체만 검사하며 원 인증 만료 규칙은 유지한다.
+ t.mock.timers.enable({apis:['Date'],now:Date.now()});
  const j=await approvedOriginStartJourney(),source=j.queue.materials!.source,prior=Object.getOwnPropertyDescriptor(source,'readBody');let changed=false,attempts=0;
  try{const before=consumptionDomainCounts(j.f),request=structuredClone(j.f.tables.approvalRequests!.find(r=>r.id===j.command.approvalRef.requestId));
   j.f.modes.hook=sql=>{if(!changed&&sql.startsWith('SELECT * FROM anvil.fn09_origin_reuse_consumption_settle(')){changed=true;Object.defineProperty(source,'readBody',{configurable:true,value:async()=>{attempts++;throw Error('ALTERED_SOURCE_MUST_NOT_RUN');}});}};

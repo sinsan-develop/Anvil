@@ -27,7 +27,7 @@ import { readSourceScopesV1, type SourceScopeV1 } from '../../../../contracts/ru
 import { cloneV1, refV1, uuidV1, isoV1 } from '../../../../contracts/runtime/validation-v1.ts';
 
 export interface ProjectCommand { schemaVersion: 1; projectId: string; commandId: string; clientId: string; controlGeneration: number; operation: string; targetId: string | null; expectedVersion: number; baselineRefs: unknown[]; approvalRef: unknown; payload: Record<string, unknown> }
-export const documentOperations = ['registerExecutionStartOrigin','readExecutionStartOrigins','recordNodeDecision','revokeNodeDecision','readNodeDecisions','prepareNativeReceiveWindow','offerNativeReceiveCommand','closeNativeReceiveWindow','readNativeChannelProfile','readNativeReceiveWindow','readNativeReceiveOffer','prepareNativeBoundary','readNativePreparationAuthority',...writerOperations,...environmentWriteOperations.filter(op=>op!=='saveEnvironment'),...environmentReadOperations,'readProjectSetupCopy','readConnectionDefinition','createTransferPreparationRecord','readTransferPreparationRecord','saveBackupPolicy','saveCheckpoint', 'recordCapabilityReport', 'uploadArtifact', 'startStage', 'cancelQueuedRequest', 'saveDocumentDraft', 'detachDocumentSource', 'linkDocumentSource', 'proposeDocumentSourceChange', 'recordContentReview', 'confirmDocument', 'proposeDocumentChange', 'importDocument', 'indexDesignDocument', 'saveWorkPlanDraft', 'confirmWorkPlan', 'proposeDesignChange', 'reviewChangeImpact', 'activateDesignChange', 'linkTrace', 'requestKnowledgeShare', 'saveKnowledge', 'appendConversation', 'correctKnowledge', 'excludeKnowledge', 'confirmKnowledge', 'applyConstitution', 'requestApproval', 'decideApproval', 'copyMethodology', 'saveMethodologyDraft', 'confirmMethodology', 'applyMethodology', ...candidateOperations, ...trustRegistrationOperations, ...sourceRootOperations, ...sourceReadOperations, ...assignmentDraftOperations, ...assignmentConfirmationOperations, ...contextPreparationOperations, ...baselineOperations, 'defineProjectRole', 'bindResponsibleSession', 'prepareExecution', 'applyLimitPolicy', 'revokeLimitPolicy','reviewUnderstanding','submitResult','saveResultCriteria','evaluateResult','requestRework','markNotificationRead','saveProjectMembership','exportProject','saveBackupReference','revokeBackupReference','manageBackupResource'] as const;
+export const documentOperations = ['readNormalUnderstandingResponse','defineSourceContentPolicy','readSourceContentPolicyManagementOrigin','registerExecutionStartOrigin','readExecutionStartOrigins','recordNodeDecision','revokeNodeDecision','readNodeDecisions','prepareNativeReceiveWindow','offerNativeReceiveCommand','closeNativeReceiveWindow','readNativeChannelProfile','readNativeReceiveWindow','readNativeReceiveOffer','prepareNativeBoundary','readNativePreparationAuthority',...writerOperations,...environmentWriteOperations.filter(op=>op!=='saveEnvironment'),...environmentReadOperations,'readProjectSetupCopy','readConnectionDefinition','createTransferPreparationRecord','readTransferPreparationRecord','createTransferManifest','readTransferManifest','saveBackupPolicy','saveCheckpoint', 'recordCapabilityReport', 'uploadArtifact', 'startStage', 'cancelQueuedRequest', 'saveDocumentDraft', 'detachDocumentSource', 'linkDocumentSource', 'proposeDocumentSourceChange', 'recordContentReview', 'confirmDocument', 'proposeDocumentChange', 'importDocument', 'indexDesignDocument', 'saveWorkPlanDraft', 'confirmWorkPlan', 'proposeDesignChange', 'reviewChangeImpact', 'activateDesignChange', 'linkTrace', 'requestKnowledgeShare', 'saveKnowledge', 'appendConversation', 'correctKnowledge', 'excludeKnowledge', 'confirmKnowledge', 'applyConstitution', 'requestApproval', 'decideApproval', 'copyMethodology', 'saveMethodologyDraft', 'confirmMethodology', 'applyMethodology', ...candidateOperations, ...trustRegistrationOperations, ...sourceRootOperations, ...sourceReadOperations, ...assignmentDraftOperations, ...assignmentConfirmationOperations, ...contextPreparationOperations, ...baselineOperations, 'defineProjectRole', 'bindResponsibleSession', 'prepareExecution', 'applyLimitPolicy', 'revokeLimitPolicy','reviewUnderstanding','submitResult','saveResultCriteria','evaluateResult','requestRework','markNotificationRead','saveProjectMembership','exportProject','saveBackupReference','revokeBackupReference','manageBackupResource'] as const;
 export interface MaterialRule { ruleId: string; subjectRef: { kind: 'HUMAN'; userId: string }; operations: string[]; targetScopes: { kind: 'PROJECT'; projectId: string }[]; disposition: 'AUTO' | 'REQUIRE_APPROVAL' | 'DENY'; limitPolicyRef: null; expiresAt: string }
 export const runtimeOperations = ['authorizeExecution','queueExecutionCommand','revokeExecutionGrant','requestExecutionStop','authorizeExecutionRecovery'] as const;
 export interface ExecutionRule extends Omit<MaterialRule, 'targetScopes' | 'limitPolicyRef'> {
@@ -168,6 +168,8 @@ export async function authorizeMaterial(db: PoolClient, actor: AuthenticatedIden
   const matched = policy.rules.filter(rule => rule.subjectRef.kind === 'HUMAN' && rule.subjectRef.userId === actor.actorId && rule.targetScopes.some(scope => scope.kind === 'PROJECT' && scope.projectId === request.projectId) && rule.operations.includes(request.operation) && Date.parse(rule.expiresAt) > Date.now());
   if (!matched.length || matched.some(rule => rule.disposition === 'DENY')) throw new AuthFailure('PROJECT_OPERATION_DENIED', 403);
   const approvalRequired=matched.some(rule => rule.disposition === 'REQUIRE_APPROVAL');
+  if(request.operation==='readNormalUnderstandingResponse'&&(request.approvalRef!==null||matched.some(rule=>rule.disposition!=='AUTO'||canonicalJson(rule.subjectRef)!==canonicalJson({kind:'HUMAN',userId:actor.actorId})||canonicalJson(rule.targetScopes)!==canonicalJson([{kind:'PROJECT',projectId:request.projectId}])||rule.limitPolicyRef!==null)))throw new AuthFailure('PROJECT_OPERATION_DENIED',403);
+  if(['defineSourceContentPolicy','readSourceContentPolicyManagementOrigin'].includes(request.operation)&&(request.approvalRef!==null||matched.some(rule=>rule.disposition!=='AUTO'||canonicalJson(rule.subjectRef)!==canonicalJson({kind:'HUMAN',userId:actor.actorId})||canonicalJson(rule.targetScopes)!==canonicalJson([{kind:'PROJECT',projectId:request.projectId}])||rule.limitPolicyRef!==null)))throw new AuthFailure('PROJECT_OPERATION_DENIED',403);
   if(['recordNodeDecision','revokeNodeDecision','readNodeDecisions'].includes(request.operation)&&(approvalRequired||request.approvalRef!==null))throw new AuthFailure('NODE_DECISION_APPROVAL_NOT_CONNECTED',412);
   if(request.operation==='recordCapabilityReport'&&(approvalRequired||request.approvalRef!==null))throw new AuthFailure('CAPABILITY_APPROVAL_NOT_CONNECTED',412);
   if(request.operation==='requestKnowledgeShare'&&(approvalRequired||request.approvalRef!==null))throw new AuthFailure('KNOWLEDGE_SHARE_APPROVAL_NOT_CONNECTED',412);
@@ -344,7 +346,9 @@ export class ProjectPolicyRepository {
       await check();return result;
     });}catch(error){await recordProjectDenial(this.#access,token,original.projectId,error);throw error;}
   }
-  async command(token: string, csrf: string, request: ProjectCommand, material?: (db: PoolClient, actor: AuthenticatedIdentity, policyRef: VersionRef, deadline?:number) => Promise<unknown>, registeredPreparationReplay?: (db:PoolClient,actor:AuthenticatedIdentity,request:ProjectCommand,result:unknown)=>Promise<void>, originReuseCapability?: import('../executions/execution-start-origin-reuse.ts').OriginReuseApprovalCapability) {
+  async command(token: string, csrf: string, request: ProjectCommand, material?: (db: PoolClient, actor: AuthenticatedIdentity, policyRef: VersionRef, deadline?:number) => Promise<unknown>, verifyMaterialReplay?: (db:PoolClient,actor:AuthenticatedIdentity,request:ProjectCommand,result:unknown,policyRef:VersionRef)=>Promise<void>, originReuseCapability?: import('../executions/execution-start-origin-reuse.ts').OriginReuseApprovalCapability) {
+    if(request.operation==='readNormalUnderstandingResponse')throw new AuthFailure('NORMAL_UNDERSTANDING_REQUEST_ROUTE_REQUIRED',412);
+    if(['defineSourceContentPolicy','readSourceContentPolicyManagementOrigin'].includes(request.operation))throw new AuthFailure('SOURCE_CONTENT_MANAGEMENT_NOT_CONNECTED',412);
     const observeReuse=isOriginReuseObservationRequest(request),inspectReuseDecision=request.operation==='decideApproval'&&originReuseCapability!==undefined,boundReuse=observeReuse||inspectReuseDecision;
     if(boundReuse){
       if(!originReuseAuthenticationMatches(this.#access))throw new AuthFailure('ORIGIN_REUSE_APPROVAL_NOT_CONNECTED',412);
@@ -406,9 +410,29 @@ export class ProjectPolicyRepository {
           };
           await checkNotificationDeadline();
           if (previous !== undefined){await checkCheckpoint();if(request.operation==='saveProjectMembership')await new ProjectMemberships().verifyReplay(db,actor,request,previous);
+            if(request.operation==='applyConstitution'){
+              if(!verifyMaterialReplay)throw new AuthFailure('CONSTITUTION_INTEGRITY_FAILED',503);
+              await verifyMaterialReplay(db,actor,request,previous,policy.ref);
+            }
+            if(request.operation==='requestRework'){
+              if(!verifyMaterialReplay)throw new AuthFailure('RESULT_REWORK_LEDGER_INVALID',503);
+              await verifyMaterialReplay(db,actor,request,previous,policy.ref);
+            }
+            if(request.operation==='submitResult'){
+              if(!verifyMaterialReplay)throw new AuthFailure('RESULT_SUBMISSION_LEDGER_INVALID',503);
+              await verifyMaterialReplay(db,actor,request,previous,policy.ref);
+            }
+            if(request.operation==='startStage'||request.operation==='cancelQueuedRequest'){
+              if(!verifyMaterialReplay)throw new AuthFailure('STAGE_QUEUE_LEDGER_INVALID',503);
+              await verifyMaterialReplay(db,actor,request,previous,policy.ref);
+            }
+            if(request.operation==='evaluateResult'){
+              if(!verifyMaterialReplay)throw new AuthFailure('RESULT_REVIEW_LEDGER_INVALID',503);
+              await verifyMaterialReplay(db,actor,request,previous,policy.ref);
+            }
             if(request.operation==='prepareExecution' && request.payload.connectionKind==='REGISTERED_DEFINITION'){
-              if(!registeredPreparationReplay)throw new AuthFailure('SOURCE_VERIFIER_NOT_CONNECTED',412);
-              const result=await registeredPreparationReplay(db,actor,JSON.parse(canonicalJson(request)),JSON.parse(canonicalJson(previous)));
+              if(!verifyMaterialReplay)throw new AuthFailure('SOURCE_VERIFIER_NOT_CONNECTED',412);
+              const result=await verifyMaterialReplay(db,actor,JSON.parse(canonicalJson(request)),JSON.parse(canonicalJson(previous)),policy.ref);
               if(result!==undefined)throw new AuthFailure('EXECUTION_PREPARATION_INTEGRITY_FAILED',503);
             }
             return previous;}

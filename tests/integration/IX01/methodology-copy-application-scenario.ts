@@ -1,3 +1,4 @@
+import type {CurrentTc01RequestStage,CurrentTc01DiagnosticStage,CurrentTc01CopyCheck} from '../../../scripts/qa-ix01-current-journey.ts';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import type {buildApp} from '../../../apps/server/app.ts';
@@ -16,9 +17,10 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 
 export interface MethodologyCopyApplicationContext{
   app:ReturnType<typeof buildApp>;
-  session:Pick<Session,'token'|'csrfToken'|'clientId'|'user'>;
+  session:Pick<Session,'token'|'csrfToken'|'clientId'>&{user:Pick<Session['user'],'id'>};
   origin:string;
   assertCurrent:()=>void;
+  onStage?:(stage:CurrentTc01DiagnosticStage)=>void;
 }
 
 function record(value:unknown,stage:string):Json{
@@ -51,7 +53,7 @@ function reviewRefs(view:Json,stage:string):unknown[]{
 }
 
 /** 호출자가 승인된 현재 격리 앱과 재인증 세션을 준비한다. 이 모듈은 자동 실행하거나 자원을 소유하지 않는다. */
-export async function runMethodologyCopyApplicationScenario({app,session,origin,assertCurrent}:MethodologyCopyApplicationContext){
+export async function runMethodologyCopyApplicationScenario({app,session,origin,assertCurrent,onStage}:MethodologyCopyApplicationContext){
   assertCurrent();
   const url=URL.parse(origin);
   assert.ok(url?.protocol==='https:'&&url.origin===origin,'TC01_ORIGIN');
@@ -59,7 +61,9 @@ export async function runMethodologyCopyApplicationScenario({app,session,origin,
   assert.ok(uuid.test(actorId)&&uuid.test(clientId)&&/^[A-Za-z0-9_-]{43}$/.test(session.token)&&/^[A-Za-z0-9_-]{43}$/.test(session.csrfToken),'TC01_SESSION_SHAPE');
   const headers={host:url.host,origin,cookie:'__Host-anvil.sid='+session.token,'x-anvil-csrf':session.csrfToken};
 
-  async function request(stage:string,status:number,path:string,payload?:object):Promise<Json>{
+  const copyCheck=(stage:CurrentTc01RequestStage,check:CurrentTc01CopyCheck)=>{if(stage==='TC01_COPY')onStage?.(`TC01_COPY_VERIFY_${check}`);};
+  async function request(stage:CurrentTc01RequestStage,status:number,path:string,payload?:object):Promise<Json>{
+    onStage?.(`${stage}_REQUEST`);
     assertCurrent();
     let response:Awaited<ReturnType<typeof app.inject>>;
     try{
@@ -67,25 +71,33 @@ export async function runMethodologyCopyApplicationScenario({app,session,origin,
         ?await app.inject({method:'GET',url:path,headers})
         :await app.inject({method:'POST',url:path,headers:{...headers,'content-type':'application/json'},payload});
     }catch{throw Error(stage+'_REQUEST_FAILED');}
+    onStage?.(`${stage}_VERIFY`);
+    copyCheck(stage,'CURRENT');
     assertCurrent();
+    copyCheck(stage,'HTTP');
     assert.ok(response.statusCode===status,stage+'_HTTP_STATUS');
+    copyCheck(stage,'SIZE');
     assert.ok(Buffer.byteLength(response.body)<=2*1024*1024,stage+'_RESPONSE_SIZE');
     let result:unknown;
+    copyCheck(stage,'JSON');
     try{result=response.json();}catch{throw Error(stage+'_RESPONSE_JSON');}
+    copyCheck(stage,'SHAPE');
     return record(result,stage+'_RESPONSE_SHAPE');
   }
-  const getMethod=(id:string,version:number,stage:string)=>request(stage,200,'/api/v1/methodologies/'+id+'/versions/'+version);
+  const getMethod=(id:string,version:number,stage:CurrentTc01RequestStage)=>request(stage,200,'/api/v1/methodologies/'+id+'/versions/'+version);
   const command=(operation:'copyMethodology'|'saveMethodologyDraft'|'recordContentReview'|'confirmMethodology',targetId:string|null,expectedVersion:number,payload:object)=>
     ({schemaVersion:1,commandId:randomUUID(),clientId,operation,targetId,expectedVersion,payload});
-  async function send(stage:string,body:ReturnType<typeof command>,dataStatus:string,version:number){
+  async function send(stage:CurrentTc01RequestStage,body:ReturnType<typeof command>,dataStatus:string,version:number){
     const result=await request(stage,200,'/api/v1/user-common/commands',body),data=record(result.data,stage+'_DATA');
+    copyCheck(stage,'REF');
     const ref=versionRef(data.ref,stage+'_REF');
+    copyCheck(stage,'RECEIPT');
     assert.ok(result.scopeKind==='USER_COMMON'&&result.ownerUserId===actorId&&result.status==='APPLIED'&&result.commandId===body.commandId
       &&result.targetId===ref.id&&result.version===version&&ref.version===version&&data.status===dataStatus,stage+'_RECEIPT');
     if(body.targetId!==null)assert.ok(ref.id===body.targetId,stage+'_TARGET');
     return {data,ref};
   }
-  async function review(ref:VersionRef,stage:string){
+  async function review(ref:VersionRef,stage:CurrentTc01RequestStage){
     const {data,ref:target}=await send(stage,command('recordContentReview',ref.id,ref.version,{
       targetKind:'METHODOLOGY',targetRef:ref,criteriaVersion:1,outcome:'ACCEPTED',reason:'방법론 원문과 범위를 대조한 합성 검토',
       items:methodContentReviewCriteria.items.map(({criterionId})=>({criterionId,outcome:'ACCEPTED',evidenceRefs:[],reason:'해당 버전의 원문을 직접 대조'})),
@@ -111,7 +123,10 @@ export async function runMethodologyCopyApplicationScenario({app,session,origin,
   const {ref:v1}=await send('TC01_COPY',command('copyMethodology',null,0,{
     sourceRef:builtinRef,name:copyName,scope:'USER_COMMON',reason:'고정 내장 방법론 복사',
   }),'DRAFT',1);
-  assert.ok(v1.id!==builtinRef.id&&v1.contentHash===builtinRef.contentHash,'TC01_COPY_IDENTITY');
+  copyCheck('TC01_COPY','IDENTITY');
+  assert.ok(v1.id!==builtinRef.id,'TC01_COPY_IDENTITY');
+  copyCheck('TC01_COPY','HASH');
+  assert.ok(v1.contentHash===builtinRef.contentHash,'TC01_COPY_IDENTITY');
   const copied=await getMethod(v1.id,1,'TC01_READ_V1'),copyProvenance={kind:'COPY',parentRef:builtinRef};
   checkMethod(copied,v1,originalGraph,copyProvenance,'TC01_READ_V1');
   assert.ok(copied.name===copyName&&copied.purpose===purpose&&copied.confirmation===null,'TC01_COPY_METADATA');

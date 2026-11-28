@@ -2,7 +2,9 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {NormalOwnedCredentialPort} from './normal-credential-bootstrap-client.ts';
 import {request as httpsRequest,type RequestOptions} from 'node:https';
 import type {ClientRequest,IncomingMessage} from 'node:http';
-import {canonicalJson,parseWireJson} from '../../../contracts/canonical.ts';
+import {canonicalJson,parseWireJson,contentHash} from '../../../contracts/canonical.ts';
+import {boundedSdkObject} from '../adapters/secondary/schemas.ts';
+import {readNormalUnderstandingSelection,type NormalUnderstandingResponseRequest} from './normal-understanding-response-source.ts';
 import {cloneV1,hashV1,isoV1,recordV1,refV1,uuidV1,type RuntimeRefV1 as Ref} from '../../../contracts/runtime/validation-v1.ts';
 import {executionChallengeRequestBytes,executionProofBytes,executionTarget} from '../../server/modules/executions/execution-proof.ts';
 import {readNormalStopItem,type NormalStopOriginal,type NormalPageItem,readNormalInstructionItem,assembleNormalInstructionMaterial,normalMaterialPath,readNormalCommandPage,readNormalMaterialResponse,type NormalCommandPage,type NormalCommandPageItem,type NormalMaterialReceived} from './normal-start-material-consumer.ts';
@@ -24,6 +26,44 @@ interface PreparedBase{path:string;query:string;auth:string;challengeRef:Ref;req
 export interface PreparedCommandPage extends PreparedBase{kind:'COMMANDS';afterSequence:number}
 export interface PreparedMaterial extends PreparedBase{kind:'MATERIAL';item:NormalCommandPageItem;materialId:string}
 export type PreparedNormalGet=PreparedCommandPage|PreparedMaterial;
+declare const understandingTicket:unique symbol;
+export type NormalUnderstandingReadTicket=Readonly<{[understandingTicket]:true}>;
+type UnderstandingSelection=ReturnType<typeof readNormalUnderstandingSelection>;
+const understandingReads=new WeakMap<object,{client:NormalProtectedGetClient;owned:NormalOwnedCredentialPort;attemptId:string;selection:UnderstandingSelection;guard:()=>void;finish:()=>void}>();
+const originalOwnedPrepare=NormalOwnedCredentialPort.prototype.prepare,originalOwnedRequest=NormalOwnedCredentialPort.prototype.request;
+/** 원 클라이언트가 발급한 ticket을 동일 worker/slot/attempt에서 한 번만 소비한다. raw DTO는 거절한다. */
+export function takeNormalUnderstandingRead(ticket:NormalUnderstandingReadTicket,client:NormalProtectedGetClient,owned:NormalOwnedCredentialPort,attemptId:string,scope:NormalUnderstandingResponseRequest['scope']){
+ const saved=understandingReads.get(ticket);if(!saved)fail('NORMAL_GET_READ_TICKET_INVALID');understandingReads.delete(ticket);
+ if(saved.client!==client||saved.owned!==owned||saved.attemptId!==attemptId||!same(saved.selection.request.scope,scope))fail('NORMAL_GET_READ_TICKET_INVALID');
+ saved.guard();return {selection:cloneV1(saved.selection),check:saved.guard,finish:saved.finish};
+}
+
+declare const discoveryTicket:unique symbol;
+export type NormalUnderstandingDiscoveryTicket=Readonly<{[discoveryTicket]:true}>;
+const discoveries=new WeakMap<object,{client:NormalProtectedGetClient;owned:NormalOwnedCredentialPort;context:any;requestRef:Ref;acquisitionRef:Ref;observedAt:string;expiresAt:string;guard:()=>void;finish:()=>void}>();
+const originalDiscoveryPrepare=NormalOwnedCredentialPort.prototype.prepareUnderstandingDiscovery,originalDiscoveryRequest=NormalOwnedCredentialPort.prototype.requestUnderstandingDiscovery;
+const originalRangePrepare=NormalOwnedCredentialPort.prototype.prepareUnderstandingRange,originalRangeRequest=NormalOwnedCredentialPort.prototype.requestUnderstandingRange;
+declare const rangeAcquisition:unique symbol;
+/** 획득 메타만 담는다. SELECT/native read 및 결과 전송 ticket이 아니다. */
+export type NormalUnderstandingRangeAcquisition=Readonly<{[rangeAcquisition]:true;kind:'RANGE_ACQUIRED';rangeRequestRef:Ref;acquisitionRef:Ref;
+ context:Readonly<NormalProtectedGetScope&{registrationRef:Ref;startCommandId:string;startCommandRef:Ref;assignmentRef:Ref;preparationRef:Ref;contextBundleRef:Ref;sessionBindingRef:Ref}>;
+ selection:Readonly<{requestRef:Ref;resultRef:Ref;initConfirmationRef:Ref;tailRef:Ref;firstSequence:number;lastSequence:number;ranges:ReadonlyArray<Readonly<{outputRef:Ref;sequence:number;payloadDigest:string;textBlocks:number;textBytes:number}>>}>;
+ observedAt:string;expiresAt:string;sourceAvailable:false;selectionAvailable:false;executionAuthorized:false;dispatchPerformed:false}>;
+function freezeRange<T>(value:T):T{if(value&&typeof value==='object'){for(const child of Object.values(value))freezeRange(child);Object.freeze(value);}return value;}
+const rangeAcquisitions=new WeakMap<object,{client:NormalProtectedGetClient;owned:NormalOwnedCredentialPort;guard:()=>void}>();
+/** 실제 원 GET/physical close가 만든 동일 객체만 한 번 소비한다. raw 메타는 증표가 아니다. */
+export function takeNormalUnderstandingRangeAcquisition(value:NormalUnderstandingRangeAcquisition,client:NormalProtectedGetClient,owned:NormalOwnedCredentialPort){
+ const saved=rangeAcquisitions.get(value);if(!saved)fail('NORMAL_GET_READ_TICKET_INVALID');rangeAcquisitions.delete(value);
+ if(saved.client!==client||saved.owned!==owned)fail('NORMAL_GET_READ_TICKET_INVALID');saved.guard();return {value:cloneV1(value),check:saved.guard};
+}
+export function takeNormalUnderstandingDiscovery(ticket:NormalUnderstandingDiscoveryTicket,client:NormalProtectedGetClient,owned:NormalOwnedCredentialPort,scope:NormalUnderstandingResponseRequest['scope'],start:{startCommandId:string;assignmentId:string;contextBundleRef:Ref}){
+ const saved=discoveries.get(ticket);if(!saved)fail('NORMAL_GET_READ_TICKET_INVALID');discoveries.delete(ticket);
+ try{
+  const c=saved.context;
+  if(saved.client!==client||saved.owned!==owned||c.projectId!==scope.projectId||c.executionId!==scope.executionId||c.executionGeneration!==scope.generation||!same(c.registrationRef,scope.registrationRef)||!same(c.grantRef,scope.grantRef)||!same(c.sessionBindingRef,scope.sessionBindingRef)||!same(owned.metadata.receiptRef,scope.slotRef)||c.startCommandId!==start.startCommandId||c.assignmentRef.id!==start.assignmentId||!same(c.contextBundleRef,start.contextBundleRef))fail('NORMAL_GET_READ_TICKET_INVALID');
+  saved.guard();return {binding:{scope:cloneV1(scope),requestRef:saved.requestRef,acquisitionRef:saved.acquisitionRef,contextBundleRef:c.contextBundleRef,checkedAt:saved.observedAt,expiresAt:saved.expiresAt},check:saved.guard,finish:saved.finish};
+ }catch(error){saved.finish();throw error;}
+}
 
 export class NormalProtectedGetError extends Error{
  readonly code:string;readonly status:number;
@@ -60,6 +100,7 @@ export class NormalProtectedGetClient{
  readonly executionAuthorized=false;readonly dispatchPerformed=false;
  #origin:string;#ca:string;#credential:string;#credentialExpiry:number;#scope:NormalProtectedGetScope;#base:string;
  #owned:NormalOwnedCredentialPort|undefined;
+ #understandingBusy=false;#understandingRequests=new Set<string>();
  #signer:NormalProtectedSigner;#request:NormalHttpsRequestDriver;#now:()=>number;#monotonic:()=>number;#set:typeof setTimeout;#clear:typeof clearTimeout;
  constructor(options:NormalProtectedGetOptions,ports:NormalProtectedGetPorts){
   this.#origin=readOrigin(options?.origin);this.#scope=readScope(options?.scope);
@@ -120,6 +161,84 @@ export class NormalProtectedGetClient{
    fail('NORMAL_GET_INPUT_INVALID');
   const query:[string,string][]=[...(input.afterCursor!==undefined?[['afterCursor',input.afterCursor] as [string,string]]:[]),['waitMs',String(input.waitMs)]];
   return {kind:'COMMANDS',afterSequence:input.afterSequence,...await this.#prepare(this.#base+'/commands',query,signal)};
+ }
+ /** 명시 요청 한 번만 수신한다. 자동 poll/일반 signer fallback/결과 POST는 없다. */
+ async receiveUnderstandingRead(signal:AbortSignal):Promise<NormalUnderstandingReadTicket>{
+  if(!this.#owned||this.#understandingBusy||this.#understandingRequests.size>=1024)fail('NORMAL_GET_READ_UNAVAILABLE');
+  if(!(signal instanceof AbortSignal)||signal.aborted)fail('NORMAL_GET_CANCELLED');
+  this.#understandingBusy=true;
+  const owned=this.#owned,metadata=owned.metadata,path=this.#base+'/understanding-response-read',wall=this.#clock(),tick=this.#tick();
+  let end=Math.min(wall+30000,this.#credentialExpiry),lastWall=wall,lastTick=tick,issued=false,active=true;
+  const guard=()=>{const now=this.#clock(),mono=this.#tick();if(!active||signal.aborted||this.#owned!==owned||owned.prepare!==originalOwnedPrepare||owned.request!==originalOwnedRequest||!same(owned.metadata,metadata)||now<lastWall||mono<lastTick||now>=end||mono-tick>=end-wall)fail('NORMAL_GET_READ_UNAVAILABLE');lastWall=now;lastTick=mono;};
+  try{
+   guard();const packet=await this.#prepare(path,[],signal);end=Math.min(end,Date.parse(packet.expiresAt));guard();
+   const raw=await this.#send('GET',path,'',null,['Anvil-Execution-Auth',packet.auth],2*1024*1024,end,signal,'GET');guard();
+   const v=boundedSdkObject(raw,2*1024*1024).value,r=v.receipt,q=v.request;
+   const hash=(value:unknown)=>contentHash(canonicalJson(value));
+   if(!recordV1(v,['transport','proofResultRef','receipt','requestRef','request','cacheControl','nonceConsumed','executionAuthorized','dispatchPerformed'])||v.transport!=='NORMAL_PROTECTED'||v.cacheControl!=='no-store'||v.nonceConsumed!==true||v.executionAuthorized!==false||v.dispatchPerformed!==false||!refV1(v.proofResultRef)||v.proofResultRef.version!==1||!refV1(v.requestRef)||v.requestRef.version!==1||
+    !recordV1(q,['schemaVersion','requestId','attemptId','selection','binding'])||q.schemaVersion!==1||!uuidV1(q.requestId)||!uuidV1(q.attemptId)||v.requestRef.id!==q.requestId||v.requestRef.contentHash!==hash(q)||
+    !recordV1(r,['kind','target','packetHash','challengeRef','slotRef','requestRef','observedAt','expiresAt'])||r.kind!=='NORMAL_UNDERSTANDING_READ_ACQUIRED'||!same(r.target,executionTarget('GET',path,[],null))||r.packetHash!==hash(parseWireJson(Buffer.from(packet.auth,'base64url').toString('utf8')))||!same(r.challengeRef,packet.challengeRef)||!same(r.slotRef,metadata.receiptRef)||!same(r.requestRef,v.requestRef)||v.proofResultRef.contentHash!==hash(r)||!isoV1(r.observedAt)||!isoV1(r.expiresAt)||Date.parse(r.observedAt)>this.#clock()||Date.parse(r.observedAt)<wall||Date.parse(r.expiresAt)>end)fail('NORMAL_GET_RESPONSE_INVALID',200,true);
+   const selection=readNormalUnderstandingSelection(q.selection,q.binding,this.#clock()),s=selection.request.scope;
+   if(s.projectId!==this.#scope.projectId||s.executionId!==this.#scope.executionId||s.generation!==this.#scope.executionGeneration||!same(s.grantRef,this.#scope.grantRef)||!same(s.slotRef,metadata.receiptRef)||this.#understandingRequests.has(q.requestId))fail('NORMAL_GET_RESPONSE_INVALID',200,true);
+   end=Math.min(end,Date.parse(r.expiresAt),Date.parse(selection.binding.expiresAt));guard();this.#understandingRequests.add(q.requestId);
+   const ticket=Object.freeze({}) as NormalUnderstandingReadTicket;understandingReads.set(ticket,{client:this,owned,attemptId:q.attemptId,selection,guard,finish:()=>{active=false;this.#understandingBusy=false;}});issued=true;return ticket;
+  }catch(error){if(error instanceof NormalProtectedGetError)throw error;return fail('NORMAL_GET_RESPONSE_INVALID',0,true);}
+  finally{if(!issued){active=false;this.#understandingBusy=false;}}
+ }
+ /** 서버 DISCOVERY_ACQUIRED만 받는 별도 명시 GET. SELECT ticket 및 결과 POST와 분리한다. */
+ async receiveUnderstandingDiscovery(signal:AbortSignal):Promise<{kind:'DISCOVERY';ticket:NormalUnderstandingDiscoveryTicket}|{kind:'NOT_ACQUIRED';status:'NONE'|'DENIED'|'EXPIRED'}>{
+  if(!this.#owned||this.#understandingBusy||this.#understandingRequests.size>=1024||!(signal instanceof AbortSignal)||signal.aborted)fail('NORMAL_GET_READ_UNAVAILABLE');
+  this.#understandingBusy=true;
+  const owned=this.#owned,metadata=owned.metadata,path=this.#base+'/understanding-response-read',wall=this.#clock(),tick=this.#tick();
+  let end=Math.min(wall+30000,this.#credentialExpiry),lastWall=wall,lastTick=tick,issued=false,active=true;
+  const finish=()=>{active=false;this.#understandingBusy=false;};
+  const guard=()=>{const now=this.#clock(),mono=this.#tick();if(!active||signal.aborted||this.#owned!==owned||owned.prepareUnderstandingDiscovery!==originalDiscoveryPrepare||owned.requestUnderstandingDiscovery!==originalDiscoveryRequest||!same(owned.metadata,metadata)||now<lastWall||mono<lastTick||now>=end||mono-tick>=end-wall)fail('NORMAL_GET_READ_UNAVAILABLE');lastWall=now;lastTick=mono;};
+  try{
+   guard();const prepared=await owned.prepareUnderstandingDiscovery(signal);guard();if(prepared.kind==='NOT_ACQUIRED')return prepared;
+   const packet=prepared.packet;end=Math.min(end,Date.parse(packet.expiresAt));guard();
+   const response=await owned.requestUnderstandingDiscovery({method:'GET',path,query:'',body:null,auth:packet.auth,expiresAt:new Date(end).toISOString()},signal);guard();if(response.kind==='NOT_ACQUIRED')return response;
+   const v=boundedSdkObject(response.value,2*1024*1024).value,r=v.receipt,c=r?.context,b=r?.binding;
+   const hash=(value:unknown)=>contentHash(canonicalJson(value)),target=executionTarget('GET',path,[],null),frame=parseWireJson(Buffer.from(packet.auth,'base64url').toString('utf8')) as any;
+   if(!recordV1(frame,['schemaVersion','challengeRef','proof','signature'])||frame.schemaVersion!==1||!same(frame.challengeRef,packet.challengeRef)||!recordV1(frame.proof,['requestId','method','path','queryHash','bodyHash','grantRef','credentialGeneration','serverNonce'])||frame.proof.requestId!==packet.requestId||!same({...target,requestId:packet.requestId,grantRef:this.#scope.grantRef,credentialGeneration:this.#scope.credentialGeneration,serverNonce:frame.proof.serverNonce},frame.proof)||!base64(frame.signature,64)||!base64(frame.proof.serverNonce,32))fail('NORMAL_GET_RESPONSE_INVALID',200,true);
+   if(!recordV1(v,['transport','status','proofResultRef','receipt','sourceAvailable','selectionAvailable','cacheControl','nonceConsumed','executionAuthorized','dispatchPerformed'])||v.transport!=='NORMAL_PROTECTED'||v.status!=='DISCOVERY_ACQUIRED'||v.sourceAvailable!==false||v.selectionAvailable!==false||v.cacheControl!=='no-store'||v.nonceConsumed!==true||v.executionAuthorized!==false||v.dispatchPerformed!==false||!refV1(v.proofResultRef)||v.proofResultRef.version!==1||
+    !recordV1(r,['kind','binding','credentialRef','challengeRef','packetHash','target','requestId','understandingRequestRef','context','observedAt','expiresAt'])||r.kind!=='NORMAL_UNDERSTANDING_DISCOVERY_ACQUIRED'||v.proofResultRef.contentHash!==hash(r)||!same(r.credentialRef,metadata.receiptRef)||!same(r.challengeRef,packet.challengeRef)||r.requestId!==packet.requestId||r.packetHash!==hash({frame,target})||!same(r.target,target)||!refV1(r.understandingRequestRef)||r.understandingRequestRef.version!==1||!isoV1(r.observedAt)||!isoV1(r.expiresAt)||Date.parse(r.observedAt)>this.#clock()||Date.parse(r.observedAt)<wall||Date.parse(r.expiresAt)>end||
+    !recordV1(b,['transport','mode','projectId','connectorId','executionId','executionGeneration','grantRef','scopeDigest','credentialGeneration','publicKeyFingerprint'])||b.transport!=='NORMAL_PROTECTED'||b.mode!=='EXECUTION'||!hashV1(b.scopeDigest)||!hashV1(b.publicKeyFingerprint)||!same({...this.#scope,transport:b.transport,mode:b.mode,scopeDigest:b.scopeDigest,publicKeyFingerprint:b.publicKeyFingerprint},b)||
+    !recordV1(c,['projectId','executionId','executionGeneration','grantRef','registrationRef','connectorId','credentialGeneration','startCommandId','startCommandRef','assignmentRef','preparationRef','contextBundleRef','sessionBindingRef'])||!uuidV1(c.startCommandId)||!['grantRef','registrationRef','startCommandRef','assignmentRef','preparationRef','contextBundleRef','sessionBindingRef'].every(k=>refV1(c[k]))||!Object.keys(this.#scope).every(k=>same(c[k],this.#scope[k as keyof NormalProtectedGetScope]))||this.#understandingRequests.has(r.understandingRequestRef.id))fail('NORMAL_GET_RESPONSE_INVALID',200,true);
+   end=Math.min(end,Date.parse(r.expiresAt));guard();this.#understandingRequests.add(r.understandingRequestRef.id);
+   const ticket=Object.freeze({}) as NormalUnderstandingDiscoveryTicket;
+   discoveries.set(ticket,{client:this,owned,context:cloneV1(c),requestRef:cloneV1(r.understandingRequestRef),acquisitionRef:cloneV1(v.proofResultRef),observedAt:r.observedAt,expiresAt:r.expiresAt,guard,finish});issued=true;
+   return {kind:'DISCOVERY',ticket};
+  }catch(error){if(error instanceof NormalProtectedGetError)throw error;return fail('NORMAL_GET_RESPONSE_INVALID',0,true);}
+  finally{if(!issued)finish();}
+ }
+ /** 명시 고정 범위 획득. 일반 signer, SELECT 및 source read로 전환하지 않는다. */
+ async receiveUnderstandingRangeAcquisition(signal:AbortSignal):Promise<NormalUnderstandingRangeAcquisition|{kind:'NOT_ACQUIRED';status:'NONE'|'DENIED'|'EXPIRED'}>{
+  if(!this.#owned||this.#understandingBusy||!(signal instanceof AbortSignal)||signal.aborted)fail('NORMAL_GET_READ_UNAVAILABLE');
+  this.#understandingBusy=true;
+  const owned=this.#owned,metadata=owned.metadata,path=this.#base+'/understanding-response-read/range',wall=this.#clock(),tick=this.#tick();
+  let end=Math.min(wall+30000,this.#credentialExpiry),lastWall=wall,lastTick=tick;
+  const guard=()=>{const now=this.#clock(),mono=this.#tick();if(signal.aborted||this.#owned!==owned||owned.prepareUnderstandingRange!==originalRangePrepare||owned.requestUnderstandingRange!==originalRangeRequest||!same(owned.metadata,metadata)||now<lastWall||mono<lastTick||now>=end||mono-tick>=end-wall)fail('NORMAL_GET_READ_UNAVAILABLE');lastWall=now;lastTick=mono;};
+  try{
+   guard();const prepared=await owned.prepareUnderstandingRange(signal);guard();if(prepared.kind==='NOT_ACQUIRED')return prepared;
+   const packet=prepared.packet;if(packet.challengeRef.version!==1)fail('NORMAL_GET_RESPONSE_INVALID',200,true);end=Math.min(end,Date.parse(packet.expiresAt));guard();
+   const response=await owned.requestUnderstandingRange({method:'GET',path,query:'',body:null,auth:packet.auth,expiresAt:new Date(end).toISOString()},signal);guard();if(response.kind==='NOT_ACQUIRED')return response;
+   const v=boundedSdkObject(response.value,2*1024*1024).value,r=v.receipt,c=r?.context,b=r?.binding,x=r?.selection;
+   const hash=(value:unknown)=>contentHash(canonicalJson(value)),target={method:'GET',path,queryHash:hash({}),bodyHash:hash(null)},frame=parseWireJson(Buffer.from(packet.auth,'base64url').toString('utf8')) as any;
+   if(!recordV1(frame,['schemaVersion','challengeRef','proof','signature'])||frame.schemaVersion!==1||!same(frame.challengeRef,packet.challengeRef)||!recordV1(frame.proof,['requestId','method','path','queryHash','bodyHash','grantRef','credentialGeneration','serverNonce'])||!same(frame.proof,{...target,requestId:packet.requestId,grantRef:this.#scope.grantRef,credentialGeneration:this.#scope.credentialGeneration,serverNonce:frame.proof.serverNonce})||!base64(frame.signature,64)||!base64(frame.proof.serverNonce,32))fail('NORMAL_GET_RESPONSE_INVALID',200,true);
+   if(!recordV1(v,['transport','status','proofResultRef','receipt','sourceAvailable','selectionAvailable','cacheControl','nonceConsumed','executionAuthorized','dispatchPerformed'])||v.transport!=='NORMAL_PROTECTED'||v.status!=='RANGE_ACQUIRED'||v.sourceAvailable!==false||v.selectionAvailable!==false||v.cacheControl!=='no-store'||v.nonceConsumed!==true||v.executionAuthorized!==false||v.dispatchPerformed!==false||!refV1(v.proofResultRef)||v.proofResultRef.version!==1||
+    !recordV1(r,['kind','binding','credentialRef','challengeRef','packetHash','target','requestId','rangeRequestRef','context','selection','observedAt','expiresAt'])||r.kind!=='NORMAL_UNDERSTANDING_RANGE_ACQUIRED'||v.proofResultRef.contentHash!==hash(r)||!same(r.credentialRef,metadata.receiptRef)||!same(r.challengeRef,packet.challengeRef)||r.requestId!==packet.requestId||r.packetHash!==hash({frame,target})||!same(r.target,target)||!refV1(r.rangeRequestRef)||r.rangeRequestRef.version!==1||!isoV1(r.observedAt)||!isoV1(r.expiresAt)||Date.parse(r.observedAt)>this.#clock()||Date.parse(r.expiresAt)<=Date.parse(r.observedAt)||Date.parse(r.expiresAt)>Date.parse(r.observedAt)+30000||Date.parse(r.expiresAt)>end)fail('NORMAL_GET_RESPONSE_INVALID',200,true);
+   if(!recordV1(b,['transport','mode','projectId','connectorId','executionId','executionGeneration','grantRef','scopeDigest','credentialGeneration','publicKeyFingerprint'])||b.transport!=='NORMAL_PROTECTED'||b.mode!=='EXECUTION'||!hashV1(b.scopeDigest)||!hashV1(b.publicKeyFingerprint)||!same({...this.#scope,transport:b.transport,mode:b.mode,scopeDigest:b.scopeDigest,publicKeyFingerprint:b.publicKeyFingerprint},b))fail('NORMAL_GET_RESPONSE_INVALID',200,true);
+   if(!recordV1(c,['projectId','executionId','executionGeneration','grantRef','registrationRef','connectorId','credentialGeneration','startCommandId','startCommandRef','assignmentRef','preparationRef','contextBundleRef','sessionBindingRef'])||!uuidV1(c.startCommandId)||!['grantRef','registrationRef','startCommandRef','assignmentRef','preparationRef','contextBundleRef','sessionBindingRef'].every(k=>refV1(c[k]))||!Object.keys(this.#scope).every(k=>same(c[k],this.#scope[k as keyof NormalProtectedGetScope])))fail('NORMAL_GET_RESPONSE_INVALID',200,true);
+   if(!recordV1(x,['requestRef','resultRef','initConfirmationRef','tailRef','firstSequence','lastSequence','ranges'])||!['requestRef','resultRef','initConfirmationRef','tailRef'].every(k=>refV1(x[k])&&x[k].version===1)||!Number.isSafeInteger(x.firstSequence)||x.firstSequence<1||!Number.isSafeInteger(x.lastSequence)||x.lastSequence<x.firstSequence||x.lastSequence>10000||!Array.isArray(x.ranges)||x.ranges.length<1||x.ranges.length>200||x.ranges.length!==x.lastSequence-x.firstSequence+1)fail('NORMAL_GET_RESPONSE_INVALID',200,true);
+   let blocks=0,totalBytes=0;const seen=new Set<string>();
+   for(const [i,row]of x.ranges.entries()){
+    if(!recordV1(row,['outputRef','sequence','payloadDigest','textBlocks','textBytes'])||!refV1(row.outputRef)||row.outputRef.version!==1||seen.has(row.outputRef.id)||row.outputRef.id===x.initConfirmationRef.id||row.outputRef.id===x.tailRef.id&&(!same(row.outputRef,x.tailRef)||i!==x.ranges.length-1)||row.sequence!==x.firstSequence+i||!hashV1(row.payloadDigest)||!Number.isSafeInteger(row.textBlocks)||row.textBlocks<1||(blocks+=row.textBlocks)>200||!Number.isSafeInteger(row.textBytes)||row.textBytes<1||(totalBytes+=row.textBytes)>2097152)fail('NORMAL_GET_RESPONSE_INVALID',200,true);seen.add(row.outputRef.id);
+   }
+   end=Math.min(end,Date.parse(r.expiresAt));guard();
+   const acquired=freezeRange({kind:'RANGE_ACQUIRED',rangeRequestRef:cloneV1(r.rangeRequestRef),acquisitionRef:cloneV1(v.proofResultRef),context:cloneV1(c),selection:cloneV1(x),observedAt:r.observedAt,expiresAt:r.expiresAt,sourceAvailable:false,selectionAvailable:false,executionAuthorized:false,dispatchPerformed:false}) as NormalUnderstandingRangeAcquisition;
+   rangeAcquisitions.set(acquired,{client:this,owned,guard});return acquired;
+  }catch(error){if(error instanceof NormalProtectedGetError)throw error;return fail('NORMAL_GET_RESPONSE_INVALID',0,true);}
+  finally{this.#understandingBusy=false;}
  }
  /** 자료 ID는 직전에 검산한 명령 페이지 item의 descriptor에 있는 것만 받는다. */
  async prepareMaterial(item:NormalPageItem,materialId:string,signal:AbortSignal):Promise<PreparedMaterial>{

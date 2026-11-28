@@ -7,6 +7,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using Anvil.Native.OwnershipEvidence;
 using V=NativePreparationProofSource;
 
 // 온라인 공개 JSON은 설치 권위가 아니다. 원 등록/peer와 보호 설치 원장을 모두 재검산한다.
@@ -14,10 +15,39 @@ internal sealed class NativeWorkerDeploymentSource:NativePreparationWorkerProven
  readonly Func<DesktopTrustKeyPeerSource> peer;readonly Func<Dictionary<string,object>> registration;readonly Func<int> remaining;readonly Action current;readonly NativeWorkerInstallationStoreSource store;readonly NativeWorkerInstallationKernel storage;
  readonly Dictionary<NativePreparationWorkerProvenanceSource.DeploymentRecord,Dictionary<string,object>> originals=new Dictionary<NativePreparationWorkerProvenanceSource.DeploymentRecord,Dictionary<string,object>>();
  sealed class Observation {internal readonly Dictionary<string,object> Value;internal readonly Action Check;internal Observation(Dictionary<string,object> value,Action check){Value=value;Check=check;}}
- Observation activeObservation;void Bound(){Live();if(activeObservation==null)throw Invalid();activeObservation.Check();}
+ Observation activeObservation;NormalRetainedImageSource normalImage;NormalTransferredImageSource transferredImage;bool normalLookup;void Bound(){Live();if(activeObservation==null){if(!normalLookup)throw Invalid();return;}activeObservation.Check();}
  static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);bool installed,disposed;
  internal NativeWorkerDeploymentSource(Func<DesktopTrustKeyPeerSource> originalPeer,Func<Dictionary<string,object>> originalRegistration,Func<int> budget,Action check,DesktopTrustKeyRootKernel roots,NativeWorkerInstallationKernel installation=null){if(originalPeer==null||originalRegistration==null||budget==null||check==null||roots==null)throw Invalid();peer=originalPeer;registration=originalRegistration;remaining=budget;current=check;storage=installation??new WindowsNativeWorkerInstallationKernel(roots,check);store=new NativeWorkerInstallationStoreSource(storage,Bound);}
  static Exception Invalid(){return new InvalidOperationException("NATIVE_WORKER_DEPLOYMENT_UNAVAILABLE");}
+ internal sealed class NormalImageNotStartedException:InvalidOperationException {internal NormalImageNotStartedException():base("NATIVE_WORKER_INSTALLATION_UNSUPPORTED"){} }
+ internal sealed class NormalTransferredImageCloseReceipt {
+  readonly object original;readonly OwnershipEvidenceImageOwnerSource.NormalImageCloseReceipt imageReceipt;
+  internal NormalTransferredImageCloseReceipt(object owner,OwnershipEvidenceImageOwnerSource.NormalImageCloseReceipt receipt){if(owner==null||receipt==null)throw Invalid();original=owner;imageReceipt=receipt;}
+  internal bool Matches(object owner,OwnershipEvidenceImageOwnerSource.NormalImageCloseReceipt receipt){return Object.ReferenceEquals(original,owner)&&Object.ReferenceEquals(imageReceipt,receipt);}
+  internal bool ImageCloseConfirmed{get{return true;}}
+  internal bool PreparationAuthorized{get{return false;}}
+  internal bool ExecutionAuthorized{get{return false;}}
+  internal bool DispatchPerformed{get{return false;}}
+ }
+ internal sealed class NormalRetainedImageSource:IDisposable {
+  readonly object gate=new object();readonly NativeWorkerDeploymentSource owner;readonly NativeWorkerInstallationStoreSource.NormalInstalledImageSource source;readonly Dictionary<string,object> claimImage;OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate image;OwnershipEvidenceImageOwnerSource.NormalImageCloseReceipt closeReceipt;bool transferred,disposed,closeAttempted,cleanupUnknown;
+  internal NormalRetainedImageSource(NativeWorkerDeploymentSource owner,NativeWorkerInstallationStoreSource.NormalInstalledImageSource source,OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate image,Dictionary<string,object> claimImage){if(claimImage==null)throw Invalid();this.owner=owner;this.source=source;this.image=image;this.claimImage=Clone(claimImage);}
+  internal OwnershipEvidenceImageOwnerSource.NormalImageObservation ReadCurrent(int timeoutMs=1000){lock(gate){if(disposed||transferred||image==null||timeoutMs<1||timeoutMs>1000)throw Invalid();owner.CheckNormalImage(this);source.CheckCurrent();var result=OwnershipEvidenceImageOwnerSource.ReadOriginalNormalSource(image,timeoutMs);source.CheckCurrent();owner.CheckNormalImage(this);return result;}}
+  internal Dictionary<string,object> ReadClaimImage(int timeoutMs=1000){lock(gate){var before=ReadCurrent(timeoutMs);var association=V.Ref(claimImage["associationRef"],true);if(V.Canonical(association,0)!=before.AssociationRefJson||V.Text(claimImage,"workerHash")!=before.WorkerHash)throw Invalid();var result=Clone(claimImage);var after=ReadCurrent(timeoutMs);if(after.AssociationRefJson!=before.AssociationRefJson||after.WorkerHash!=before.WorkerHash)throw Invalid();return result;}}
+  internal OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate TransferToFactory(int timeoutMs=1000){lock(gate){ReadCurrent(timeoutMs);var result=owner.TransferNormalImage(this,source,image);image=null;transferred=true;return result;}}
+  public void Dispose(){lock(gate){if(disposed||transferred)return;if(image==null||closeAttempted||cleanupUnknown)throw Invalid();closeAttempted=true;var closing=image;try{closeReceipt=OwnershipEvidenceImageOwnerSource.CloseOriginalNormalSource(closing);source.ReleaseAfterClose(closing,closeReceipt);owner.ReleaseNormalImage(this);image=null;disposed=true;}catch{cleanupUnknown=true;throw;}}}
+ }
+ private sealed class NormalTransferredImageSource:OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate {
+  readonly object gate=new object();readonly NativeWorkerDeploymentSource owner;readonly NativeWorkerInstallationStoreSource.NormalInstalledImageSource source;readonly Observation original;OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate image;OwnershipEvidenceImageOwnerSource.NormalImageCloseReceipt closeReceipt;NormalTransferredImageCloseReceipt transferredCloseReceipt;bool disposed,closeAttempted,cleanupUnknown;
+  internal NormalTransferredImageSource(NativeWorkerDeploymentSource owner,NativeWorkerInstallationStoreSource.NormalInstalledImageSource source,Observation original,OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate image){this.owner=owner;this.source=source;this.original=original;this.image=image;}
+  public OwnershipEvidenceImageOwnerSource.NormalImageObservation ReadCurrent(int timeoutMs=1000){lock(gate){if(disposed||image==null||timeoutMs<1||timeoutMs>1000)throw Invalid();owner.CheckTransferredNormalImage(this,original);source.CheckCurrent();var result=OwnershipEvidenceImageOwnerSource.ReadOriginalNormalSource(image,timeoutMs);source.CheckCurrent();owner.CheckTransferredNormalImage(this,original);return result;}}
+  internal T WithLaunch<T>(int timeoutMs,Func<string,string,T> launch){lock(gate){if(disposed||image==null||launch==null||timeoutMs<1||timeoutMs>1000)throw Invalid();owner.CheckTransferredNormalImage(this,original);source.CheckCurrent();T result=OwnershipEvidenceImageOwnerSource.WithOriginalNormalLaunchSource(image,timeoutMs,launch);source.CheckCurrent();owner.CheckTransferredNormalImage(this,original);return result;}}
+  internal NormalTransferredImageCloseReceipt ReadCloseReceipt(){lock(gate){var receipt=transferredCloseReceipt;if(!disposed||cleanupUnknown||image!=null||closeReceipt==null||receipt==null||!Object.ReferenceEquals(transferredCloseReceipt,receipt)||!receipt.Matches(this,closeReceipt))throw Invalid();return receipt;}}
+  public void Dispose(){lock(gate){if(disposed)return;if(image==null||closeAttempted||cleanupUnknown)throw Invalid();closeAttempted=true;var closing=image;try{closeReceipt=OwnershipEvidenceImageOwnerSource.CloseOriginalNormalSource(closing);source.ReleaseAfterClose(closing,closeReceipt);owner.ReleaseTransferredNormalImage(this,original);transferredCloseReceipt=new NormalTransferredImageCloseReceipt(this,closeReceipt);image=null;disposed=true;}catch{cleanupUnknown=true;throw;}}}
+ }
+ internal static OwnershipEvidenceImageOwnerSource.NormalImageObservation ReadTransferredNormalImage(OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate candidate,int timeoutMs=1000){var original=candidate as NormalTransferredImageSource;if(original==null)throw Invalid();return original.ReadCurrent(timeoutMs);}
+ internal static T WithTransferredNormalImageLaunch<T>(OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate candidate,int timeoutMs,Func<string,string,T> launch){var original=candidate as NormalTransferredImageSource;if(original==null||launch==null)throw Invalid();return original.WithLaunch(timeoutMs,launch);}
+ internal static NormalTransferredImageCloseReceipt ReadTransferredNormalImageCloseReceipt(OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate candidate){var original=candidate as NormalTransferredImageSource;if(original==null)throw Invalid();return original.ReadCloseReceipt();}
  void Live(){if(disposed||remaining()<1)throw Invalid();current();peer().Check();registration();}
  static Dictionary<string,object> Clone(object value){return DesktopTrustKeyHostSource.Parse(Utf8.GetBytes(V.Canonical(value,0)),false);}
  static void Equal(object a,object b){if(!V.Same(a,b))throw Invalid();}
@@ -47,11 +77,55 @@ internal sealed class NativeWorkerDeploymentSource:NativePreparationWorkerProven
   var observed=Observe(factory);activeObservation=observed;byte[] worker=null;
   try{observed.Check();Equal(input["bundle"],observed.Value["bundle"]);Equal(input["head"],observed.Value["head"]);var bundle=V.Map(observed.Value["bundle"]);Bound();Parent(bundle);Bound();var d=V.Map(V.Map(bundle["descriptor"])["snapshot"]);worker=peer().ReadPackagedWorker(V.Text(d,"workerHash"),Bound);Bound();var result=store.Install(bundle,V.Map(observed.Value["head"]),worker,DateTime.UtcNow);Bound();var after=Observe(factory);observed.Check();after.Check();Equal(after.Value["bundle"],bundle);Equal(after.Value["head"],observed.Value["head"]);return result;}finally{activeObservation=null;if(worker!=null)Array.Clear(worker,0,worker.Length);}
  }
+ internal Dictionary<string,object> InstallManagement(Dictionary<string,object> raw,Dictionary<string,object> binding){
+  if(installed)throw Invalid();installed=true;V.Exact(raw,"factoryRef,bundle,head");var input=Clone(raw);var factory=V.Ref(input["factoryRef"],false);Live();Validate(V.Map(input["bundle"]),V.Map(input["head"]),factory,DateTime.UtcNow);store.ValidateManagementInstall(binding,factory);storage.RequireDurability();
+  var observed=Observe(factory);activeObservation=observed;byte[] worker=null;
+  try{observed.Check();Equal(input["bundle"],observed.Value["bundle"]);Equal(input["head"],observed.Value["head"]);var bundle=V.Map(observed.Value["bundle"]);Bound();Parent(bundle);Bound();var d=V.Map(V.Map(bundle["descriptor"])["snapshot"]);worker=peer().ReadPackagedWorker(V.Text(d,"workerHash"),Bound);Bound();var result=store.InstallManagement(bundle,V.Map(observed.Value["head"]),worker,DateTime.UtcNow,binding,factory);Bound();var after=Observe(factory);observed.Check();after.Check();Equal(after.Value["bundle"],bundle);Equal(after.Value["head"],observed.Value["head"]);return result;}finally{activeObservation=null;if(worker!=null)Array.Clear(worker,0,worker.Length);}
+ }
+ internal Dictionary<string,object> ReadManagementSettlement(Dictionary<string,object> selection){
+  store.ValidateManagementSelection(selection);Live();storage.RequireDurability();return store.ReadManagementSettlement(selection);
+ }
+ // 새 목적 설치도 기존 공개 기대자료를 권위로 쓰지 않는다. 원 등록 scope와 독립 관측,
+ // 같은 package bytes/parent를 검산한 뒤 기존 설치 lock/CAS 안에만 결박한다.
+ internal Dictionary<string,object> InstallNormal(Dictionary<string,object> raw,Dictionary<string,object> scope){
+  if(installed)throw Invalid();installed=true;V.Exact(raw,"bundle,head");var input=Clone(raw);var supplied=V.Map(input["bundle"]);var factory=V.Ref(V.Map(V.Map(supplied["descriptor"])["snapshot"])["nativeFactoryRef"],false);
+  Live();Validate(supplied,V.Map(input["head"]),factory,DateTime.UtcNow);Equal(scope["packageRef"],V.Map(supplied["packageRecord"])["ref"]);storage.RequireDurability();
+  var observed=Observe(factory);activeObservation=observed;byte[] worker=null;
+  try{observed.Check();Equal(input["bundle"],observed.Value["bundle"]);Equal(input["head"],observed.Value["head"]);var bundle=V.Map(observed.Value["bundle"]);Bound();Parent(bundle);Bound();var d=V.Map(V.Map(bundle["descriptor"])["snapshot"]);worker=peer().ReadPackagedWorker(V.Text(d,"workerHash"),Bound);Bound();
+   var result=store.InstallNormal(bundle,V.Map(observed.Value["head"]),worker,DateTime.UtcNow,scope);Bound();var after=Observe(factory);observed.Check();after.Check();Equal(after.Value["bundle"],bundle);Equal(after.Value["head"],observed.Value["head"]);return result;
+  }finally{activeObservation=null;if(worker!=null)Array.Clear(worker,0,worker.Length);}
+ }
+ // caller factory/path 없이 동일 원 등록에 결박된 한 건만 찾는다. 이 metadata는
+ // request/claim/소진/OS 준비 권위가 아니며 별도의 normal producer가 그대로 재검산해야 한다.
+ internal Dictionary<string,object> ReadNormalImage(Dictionary<string,object> scope){return WithNormalImageForPreparation(scope,(image,check)=>image);}
+ // 보호 image의 원 관측 수명 안에서만 metadata 소비자를 실행한다. callback에 경로/worker bytes를 주지 않는다.
+ internal T WithNormalImageForPreparation<T>(Dictionary<string,object> scope,Func<Dictionary<string,object>,Action,T> consume){
+  if(consume==null)throw Invalid();
+  Live();try{storage.RequireDurability();}catch(InvalidOperationException e){if(storage.GetType()==typeof(WindowsNativeWorkerInstallationKernel)&&e.Message=="NATIVE_WORKER_INSTALLATION_UNSUPPORTED")throw new NormalImageNotStartedException();throw;}byte[] worker=null;normalLookup=true;
+  try{var binding=store.ReadNormalBinding(scope,false);normalLookup=false;var factory=V.Ref(binding["factoryRef"],false);var observed=Observe(factory);activeObservation=observed;var bundle=V.Map(binding["bundle"]);Bound();Equal(bundle,observed.Value["bundle"]);Equal(binding["headRef"],V.Map(observed.Value["head"])["ref"]);Parent(bundle);Bound();
+   var checkedBinding=store.ReadNormalBinding(scope);Equal(binding,checkedBinding);worker=peer().ReadPackagedWorker(V.Text(binding,"workerHash"),Bound);Bound();var result=new Dictionary<string,object>{{"state","NORMAL_START_WORKER_IMAGE_VERIFIED"},{"associationRef",NativeWorkerInstallationStoreSource.NormalBindingRef(binding)},{"installationRef",binding["installationRef"]},{"factoryRef",factory},{"descriptorRef",binding["descriptorRef"]},{"packageRef",V.Map(bundle["packageRecord"])["ref"]},{"buildReceiptRef",V.Map(bundle["buildReceipt"])["ref"]},{"headRef",binding["headRef"]},{"workerHash",binding["workerHash"]}};Bound();var value=consume(result,Bound);Bound();return value;
+  }finally{normalLookup=false;activeObservation=null;if(worker!=null)Array.Clear(worker,0,worker.Length);}
+ }
+ void CheckNormalImage(NormalRetainedImageSource source){if(source==null||!Object.ReferenceEquals(normalImage,source)||activeObservation==null)throw Invalid();Bound();}
+ void ReleaseNormalImage(NormalRetainedImageSource source){if(!Object.ReferenceEquals(normalImage,source))throw Invalid();normalImage=null;activeObservation=null;}
+ OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate TransferNormalImage(NormalRetainedImageSource source,NativeWorkerInstallationStoreSource.NormalInstalledImageSource installedSource,OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate image){if(!Object.ReferenceEquals(normalImage,source)||transferredImage!=null||activeObservation==null||installedSource==null||image==null)throw Invalid();Bound();var result=new NormalTransferredImageSource(this,installedSource,activeObservation,image);transferredImage=result;normalImage=null;return result;}
+ void CheckTransferredNormalImage(NormalTransferredImageSource source,Observation original){if(source==null||original==null||!Object.ReferenceEquals(transferredImage,source)||!Object.ReferenceEquals(activeObservation,original))throw Invalid();original.Check();Bound();}
+ void ReleaseTransferredNormalImage(NormalTransferredImageSource source,Observation original){if(!Object.ReferenceEquals(transferredImage,source)||!Object.ReferenceEquals(activeObservation,original))throw Invalid();transferredImage=null;activeObservation=null;}
+ // 후속 native factory만 one-shot owner를 인수한다. 기존 공개 host 경로에서는 호출하지 않는다.
+ internal NormalRetainedImageSource AcquireNormalImageForPreparation(Dictionary<string,object> scope){
+  if(normalImage!=null||transferredImage!=null)throw Invalid();Live();try{storage.RequireDurability();}catch(InvalidOperationException e){if(storage.GetType()==typeof(WindowsNativeWorkerInstallationKernel)&&e.Message=="NATIVE_WORKER_INSTALLATION_UNSUPPORTED")throw new NormalImageNotStartedException();throw;}
+  byte[] worker=null;NativeWorkerInstallationStoreSource.NormalInstalledImageSource installedSource=null;OwnershipEvidenceImageOwnerSource.INormalRetainedImageCandidate retained=null;NormalRetainedImageSource lease=null;bool success=false;normalLookup=true;
+  try{
+   var binding=store.ReadNormalBinding(scope,false);normalLookup=false;var factory=V.Ref(binding["factoryRef"],false);var observed=Observe(factory);activeObservation=observed;var bundle=V.Map(binding["bundle"]);Bound();Equal(bundle,observed.Value["bundle"]);Equal(binding["headRef"],V.Map(observed.Value["head"])["ref"]);Parent(bundle);Bound();
+   var checkedBinding=store.ReadNormalBinding(scope,false);Equal(binding,checkedBinding);worker=peer().ReadPackagedWorker(V.Text(binding,"workerHash"),Bound);Bound();installedSource=store.ReadNormalInstalledImageSource(scope);Bound();retained=installedSource.OpenRetainedImageSource(Math.Min(1000,remaining()));Bound();var result=new Dictionary<string,object>{{"state","NORMAL_START_WORKER_IMAGE_VERIFIED"},{"associationRef",NativeWorkerInstallationStoreSource.NormalBindingRef(binding)},{"installationRef",binding["installationRef"]},{"factoryRef",factory},{"descriptorRef",binding["descriptorRef"]},{"packageRef",V.Map(bundle["packageRecord"])["ref"]},{"buildReceiptRef",V.Map(bundle["buildReceipt"])["ref"]},{"headRef",binding["headRef"]},{"workerHash",binding["workerHash"]}};lease=new NormalRetainedImageSource(this,installedSource,retained,result);retained=null;normalImage=lease;success=true;return lease;
+  }catch{if(lease!=null)lease.Dispose();else if(retained!=null){var receipt=OwnershipEvidenceImageOwnerSource.CloseOriginalNormalSource(retained);installedSource.ReleaseAfterClose(retained,receipt);}throw;}
+  finally{normalLookup=false;if(!success)activeObservation=null;if(worker!=null)Array.Clear(worker,0,worker.Length);}
+ }
  internal override NativePreparationWorkerProvenanceSource.DeploymentRecord Read(string factoryKey,Func<int> callerRemaining,Action callerCurrent){
   callerCurrent();if(callerRemaining()<1)throw Invalid();var factory=V.Ref(DesktopTrustKeyHostSource.Parse(Utf8.GetBytes(factoryKey),false),false);storage.RequireDurability();var observed=Observe(factory);activeObservation=observed;
   try{Bound();var value=observed.Value;var bundle=V.Map(value["bundle"]);Parent(bundle);Bound();string path=store.ReadInstalled(bundle,V.Map(value["head"]));callerCurrent();Bound();if(callerRemaining()<1)throw Invalid();var original=new NativePreparationWorkerProvenanceSource.DeploymentRecord(V.Canonical(bundle["descriptor"],0),V.Canonical(bundle["packageRecord"],0),V.Canonical(bundle["buildReceipt"],0),path);originals.Add(original,Clone(value));return original;}finally{activeObservation=null;}
  }
  internal override void Check(NativePreparationWorkerProvenanceSource.DeploymentRecord original){Dictionary<string,object> before;if(original==null||!originals.TryGetValue(original,out before))throw Invalid();var bundle=V.Map(before["bundle"]);var d=V.Map(V.Map(bundle["descriptor"])["snapshot"]);var fresh=Observe(V.Ref(d["nativeFactoryRef"],false));activeObservation=fresh;try{Bound();Equal(bundle,fresh.Value["bundle"]);Equal(before["head"],fresh.Value["head"]);Parent(bundle);Bound();if(store.ReadInstalled(bundle,V.Map(fresh.Value["head"]))!=original.RootPath)throw Invalid();Bound();}finally{activeObservation=null;}}
 
- public void Dispose(){if(disposed)return;disposed=true;store.Dispose();}
+ public void Dispose(){if(disposed)return;if(normalImage!=null)normalImage.Dispose();if(transferredImage!=null)throw Invalid();store.Dispose();disposed=true;}
 }

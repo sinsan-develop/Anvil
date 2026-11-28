@@ -20,10 +20,21 @@ internal abstract class DesktopTrustKeyRootKernel {
 // Root 경로를 JSON/argv/환경에서 받지 않는다. 생성자는 OS IO를 하지 않는다.
 internal sealed class DesktopTrustKeyRootSource:IDisposable {
  readonly DesktopTrustKeyRootKernel kernel;readonly DesktopTrustKeyBudget budget;readonly string sid,path;readonly List<Tuple<IntPtr,DesktopTrustKeyDirectoryFact>> retained=new List<Tuple<IntPtr,DesktopTrustKeyDirectoryFact>>();
- bool disposed;internal readonly bool Created;internal bool CleanupSettled{get;private set;}
+ bool disposed,existingOnly;internal readonly bool Created;internal bool CleanupSettled{get;private set;}
  object spoolCreation,expectedSpoolCreation;
  readonly Dictionary<string,Tuple<IntPtr,DesktopTrustKeyDirectoryFact>> spoolDirectories=new Dictionary<string,Tuple<IntPtr,DesktopTrustKeyDirectoryFact>>(StringComparer.OrdinalIgnoreCase);
  object journalCreation;bool journalPermitTaken;IntPtr journalHandle;DesktopTrustKeyDirectoryFact journalFact;
+ readonly Dictionary<string,Tuple<IntPtr,DesktopTrustKeyDirectoryFact>> executionDirectories=new Dictionary<string,Tuple<IntPtr,DesktopTrustKeyDirectoryFact>>(StringComparer.OrdinalIgnoreCase);
+ internal string RetainExecutionConfigurationNamespace(string registration,bool create){
+  Check();string location=System.IO.Path.Combine(path,"execution-configuration.v1");
+  if(registration!=null){Guid id;if(!Guid.TryParseExact(registration,"D",out id)||id.ToString("D")!=registration||!executionDirectories.ContainsKey(location))throw Invalid();location=System.IO.Path.Combine(location,registration);}
+  Tuple<IntPtr,DesktopTrustKeyDirectoryFact> pinned;
+  if(executionDirectories.TryGetValue(location,out pinned)){if(create)throw Invalid();if(!Same(pinned.Item2,kernel.Observe(pinned.Item1)))throw Invalid();return location;}
+  if(create&&(existingOnly||!kernel.CreatePrivateExclusive(location,sid)))throw Invalid();
+  var fact=kernel.Inspect(location);if(fact==null||!fact.Exists||fact.Link||fact.Owner!=sid||!fact.Private)throw Invalid();
+  IntPtr handle=kernel.Retain(location);if(handle==IntPtr.Zero||handle==new IntPtr(-1))throw Invalid();
+  pinned=Tuple.Create(handle,fact);executionDirectories.Add(location,pinned);if(!Same(fact,kernel.Observe(handle)))throw Invalid();Check();return location;
+ }
  internal object TakeSpoolCreationPermit(){Check();object permit=spoolCreation;spoolCreation=null;return permit;}
  internal void ConsumeSpoolCreationPermit(object permit){Check();if(permit==null||!Object.ReferenceEquals(permit,expectedSpoolCreation))throw Invalid();expectedSpoolCreation=null;}
  internal DesktopTrustKeyDirectoryFact RetainSpoolNamespace(string allocation,bool create){
@@ -34,7 +45,7 @@ internal sealed class DesktopTrustKeyRootSource:IDisposable {
   }
   Tuple<IntPtr,DesktopTrustKeyDirectoryFact> pinned;
   if(spoolDirectories.TryGetValue(location,out pinned)){if(create)throw Invalid();CheckSpoolNamespace(pinned);return pinned.Item2;}
-  if(create&&!kernel.CreatePrivateExclusive(location,sid))throw Invalid();
+  if(create&&(existingOnly||!kernel.CreatePrivateExclusive(location,sid)))throw Invalid();
   var fact=kernel.Inspect(location);if(fact==null||!fact.Exists||fact.Link||fact.Owner!=sid||!fact.Private)throw Invalid();
   var handle=kernel.Retain(location);if(handle==IntPtr.Zero||handle==new IntPtr(-1))throw Invalid();
   pinned=Tuple.Create(handle,fact);spoolDirectories.Add(location,pinned);CheckSpoolNamespace(pinned);return fact;
@@ -46,23 +57,31 @@ internal sealed class DesktopTrustKeyRootSource:IDisposable {
  internal string JournalIdentity{get{CheckJournalNamespace();return journalFact.Identity;}}
  internal object TakeJournalCreationPermit(){Check();if(journalPermitTaken)return null;journalPermitTaken=true;return journalCreation;}
  internal void ConsumeJournalCreationPermit(object permit){Check();if(permit==null||!Object.ReferenceEquals(permit,journalCreation)||!journalPermitTaken)throw Invalid();journalCreation=null;}
- internal void RetainJournalNamespace(bool create){Check();string location=System.IO.Path.Combine(path,"native-journal.v1");if(journalHandle!=IntPtr.Zero){if(create)throw Invalid();CheckJournalNamespace();return;}if(create&&!kernel.CreatePrivateExclusive(location,sid))throw Invalid();var before=kernel.Inspect(location);if(before==null||!before.Exists||before.Link||before.Owner!=sid||!before.Private)throw Invalid();journalHandle=kernel.Retain(location);journalFact=before;CheckJournalNamespace();}
+ internal void RetainJournalNamespace(bool create){Check();string location=System.IO.Path.Combine(path,"native-journal.v1");if(journalHandle!=IntPtr.Zero){if(create)throw Invalid();CheckJournalNamespace();return;}if(create&&(existingOnly||!kernel.CreatePrivateExclusive(location,sid)))throw Invalid();var before=kernel.Inspect(location);if(before==null||!before.Exists||before.Link||before.Owner!=sid||!before.Private)throw Invalid();journalHandle=kernel.Retain(location);journalFact=before;CheckJournalNamespace();}
  internal void CheckJournalNamespace(){Check();if(journalHandle==IntPtr.Zero||journalFact==null||!Same(journalFact,kernel.Observe(journalHandle))||!Same(journalFact,kernel.Inspect(journalFact.Path)))throw Invalid();}
  DesktopTrustKeyRootSource(DesktopTrustKeyRootKernel source,DesktopTrustKeyBudget clock,string user,string location,bool created){kernel=source;budget=clock;sid=user;path=location;Created=created;}
  internal string PathValue{get{Check();return path;}}
  internal string Identity{get{Check();return retained[retained.Count-1].Item2.Identity;}}
- internal static DesktopTrustKeyRootSource Open(DesktopTrustKeyRootKernel kernel,DesktopTrustKeyBudget budget){
-  if(kernel==null||budget==null)throw Invalid();budget.Check();string sid=kernel.CurrentSid(),known=kernel.KnownFolder();Shape(known);if(String.IsNullOrEmpty(sid))throw Invalid();string root=System.IO.Path.Combine(known,"Anvil","Trust","v1");var result=new DesktopTrustKeyRootSource(kernel,budget,sid,root,!kernel.Inspect(root).Exists);
+ // 이해 reader 전용: 원 보호 directory만 열며 생성/발급 permit은 만들지 않는다.
+ internal static DesktopTrustKeyRootSource OpenExistingForUnderstanding(DesktopTrustKeyRootKernel kernel,DesktopTrustKeyBudget budget){return OpenRoot(kernel,budget,true);}
+ static readonly HashSet<DesktopTrustKeyRootSource> sdkUnknownRoots=new HashSet<DesktopTrustKeyRootSource>();
+ internal static DesktopTrustKeyRootSource OpenExistingForSdkSupervisor(DesktopTrustKeyRootKernel kernel,DesktopTrustKeyBudget budget){
+  lock(sdkUnknownRoots){if(sdkUnknownRoots.Count!=0)throw new InvalidOperationException("SDK_SUPERVISOR_CLEANUP_UNKNOWN");}
+  return OpenRoot(kernel,budget,true,true);
+ }
+ internal static DesktopTrustKeyRootSource Open(DesktopTrustKeyRootKernel kernel,DesktopTrustKeyBudget budget){return OpenRoot(kernel,budget,false);}
+ static DesktopTrustKeyRootSource OpenRoot(DesktopTrustKeyRootKernel kernel,DesktopTrustKeyBudget budget,bool existingOnly,bool sdkOnly=false){
+  if(kernel==null||budget==null)throw Invalid();budget.Check();string sid=kernel.CurrentSid(),known=kernel.KnownFolder();Shape(known);if(String.IsNullOrEmpty(sid))throw Invalid();string root=System.IO.Path.Combine(known,"Anvil","Trust","v1");var initial=kernel.Inspect(root);if(initial==null||existingOnly&&!initial.Exists)throw Invalid();var result=new DesktopTrustKeyRootSource(kernel,budget,sid,root,!initial.Exists);result.existingOnly=existingOnly;
   try{var ancestry=new List<string>();string next=known;while(next!=null){ancestry.Add(next);string parent=System.IO.Path.GetDirectoryName(next);if(parent==next)break;next=parent;if(ancestry.Count>64)throw Invalid();}ancestry.Reverse();foreach(string item in ancestry)result.Keep(item,item==known,false);
-   string cursor=known;foreach(string name in new[]{"Anvil","Trust","v1"}){cursor=System.IO.Path.Combine(cursor,name);budget.Check();var fact=kernel.Inspect(cursor);if(fact==null)throw Invalid();bool exclusive=false;if(!fact.Exists){if(cursor==root)exclusive=kernel.CreatePrivateExclusive(cursor,sid);else kernel.CreatePrivate(cursor,sid);budget.Check();}result.Keep(cursor,true,cursor==root);if(exclusive)result.journalCreation=new object();if(exclusive)result.spoolCreation=result.expectedSpoolCreation=new object();}result.Check();return result;
-  }catch{result.Dispose();throw Invalid();}
+   string cursor=known;foreach(string name in new[]{"Anvil","Trust","v1"}){cursor=System.IO.Path.Combine(cursor,name);budget.Check();var fact=kernel.Inspect(cursor);if(fact==null)throw Invalid();bool exclusive=false;if(!fact.Exists){if(existingOnly)throw Invalid();if(cursor==root)exclusive=kernel.CreatePrivateExclusive(cursor,sid);else kernel.CreatePrivate(cursor,sid);budget.Check();}result.Keep(cursor,true,cursor==root);if(exclusive)result.journalCreation=new object();if(exclusive)result.spoolCreation=result.expectedSpoolCreation=new object();}result.Check();return result;
+  }catch{if(!sdkOnly){result.Dispose();throw Invalid();}try{result.Dispose();}catch{}if(!result.CleanupSettled){lock(sdkUnknownRoots){sdkUnknownRoots.Add(result);}throw new InvalidOperationException("SDK_SUPERVISOR_CLEANUP_UNKNOWN");}throw Invalid();}
  }
  static Exception Invalid(){return DesktopTrustKeyParentBasisSource.Invalid();}
  static void Shape(string value){if(value==null||value.Length>1024||!System.Text.RegularExpressions.Regex.IsMatch(value,@"\A[A-Za-z]:\\")||System.IO.Path.GetFullPath(value)!=value)throw Invalid();if(value.Length==3)return;foreach(string p in value.Substring(3).Split('\\'))if(p.Length==0||p=="."||p==".."||p.EndsWith(".")||p.EndsWith(" "))throw Invalid();}
  void Keep(string location,bool requireUser,bool requirePrivate){Shape(location);budget.Check();var before=kernel.Inspect(location);if(before==null||!before.Exists||before.Link||requireUser&&before.Owner!=sid||requirePrivate&&!before.Private)throw Invalid();IntPtr handle=kernel.Retain(location);if(handle==IntPtr.Zero||handle==new IntPtr(-1)||retained.Any(x=>x.Item1==handle))throw Invalid();retained.Add(Tuple.Create(handle,before));var after=kernel.Observe(handle);if(!Same(before,after))throw Invalid();budget.Check();}
  static bool Same(DesktopTrustKeyDirectoryFact a,DesktopTrustKeyDirectoryFact b){return a!=null&&b!=null&&a.Exists&&b.Exists&&!a.Link&&!b.Link&&String.Equals(a.Path,b.Path,StringComparison.OrdinalIgnoreCase)&&a.Identity==b.Identity&&a.Owner==b.Owner&&a.Private==b.Private;}
- internal void Check(){if(disposed)throw Invalid();budget.Check();if(kernel.CurrentSid()!=sid)throw Invalid();foreach(var item in retained)if(!Same(item.Item2,kernel.Observe(item.Item1)))throw Invalid();budget.Check();}
- public void Dispose(){if(disposed)return;disposed=true;bool good=true;foreach(var pinned in spoolDirectories.Values){try{if(!kernel.Close(pinned.Item1))good=false;}catch{good=false;}}spoolDirectories.Clear();if(journalHandle!=IntPtr.Zero){try{if(!kernel.Close(journalHandle))good=false;}catch{good=false;}journalHandle=IntPtr.Zero;}for(int i=retained.Count-1;i>=0;i--){try{if(!kernel.Close(retained[i].Item1))good=false;}catch{good=false;}}CleanupSettled=good;}
+ internal void Check(){if(disposed)throw Invalid();budget.Check();if(kernel.CurrentSid()!=sid)throw Invalid();foreach(var item in retained)if(!Same(item.Item2,kernel.Observe(item.Item1)))throw Invalid();foreach(var item in executionDirectories.Values)if(!Same(item.Item2,kernel.Observe(item.Item1)))throw Invalid();budget.Check();}
+ public void Dispose(){if(disposed)return;disposed=true;bool good=true;foreach(var pinned in executionDirectories.Values){try{if(!kernel.Close(pinned.Item1))good=false;}catch{good=false;}}foreach(var pinned in spoolDirectories.Values){try{if(!kernel.Close(pinned.Item1))good=false;}catch{good=false;}}spoolDirectories.Clear();if(journalHandle!=IntPtr.Zero){try{if(!kernel.Close(journalHandle))good=false;}catch{good=false;}journalHandle=IntPtr.Zero;}for(int i=retained.Count-1;i>=0;i--){try{if(!kernel.Close(retained[i].Item1))good=false;}catch{good=false;}}CleanupSettled=good;}
 }
 internal sealed class WindowsDesktopTrustKeyRootKernel:DesktopTrustKeyRootKernel {
  [StructLayout(LayoutKind.Sequential)]struct SA{internal int Length;internal IntPtr Descriptor;internal int Inherit;}

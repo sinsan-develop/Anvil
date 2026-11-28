@@ -21,7 +21,7 @@ function fixture(){
   else if(sql.startsWith('INSERT INTO anvil.audit_events')&&sql.includes("'DENIED'")){}
   else {if(/^(INSERT|UPDATE|DELETE)/.test(sql))state.writes++;state.unexpected.push(sql);throw Error('UNEXPECTED_SQL:'+sql);}
   return {rows,rowCount:rows.length};}};
- const access={signProjectCursor:(v:string)=>contentHash(v),signMethodCursor:(v:string)=>contentHash(v),authenticated:async(t:string,_c:string|null,fn:any)=>{state.authCalls++;if(t!==token)throw new AuthFailure('AUTH_REQUIRED',401);state.localActor=null;state.localClient=null;try{return await fn(db,actor);}finally{state.localActor=null;state.localClient=null;}}} as unknown as AccessRepository;
+ const access={installationId:'33333333-3333-4333-8333-333333333303',signProjectCursor:(v:string)=>contentHash(v),signMethodCursor:(v:string)=>contentHash(v),authenticated:async(t:string,_c:string|null,fn:any)=>{state.authCalls++;if(t!==token)throw new AuthFailure('AUTH_REQUIRED',401);state.localActor=null;state.localClient=null;try{return await fn(db,actor);}finally{state.localActor=null;state.localClient=null;}}} as unknown as AccessRepository;
  const app=buildApp({},undefined,{repository:access,origin});const headers={host:'localhost:3830',cookie:'__Host-anvil.sid='+token};
  const get=(suffix:string,extra:Record<string,string>={})=>app.inject({method:'GET',url:'/api/v1/projects/'+pid+suffix,headers:{...headers,...extra}});
  const post=(payload:unknown)=>app.inject({method:'POST',url:'/api/v1/projects/'+pid+'/commands',headers:{...headers,origin,'x-anvil-csrf':csrf},payload:payload as any});

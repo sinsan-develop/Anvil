@@ -10,9 +10,9 @@ import {cloneV1,recordV1,refV1,type RuntimeRefV1 as Ref} from '../../../contract
 import {boundedSdkObject,maxSdkObjectBytes,sdkOpaqueId,supportedSdkUser} from '../adapters/secondary/schemas.ts';
 import {copyNormalWorkerStart} from '../adapters/secondary/normal-start-wire.ts';
 import {takeNormalFirstStart,type NormalStartWire} from './normal-start-coordinator.ts';
-import {originalNormalLiveDispatch,type NormalDispatchClaim,type NormalInstructionDriverInput} from './normal-instruction-coordinator.ts';
+import {originalNormalLiveDispatch,takeNormalFirstPermitSource,type NormalDispatchClaim,type NormalInstructionDriverInput} from './normal-instruction-coordinator.ts';
 import {NormalSdkSessionOutput} from './normal-sdk-session-output.ts';
-import {bindProfileOutput} from './normal-owned-spool-profile.ts';
+import {bindProfileOutput,takeProfileFirstSid} from './normal-owned-spool-profile.ts';
 
 type OutputOptions=ConstructorParameters<typeof NormalSdkSessionOutput>[0];
 type Scope=OutputOptions['scope'];
@@ -25,7 +25,7 @@ export type FirstSendCompletion={kind:'FIRST';summary:FirstSendSummary;commit(te
 export type LiveSendCompletion={kind:'LIVE';summary:LiveSendParent & Pick<FirstSendSummary,'inputEvidence'>;check():void;commit(terminal:Ref):void;abandon():void};
 /** 명시 source 의존성. 이 포트에 SDK 서명·등록 권한·보호 배정의 기본 구현은 없다. */
 export interface NormalFirstSendSource{
- profileRef:Ref;assignmentRef:Ref;slotRef:Ref;plannedSid:string;expiresAt:number;ownerSignal:AbortSignal;clock():number;
+ profileRef:Ref;assignmentRef:Ref;slotRef:Ref;plannedSid:string|null;expiresAt:number;ownerSignal:AbortSignal;clock():number;
  check(scope:Scope):{scopeDigest:string;expiresAt:number}|null;
  storage:Pick<OutputOptions['ports'],'classify'|'reserve'|'strictExclusive'|'settle'>;
  create(request:{start:Parent['start'];send:NormalInstructionDriverInput;scope:Scope;plannedSid:string},prompt:AsyncIterable<unknown>,lifetime:AbortSignal):Promise<Query>;
@@ -38,15 +38,41 @@ type InputOwner={wire:object;lease:Lease;parent:LiveSendParent;scope:Scope;sid:s
 const inputOwners=new WeakMap<NormalStartWire,InputOwner>();
 const issuedHandles=new WeakSet<object>();
 const leases=new WeakMap<NormalStartWire,Lease>();
+type FirstPermitHandoff={startEnvelope:Parent['start']['envelope'];sendEnvelope:NormalInstructionDriverInput['envelope'];
+ grantRef:Ref;startReadyRef:Ref;localAttemptRef:Ref;dispatchAttemptRef:Ref;permit:NormalInstructionDriverInput['permit'];proofResultRef:Ref;
+ scope:Scope;executionAuthority:NonNullable<ReturnType<typeof takeNormalFirstPermitSource>>;plannedSid:string};
+const firstPermitHandoffs=new WeakMap<object,{source:NormalFirstSendSource;value:FirstPermitHandoff|null;check():void}>();
+/** 원 create 호출 중 한 번만 읽는 메모리 인계. native는 원 packet/원장/설정을 별도로 재검산해야 한다. */
+export function takeNormalFirstPermitHandoff(request:object,source:NormalFirstSendSource):Readonly<{value:FirstPermitHandoff;check():void}>|null{
+ const saved=firstPermitHandoffs.get(request);if(!saved||saved.source!==source)return fail();
+ firstPermitHandoffs.delete(request);saved.check();
+ if(saved.value===null)return null;
+ const value=cloneV1(saved.value);saved.check();return Object.freeze({value,check:saved.check});
+}
+type ConfirmFirstDelivery=(step:IteratorResult<unknown>,canReturn:()=>boolean)=>void;
+const firstDeliveryHandoffs=new WeakMap<object,{source:NormalFirstSendSource;worker:NormalStartWire;prompt:AsyncIterable<unknown>;life:AbortSignal;confirm:ConfirmFirstDelivery}>();
+/** 등록 worker가 실제 SDK-facing iterator를 만들 때만 소비하는 단회 통지다. */
+export function takeNormalFirstInputDelivery(request:object,source:NormalFirstSendSource,worker:NormalStartWire,prompt:AsyncIterable<unknown>,life:AbortSignal){
+ const saved=firstDeliveryHandoffs.get(request);
+ if(!saved||saved.source!==source||saved.worker!==worker||saved.prompt!==prompt||saved.life!==life||life.aborted)return fail();
+ firstDeliveryHandoffs.delete(request);return saved.confirm;
+}
 const normalizeNext=NormalSdkSessionOutput.prototype.next,consumeInit=NormalSdkSessionOutput.prototype.consumeInit;
 const digest=(v:unknown)=>contentHash(canonicalJson(v));
 const fail=():never=>{throw Error('NORMAL_FIRST_SEND_UNKNOWN');};
 const shape=(v:unknown,keys:string[])=>!isProxy(v)&&recordV1(v,keys);
-type OutputOrigin={worker:NormalStartWire;scope:Scope;signal:AbortSignal;check:()=>number};
+type OutputOrigin={worker:NormalStartWire;scope:Scope;start:{startCommandId:string;assignmentId:string;contextBundleRef:Ref};signal:AbortSignal;check:()=>number};
 const bindingOrigins=new WeakMap<object,{storage:NormalFirstSendSource['storage'];origin:OutputOrigin}>();
 export function takeFirstOutputOrigin(ticket:object,storage:NormalFirstSendSource['storage'],worker:NormalStartWire){
  const saved=bindingOrigins.get(ticket);if(!saved||saved.storage!==storage||saved.origin.worker!==worker)return fail();
  bindingOrigins.delete(ticket);saved.origin.check();return saved.origin;
+}
+type FirstSidOrigin={source:NormalFirstSendSource;worker:NormalStartWire;basis:Omit<Scope,'plannedSidDigest'>;check():void};
+const firstSidOrigins=new WeakMap<object,FirstSidOrigin>();
+/** 원 READY/FIRST claim을 소비한 호출만 만든 일회 ticket. 발급자는 이 모듈 밖으로 내보내지 않는다. */
+export function takeFirstSidOrigin(ticket:object,source:NormalFirstSendSource,worker:NormalStartWire){
+ const saved=firstSidOrigins.get(ticket);if(!saved||saved.source!==source||saved.worker!==worker)return fail();
+ firstSidOrigins.delete(ticket);saved.check();return {basis:cloneV1(saved.basis),check:saved.check};
 }
 const sourceKeys=['profileRef','assignmentRef','slotRef','plannedSid','expiresAt','ownerSignal','clock','check','storage','create','close'];
 const storageKeys=['classify','reserve','strictExclusive','settle'] as const;
@@ -54,12 +80,13 @@ function native<T>(p:Promise<T>){if(!isPromise(p)||isProxy(p))return fail();retu
 function queryIterator(query:Query):Query[typeof Symbol.asyncIterator]{
  for(let object:object|null=query;object;object=Object.getPrototypeOf(object)){
   if(isProxy(object))return fail();const d=Object.getOwnPropertyDescriptor(object,Symbol.asyncIterator);
-  if(d)return 'value' in d&&typeof d.value==='function'&&!isProxy(d.value)?d.value:fail();
+  if(d)return 'value' in d&&typeof d.value==='function'?d.value:fail();
  }
  return fail();
 }
 export async function runNormalFirstSend(worker:NormalStartWire,claim:NormalDispatchClaim,source:NormalFirstSendSource,signal:AbortSignal,wire:object,port?:LiveInputPort):Promise<FirstSendCompletion>{
  const parent=takeNormalFirstStart(worker,claim);
+ const firstPermit=takeNormalFirstPermitSource(claim,wire);
  const keys=source&&!isProxy(source)&&Object.hasOwn(source,'stop')?[...sourceKeys,'stop']:sourceKeys;
  if(leases.has(worker)||!shape(source,keys))return fail();
  const lease:Lease={state:'PENDING',life:new AbortController(),closeStarted:false};leases.set(worker,lease);
@@ -69,21 +96,34 @@ export async function runNormalFirstSend(worker:NormalStartWire,claim:NormalDisp
  if(stop&&(!shape(stop,['store','readCurrent'])||typeof stop.readCurrent!=='function'||!shape(stop.store,['transport','exclusive'])||stop.store.transport!=='NORMAL_PROTECTED'||typeof stop.store.exclusive!=='function'))return fail();
  const stopRead=stop?.readCurrent,stopStore=stop?.store,stopExclusive=stopStore?.exclusive;
  const store=source.storage;if(!shape(store,[...storageKeys]))return fail();const methods={...store};
- if(![pinned.profileRef,pinned.assignmentRef,pinned.slotRef].every(v=>!isProxy(v)&&refV1(v))||!sdkOpaqueId(pinned.plannedSid)||
+ if(![pinned.profileRef,pinned.assignmentRef,pinned.slotRef].every(v=>!isProxy(v)&&refV1(v))||pinned.plannedSid!==null&&!sdkOpaqueId(pinned.plannedSid)||
   !(pinned.ownerSignal instanceof AbortSignal)||pinned.ownerSignal.aborted||!Number.isSafeInteger(pinned.expiresAt)||[pinned.clock,pinned.check,pinned.create,pinned.close,...Object.values(methods)].some(fn=>typeof fn!=='function'))return fail();
- const {input}=claim,e=input.envelope,plannedSid=pinned.plannedSid,scope:Scope=cloneV1({projectId:e.context.projectId,executionId:e.context.executionId,generation:e.context.executionGeneration,
+ const {input}=claim,e=input.envelope,basis=cloneV1({projectId:e.context.projectId,executionId:e.context.executionId,generation:e.context.executionGeneration,
   registrationRef:e.executorRegistrationRef,profileRef:pinned.profileRef,assignmentRef:pinned.assignmentRef,slotRef:pinned.slotRef,grantRef:parent.grantRef,
-  startReadyRef:parent.startReadyRef,dispatchAttemptRef:input.dispatchAttemptRef,sessionBindingRef:e.payload.sessionBindingRef,plannedSidDigest:digest(plannedSid)});
+  startReadyRef:parent.startReadyRef,dispatchAttemptRef:input.dispatchAttemptRef,sessionBindingRef:e.payload.sessionBindingRef});
+ if(signal.aborted||claim.remaining()<=0)return fail();
+ const sidTicket={};let ownedSid:string|null,sidLast=-Infinity,sidUntil=pinned.expiresAt;
+ firstSidOrigins.set(sidTicket,{source,worker,basis,check:()=>{
+  if(signal.aborted||pinned.ownerSignal.aborted||claim.remaining()<=0||!shape(source,keys)||
+   source.clock!==pinned.clock||source.check!==pinned.check||source.ownerSignal!==pinned.ownerSignal||source.plannedSid!==pinned.plannedSid||
+   digest(source.profileRef)!==digest(basis.profileRef)||digest(source.slotRef)!==digest(basis.slotRef)||digest(source.assignmentRef)!==digest(basis.assignmentRef))return fail();
+  const now=pinned.clock.call(source);sidUntil=Math.min(sidUntil,source.expiresAt);
+  if(!Number.isSafeInteger(source.expiresAt)||!Number.isSafeInteger(now)||now<sidLast||now>=sidUntil)return fail();sidLast=now;
+ }});
+ try{ownedSid=takeProfileFirstSid(sidTicket,source,worker);}finally{firstSidOrigins.delete(sidTicket);}
+ const plannedSid=ownedSid??pinned.plannedSid;if(!sdkOpaqueId(plannedSid)||ownedSid!==null&&pinned.plannedSid!==null)return fail();
+ const scope:Scope={...basis,plannedSidDigest:digest(plannedSid)};
  const scopeDigest=digest(scope);
- let expiresAt=pinned.expiresAt,last=-Infinity,monoEnd=Infinity,readyToCommit=false;
+ let expiresAt=pinned.expiresAt,last=-Infinity,monoEnd=Infinity,readyToCommit=false,firstRequest:object|undefined;
  let ownerTimer:ReturnType<typeof setTimeout>|undefined;
  const abandon=()=>{
+  if(firstRequest){firstPermitHandoffs.delete(firstRequest);firstDeliveryHandoffs.delete(firstRequest);}
   lease.state='UNKNOWN';lease.life.abort();clearTimeout(ownerTimer);pinned.ownerSignal.removeEventListener('abort',abandon);
   if(lease.query&&!lease.closeStarted){lease.closeStarted=true;try{void native(pinned.close.call(source,lease.query)).catch(()=>undefined);}catch{}}
  };
  const current=()=>{
   if(lease.state==='UNKNOWN'||!shape(source,keys)||source.create!==pinned.create||source.close!==pinned.close||source.check!==pinned.check||source.clock!==pinned.clock||
-   source.stop!==stop||stop&&(!shape(stop,['store','readCurrent'])||stop.readCurrent!==stopRead||stop.store!==stopStore||!shape(stopStore,['transport','exclusive'])||stopStore!.exclusive!==stopExclusive)||source.ownerSignal!==pinned.ownerSignal||pinned.ownerSignal.aborted||!Number.isSafeInteger(source.expiresAt)||source.plannedSid!==plannedSid||source.storage!==store||!shape(store,[...storageKeys])||storageKeys.some(k=>store[k]!==methods[k])||
+   source.stop!==stop||stop&&(!shape(stop,['store','readCurrent'])||stop.readCurrent!==stopRead||stop.store!==stopStore||!shape(stopStore,['transport','exclusive'])||stopStore!.exclusive!==stopExclusive)||source.ownerSignal!==pinned.ownerSignal||pinned.ownerSignal.aborted||!Number.isSafeInteger(source.expiresAt)||source.plannedSid!==pinned.plannedSid||source.storage!==store||!shape(store,[...storageKeys])||storageKeys.some(k=>store[k]!==methods[k])||
    digest(source.profileRef)!==digest(scope.profileRef)||digest(source.slotRef)!==digest(scope.slotRef)||digest(source.assignmentRef)!==digest(scope.assignmentRef))return fail();
   const c=pinned.check.call(source,cloneV1(scope)),now=pinned.clock.call(source);
   if(!shape(c,['scopeDigest','expiresAt'])||!c||c.scopeDigest!==scopeDigest||!Number.isSafeInteger(c.expiresAt)||!Number.isSafeInteger(now)||now<last)return fail();
@@ -104,19 +144,44 @@ export async function runNormalFirstSend(worker:NormalStartWire,claim:NormalDisp
   const message=boundedSdkObject({type:'user',message:{role:'user',content:text},parent_tool_use_id:null,session_id:plannedSid},maxSdkObjectBytes);
   if(supportedSdkUser(message.value)!=='SUPPORTED')return fail();
   const inputEvidence={dispatchAttemptRef:cloneV1(input.dispatchAttemptRef),instructionRef:cloneV1(e.payload.instructionRef),partsRef:cloneV1(e.payload.partsRef),instructionDigest:contentHash(input.instruction.bytes),messageDigest:message.digest};
-  let iterated=false,pulled=false,yielded=false,resolveYield!:()=>void;
+  // 원 profile이 SID를 발급한 source는 내부 prompt와 실제 SDK-facing iterator가 다르다.
+  const profileBoundary=ownedSid!==null;
+  let iterated=false,pulled=false,yielded=false,resolveYield!:()=>void,firstStep:IteratorResult<unknown>|undefined;
   const provided=new Promise<void>(resolve=>{resolveYield=resolve;});
   const prompt=Object.freeze({[Symbol.asyncIterator](){
    if(iterated)return fail();iterated=true;guard();
-   return Object.freeze({async next(){if(pulled)return{done:true,value:undefined};pulled=true;arm();const value=cloneV1(message.value);yielded=true;resolveYield();return{done:false,value};}});
+   return Object.freeze({async next(){
+    if(pulled)return{done:true,value:undefined};
+    pulled=true;arm();const step={done:false as const,value:cloneV1(message.value)};
+    if(profileBoundary)firstStep=step;else{yielded=true;resolveYield();}
+    return step;
+   }});
   }});
   const send={...cloneV1({...input,instruction:null}),instruction:{...cloneV1({...input.instruction,bytes:null}),bytes:new Uint8Array(input.instruction.bytes)}};
   if(NormalSdkSessionOutput.prototype.next!==normalizeNext||NormalSdkSessionOutput.prototype.consumeInit!==consumeInit)return fail();
-  const created=native(pinned.create.call(source,{start:copyNormalWorkerStart(parent.start),send,scope:cloneV1(scope),plannedSid},prompt,lease.life.signal)).then(query=>{
+  const request={start:copyNormalWorkerStart(parent.start),send,scope:cloneV1(scope),plannedSid};
+  firstRequest=request;
+  if(profileBoundary)firstDeliveryHandoffs.set(request,{source,worker,prompt,life:lease.life.signal,confirm(step,canReturn){
+   if(leases.get(worker)!==lease||!firstStep||firstStep!==step||yielded||!canReturn())return fail();
+   arm();
+   // 동기 guard가 원 iterator를 닫을 수도 있어 반환 직전에 다시 검산한다.
+   if(!canReturn())return fail();
+   firstStep=undefined;yielded=true;resolveYield();
+  }});
+  firstPermitHandoffs.set(request,{source,check:()=>{if(firstRequest!==request)return fail();guard();},value:firstPermit?cloneV1({startEnvelope:parent.start.envelope,sendEnvelope:input.envelope,
+   grantRef:parent.grantRef,startReadyRef:parent.startReadyRef,localAttemptRef:input.localAttemptRef,dispatchAttemptRef:input.dispatchAttemptRef,
+   permit:input.permit,proofResultRef:input.proofResultRef,scope,executionAuthority:firstPermit,plannedSid}):null});
+  const releaseHandoffs=()=>{firstPermitHandoffs.delete(request);firstDeliveryHandoffs.delete(request);firstRequest=undefined;};
+  let pending:Promise<Query>;
+  try{pending=native(pinned.create.call(source,request,prompt,lease.life.signal));}catch(error){releaseHandoffs();throw error;}
+  const created=pending.finally(releaseHandoffs).then(query=>{
    if(!query||typeof query!=='object'||isProxy(query)||issuedHandles.has(query))return fail();
+   // 일반 영수증/accessor는 Query가 아니다. callable data descriptor를 확인한 뒤에만 소유한다.
+   const iterate=queryIterator(query);
    issuedHandles.add(query);lease.raw=query;lease.query=query;
-   if(lease.state==='UNKNOWN'){abandon();return fail();}
-   lease.iterate=queryIterator(query);return query;
+   // 원 Query의 callable Proxy는 실행하지 않되 생성한 자기 Query의 정리 책임은 유지한다.
+   if(lease.state==='UNKNOWN'||isProxy(iterate)){abandon();return fail();}
+   lease.iterate=iterate;return query;
   });
   const query=await Promise.race([created,interrupted]);arm();
   const interrupt=stop?interruptMethod(query):undefined;
@@ -125,14 +190,17 @@ export async function runNormalFirstSend(worker:NormalStartWire,claim:NormalDisp
   }
   const iterate=lease.iterate;if(!iterate||queryIterator(query)!==iterate)return fail();
   const iterator=Reflect.apply(iterate,query,[]);
-  if(!iterator||typeof iterator!=='object'||isProxy(iterator)||(!Object.is(iterator,query)&&issuedHandles.has(iterator))){
-   // 같은 iterator를 이미 가진 다른 owner에 대한 close 권위를 추론하지 않는다.
+  // 참조가 없는 반환값은 인수한 원 Query만 기존 abandon 경로에서 정리한다.
+  if(iterator===null||(typeof iterator!=='object'&&typeof iterator!=='function'))return fail();
+  if(typeof iterator!=='object'||isProxy(iterator)||(!Object.is(iterator,query)&&issuedHandles.has(iterator))){
+   // 다른 owner의 handle일 수 있는 반환값에서는 close 권위를 추론하지 않는다.
    lease.closeStarted=true;return fail();
   }
   issuedHandles.add(iterator);lease.iterator=iterator;arm();
   const origin={owner:worker,attempt:claim,query,iterator};
+  if(!('contextBundleRef' in parent.start.envelope.payload)||!refV1(parent.start.envelope.payload.contextBundleRef))return fail();
   const binding=Object.freeze({});
-  bindingOrigins.set(binding,{storage:store,origin:{worker,scope:cloneV1(scope),signal:lease.life.signal,check:()=>{
+  bindingOrigins.set(binding,{storage:store,origin:{worker,scope:cloneV1(scope),start:cloneV1({startCommandId:parent.start.envelope.commandId,assignmentId:parent.start.envelope.context.assignmentId,contextBundleRef:parent.start.envelope.payload.contextBundleRef}),signal:lease.life.signal,check:()=>{
    if(leases.get(worker)!==lease||lease.query!==query||lease.iterator!==iterator||origin.attempt!==claim)return fail();
    current();return expiresAt;
   }}});
@@ -230,12 +298,12 @@ export async function requestNormalLiveStop(worker:NormalStartWire,item:NormalSt
    checkedAt=Date.parse(projection.checkedAt);end=Math.min(end,Date.parse(projection.expiresAt));check();
   };
   const key=receiptKeyV1(item.envelope);
-  const makeRow=(sequence:1|2,state:'STOP_ATTEMPTED'|'STOP_UNCONFIRMED',previousRef:Ref|null)=>{
-   const snapshot={sequence,state,key,commandRef:item.commandRef,envelopeHash:item.envelope.envelopeHash,stopScopeRef:item.envelope.payload.stopScopeRef,target,previousRef,recordedAt:new Date(check()).toISOString()};
+  const makeRow=(sequence:1|2,state:'STOP_ATTEMPTED'|'STOP_UNCONFIRMED',previousRef:Ref|null,requestedAt?:string)=>{
+   const snapshot={sequence,state,key,commandRef:item.commandRef,envelopeHash:item.envelope.envelopeHash,stopScopeRef:item.envelope.payload.stopScopeRef,target,previousRef,recordedAt:new Date(check()).toISOString(),...(requestedAt===undefined?{}:{requestedAt})};
    return{ref:{id:randomUUID(),version:1,contentHash:digest(snapshot)},snapshot};
   };
-  const append=async(previous:ReturnType<typeof makeRow>|null)=>{
-   const expected=previous?[previous]:[],row=makeRow(previous?2:1,previous?'STOP_UNCONFIRMED':'STOP_ATTEMPTED',previous?.ref??null);
+  const append=async(previous:ReturnType<typeof makeRow>|null,requestedAt?:string)=>{
+   const expected=previous?[previous]:[],row=makeRow(previous?2:1,previous?'STOP_UNCONFIRMED':'STOP_ATTEMPTED',previous?.ref??null,requestedAt);
    let entered=false,readBack=false,closed=false;
    const active=()=>{if(closed)return unavailable();check();};
    try{
@@ -252,11 +320,12 @@ export async function requestNormalLiveStop(worker:NormalStartWire,item:NormalSt
    check();if(!readBack)return unavailable();return row;
   };
   await witness();const first=await append(null);
-  await witness();check();
-  const occurredAt=new Date(owner.now()).toISOString();
+  await witness();
+  const requestedAt=new Date(check()).toISOString();
   try{await native(Reflect.apply(owner.interrupt,query,[]));}catch{/* 호출 경계를 통과했다. 실제 종료는 여전히 미확인이다. */}
-  check();const second=await append(first);
-  return{rows:[first,second],requestedAt:occurredAt};
+  check();const terminal=await append(first,requestedAt);
+  // 두 번째 strict-close 이전에 같은 거래에서 검산한 정확 두 행만 반환한다.
+  return [first,terminal];
  }finally{if(!attempted&&owner.stopToken===token)owner.stopToken=null;}
 }
 

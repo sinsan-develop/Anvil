@@ -2,19 +2,24 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),Module=require('node:module'),path=require('node:path');
 const {canonicalJson,contentHash}=require('../../apps/desktop/src/runtime-catalogue-profile.cjs');
 // 기존 실제 등록 owner/host-client fixture만 메모리 재사용. 기존 test는 등록/실행하지 않는다.
-let fixtures;
+let fixtures,syntheticResultOwner;
 test.before(async()=>{
  const file=require.resolve('./desktop-trust-registration.test.cjs'),m=new Module(file,module),before=[];
  const register=()=>{};register.before=fn=>before.push(fn);const original=Module.createRequire(file);
  m.filename=file;m.paths=module.paths;m.require=name=>name==='node:test'?register:original(name);
- m._compile(fs.readFileSync(file,'utf8')+'\nmodule.exports={liveNativeOwner,enrollmentFixture,setFiles(io){profileRamFiles=io;},get runtime(){return nativeRuntime;},get other(){return nativeRuntimeOther;}};',file);
+ m.withResultOwner=(factory,...args)=>{
+  const owner=syntheticResultOwner;
+  return m.exports.runtime.createOwnedSpoolController(owner?owner(factory):factory,...args);
+ };
+ const source=fs.readFileSync(file,'utf8').replace("name==='./native-proof-runtime.cjs'?nativeRuntime:original(name)","name==='./native-proof-runtime.cjs'?Object.freeze({...nativeRuntime,createOwnedSpoolController:module.withResultOwner}):original(name)");
+ m._compile(source+'\nmodule.exports={liveNativeOwner,enrollmentFixture,setFiles(io){profileRamFiles=io;},get runtime(){return nativeRuntime;},get other(){return nativeRuntimeOther;}};',file);
  assert.equal(before.length,1);await before[0]();fixtures=m.exports;
 });
 const id=n=>'ce140001-0000-4000-8000-'+String(n).padStart(12,'0'),ref=n=>({id:id(n),version:1,contentHash:'a'.repeat(64)});
 function model(f,mode='NORMAL',profile=null){
  const row=f.stored(),scope={projectId:row.projectId,connectorId:row.registration.connectorRef.id,executionId:id(1),executionGeneration:1,grantRef:ref(2),credentialGeneration:1};
  const config={origin:row.origin,ca:'TEST_ONLY_EXPLICIT_CA',scope},calls=[],spawn=f.ports.spawn;let expiresAt=new Date(f.dependencies.now()+5000).toISOString();
- let metadata,reply,offset=0,onFrame=()=>{},respond;
+ let metadata,reply,offset=0,onFrame=()=>{},respond,prepareRespond;
  const typedReply=request=>{
   const recordedAt=new Date(f.dependencies.now()).toISOString(),result={transport:'NORMAL_PROTECTED',proofResultRef:ref(20),cacheControl:'no-store',nonceConsumed:true,executionAuthorized:false,dispatchPerformed:false};
   if(request.method==='GET')return {...result,items:[],nextCursor:'cursor1',hasMore:false,observedAt:recordedAt,expiresAt};
@@ -28,16 +33,16 @@ function model(f,mode='NORMAL',profile=null){
   const v=JSON.parse(Buffer.from(raw).toString());if(!v.operation.startsWith('NORMAL_EXECUTION_')&&!(profile&&v.operation.startsWith('NORMAL_SPOOL_')))return write(raw,encoding,done);
   assert.ok(Buffer.byteLength(raw)<=65536);assert.equal(v.sequence,calls.filter(x=>x.child===child).length+4);calls.push({...v,child});
   queueMicrotask(()=>{let data;onFrame(v);
-   if(profile&&v.operation.startsWith('NORMAL_SPOOL_'))data=profile.handle(v,child,metadata);
+   if(profile&&(v.operation.startsWith('NORMAL_SPOOL_')||v.operation.startsWith('NORMAL_EXECUTION_UNDERSTANDING_RANGE_RESULT_')||['NORMAL_EXECUTION_BEGIN','NORMAL_EXECUTION_WRITE','NORMAL_EXECUTION_EXECUTE'].includes(v.operation)))data=profile.handle(v,child,metadata);
    else if(v.operation==='NORMAL_EXECUTION_BOOTSTRAP'){assert.equal(v.payload.attemptId,row.attemptId);assert.deepEqual(v.payload.scope,scope);metadata={slotId:id(3),receiptRef:ref(4),origin:row.origin,scope,expiresAt,caHash:contentHash(config.ca)};data=metadata;}
    else if(v.operation==='NORMAL_EXECUTION_RENEW'){assert.equal(v.payload.attemptId,row.attemptId);assert.deepEqual(v.payload.previous,metadata);assert.ok(Date.parse(metadata.expiresAt)<=f.dependencies.now());expiresAt=new Date(f.dependencies.now()+5000).toISOString();metadata={...metadata,slotId:id(11),receiptRef:ref(12),expiresAt};data=mode==='RENEW_UNKNOWN'?{...metadata,caHash:'b'.repeat(64)}:metadata;}
-   else if(v.operation==='NORMAL_EXECUTION_CALL'){assert.equal(v.payload.attemptId,row.attemptId);assert.equal(v.payload.slotId,metadata.slotId);const r=v.payload.request;reply=Buffer.from(canonicalJson(v.payload.kind==='PREPARE'?{path:r.path,query:r.query,auth:'A'.repeat(20),challengeRef:ref(5),requestId:id(6),expiresAt}:respond?respond(r,v.payload.body):mode==='PAIR'?typedReply(r):mode==='MAX'?{value:'x'.repeat(2812587-12)}:{commands:[]}));offset=0;data=chunk();}
+   else if(v.operation==='NORMAL_EXECUTION_CALL'){assert.equal(v.payload.attemptId,row.attemptId);assert.equal(v.payload.slotId,metadata.slotId);const r=v.payload.request;reply=Buffer.from(canonicalJson(['PREPARE','UNDERSTANDING_RANGE_PREPARE'].includes(v.payload.kind)?(prepareRespond?prepareRespond(r):{path:r.path,query:r.query,auth:r.path.endsWith('/understanding-response-read')?Buffer.from(canonicalJson({fixture:'original read proof'})).toString('base64url'):'A'.repeat(20),challengeRef:ref(5),requestId:id(6),expiresAt}):respond?respond(r,v.payload.body):mode==='PAIR'?typedReply(r):mode==='MAX'?{value:'x'.repeat(2812587-12)}:{commands:[]}));offset=0;data=chunk();}
    else if(v.operation==='NORMAL_EXECUTION_READ'){assert.equal(v.payload.handle,id(7));assert.equal(v.payload.offset,offset);data=chunk();}
    else throw Error('UNEXPECTED_NORMAL_OPERATION');
    child.stdout.emit('data',Buffer.from(canonicalJson({schemaVersion:1,purpose:'DESKTOP_TRUST_KEY_RESULT_V1',requestId:v.requestId,sequence:v.sequence,rootIdentity:mode==='ROOT'?'OTHER_ROOT':'TEST_ONLY_ROOT',data})+'\n'));done();
   });return true;
  };if(mode==='CLOSE'){child.stdin.end=(_a,_b,done)=>{queueMicrotask(()=>{child.stdout.emit('end');child.emit('close',1);done?.();});};}return child;};
- return{config,calls,expiresAt,respond(fn){respond=fn;},onFrame(fn){onFrame=fn;},request:{method:'GET',path:'/api/v1/connectors/'+scope.connectorId+'/executions/'+scope.executionId+'/commands',query:'',body:null,expiresAt}};
+ return{config,calls,expiresAt,respond(fn){respond=fn;},prepareRespond(fn){prepareRespond=fn;},onFrame(fn){onFrame=fn;},request:{method:'GET',path:'/api/v1/connectors/'+scope.connectorId+'/executions/'+scope.executionId+'/commands',query:'',body:null,expiresAt}};
 }
 test('REGISTERED 실제 owner→bundle bootstrap→제한 host client, 매 작업 새 lease/root 검산',async()=>{
  const f=await fixtures.liveNativeOwner(),m=model(f),before=f.calls(),client=f.owner.createNormalCredentialBootstrap(m.config);
@@ -174,7 +179,135 @@ test('이미 발송한 GET 도중 dispose는 늦은 응답을 성공으로 바�
  assert.equal(f.owner.isBusy(),false);assert.equal(f.timers(),0);
 });
 
-async function pollingFixture(profile=null,workerOptions=false,mixed=false){
+for(const mode of ['READ_SEND_OK','READ_SEND_CHUNK','READ_SEND_MISSING','READ_SEND_CLOSE_UNKNOWN','READ_SEND_EXPIRE_CLOSE','READ_SEND_BAD_PROOF','READ_OK','READ_REPEAT','READ_FORGED','READ_BAD_HASH','READ_BAD_REF','READ_METADATA','READ_UNKNOWN','READ_NONORDINARY','READ_CLOSE_UNKNOWN','READ_DEADLINE','READ_PRE_BODY','READ_REVOKED','OK','REPLAY_TIME','EXACT_BYTES','NONE','DENIED','EXPIRED','GET_DENIED','NO_SDK','NO_ORIGIN','START','BUNDLE','BUNDLE_HASH','SESSION','SESSION_HASH','SOURCE_CHANGED_BEFORE','SOURCE_CHANGED_CLOSE','SCOPE','REGISTRATION','ASSIGNMENT','PACKET','CREDENTIAL','RANGE_REF','SOURCE_REF','SEQUENCE','INIT_ALIAS','TAIL_ALIAS','BLOCKS','TOTAL_BYTES','EXTRA','DISCOVERY','CANCELLED','CLOSE_UNKNOWN','EXPIRED_CLOSE','REVOKED'])test('FN09 등록 실행기의 명시 고정 범위 획득·원 close 및 읽기0 '+mode,async()=>{
+ const sendMode=mode.startsWith('READ_SEND_'),rangeText=mode==='READ_SEND_CHUNK'?'가'.repeat(25000):'선택된 이해 근거';
+ const q=await outputProfile(),x=await pollingFixture(q.profile,true,true,sendMode&&mode!=='READ_SEND_MISSING'?{mode:'NORMAL_PROTECTED',purpose:'FN09_FIXED_RANGE_SELECTION'}:undefined),{wire:unused,...input}=x.input;
+ q.bind(x);
+ input.timeoutMs=2000;
+ // 기존 DISCOVERY와 같은 원 worker/FIRST/init 경로다. SDK/파일/프로세스는 모두 기존 RAM fixture다.
+ let sdkMessages=0;
+ const sdk={expiresAt:x.clock()+4000,check:scope=>({scopeDigest:contentHash(canonicalJson(scope)),expiresAt:x.clock()+4000}),classify:()=> 'ORDINARY',close:async()=>{},
+  async create(request,prompt){await prompt[Symbol.asyncIterator]().next();const sid=request.plannedSid;return{[Symbol.asyncIterator](){return{async next(){
+   const i=sdkMessages++;if(i===0)return{done:false,value:{type:'system',subtype:'init',uuid:'init',session_id:sid,apiKeySource:'none',claude_code_version:'2.1.224',cwd:'fixture',tools:[],mcp_servers:[],model:'fixture',permissionMode:'default',slash_commands:[],output_style:'fixture',skills:[],plugins:[]}};
+   if(i===1)return{done:false,value:{type:'assistant',uuid:'answer',session_id:sid,parent_tool_use_id:null,message:{content:[{type:'text',text:rangeText}]}}};
+   return{done:true,value:undefined};
+  }}}};}};
+ const worker=x.source.createWorkerStartPolling(x.pair,input,mode==='NO_SDK'?undefined:sdk),signal=new AbortController(),scope=x.m.config.scope;
+ if(!['NO_SDK','NO_ORIGIN'].includes(mode)){
+  assert.equal((await worker.run(x.signal)).state,'LIMIT_REACHED');
+  for(let i=0;i<50&&(q.state.holds.size||sdkMessages<3);i++)await new Promise(r=>setImmediate(r));
+  assert.ok(sdkMessages>=3);assert.equal(q.state.holds.size,0);
+ }
+ const before=x.m.calls.length,stamp=new Date(x.clock()).toISOString(),end=new Date(x.clock()+3000).toISOString();
+ assert.equal(x.m.calls.length,before);assert.equal(typeof worker.acquireUnderstandingRange,'function');
+ if(mode==='OK'){const ordinary=x.source.createStartPolling(x.pair,x.input);await assert.rejects(ordinary.acquireUnderstandingRange(signal.signal));assert.equal(x.m.calls.length,before);}
+ const path='/api/v1/connectors/'+scope.connectorId+'/executions/'+scope.executionId+'/understanding-response-read/range',hash=v=>contentHash(canonicalJson(v));
+ const target={method:'GET',path,queryHash:hash({}),bodyHash:hash(null)},frame={schemaVersion:1,challengeRef:ref(5),proof:{...target,requestId:id(6),grantRef:scope.grantRef,credentialGeneration:scope.credentialGeneration,serverNonce:Buffer.alloc(32,1).toString('base64url')},signature:Buffer.alloc(64,2).toString('base64url')};
+ const context={...scope,registrationRef:x.f.stored().registration.registrationRef,startCommandId:id(56),startCommandRef:ref(785),assignmentRef:ref(40),preparationRef:ref(784),contextBundleRef:ref(50),sessionBindingRef:ref(92)};
+ const selection={requestRef:ref(777),resultRef:ref(778),initConfirmationRef:ref(779),tailRef:ref(781),firstSequence:3,lastSequence:3,ranges:[{outputRef:ref(780),sequence:3,payloadDigest:'d'.repeat(64),textBlocks:1,textBytes:20}]};
+ let rangeRows;
+ if(mode.startsWith('READ_')){
+  const files=[...q.local.files].filter(([p])=>require('node:path').basename(p).startsWith('sdk-session-output.')&&p.endsWith('.json')).sort(([a],[b])=>a.localeCompare(b));
+  rangeRows=files.map(([,f])=>JSON.parse(f.bytes));assert.equal(rangeRows.length,3);
+  const row=rangeRows[2];
+  if(mode==='READ_NONORDINARY'){row.snapshot.classification='QUARANTINED';row.ref.contentHash=hash(row.snapshot);files[2][1].bytes=Buffer.from(canonicalJson(row)+'\n');}
+  selection.initConfirmationRef=rangeRows[1].ref;selection.tailRef=row.ref;selection.ranges=[{outputRef:row.ref,sequence:3,payloadDigest:row.snapshot.payloadDigest,textBlocks:1,textBytes:Buffer.byteLength(rangeText)}];
+ }
+
+ if(mode==='SCOPE')context.executionGeneration++;if(mode==='REGISTRATION')context.registrationRef=ref(790);if(mode==='ASSIGNMENT')context.assignmentRef=ref(790);
+ if(mode==='START')context.startCommandId=id(790);if(mode==='BUNDLE')context.contextBundleRef=ref(790);if(mode==='SESSION')context.sessionBindingRef=ref(790);
+ if(mode==='BUNDLE_HASH')context.contextBundleRef.contentHash='e'.repeat(64);if(mode==='SESSION_HASH')context.sessionBindingRef.contentHash='e'.repeat(64);
+ if(mode==='SOURCE_REF')selection.resultRef.version=2;if(mode==='SEQUENCE')selection.ranges[0].sequence++;
+ if(mode==='INIT_ALIAS')selection.ranges[0].outputRef=selection.initConfirmationRef;if(mode==='TAIL_ALIAS')selection.ranges[0].outputRef={...selection.tailRef,contentHash:'e'.repeat(64)};
+ if(mode==='BLOCKS')selection.ranges[0].textBlocks=201;
+ if(mode==='EXACT_BYTES')selection.ranges[0].textBytes=2097152;
+ if(mode==='TOTAL_BYTES'){selection.lastSequence=4;selection.ranges[0].textBytes=1048576;selection.ranges.push({...selection.ranges[0],outputRef:ref(782),sequence:4,textBytes:1048577});}
+ let terminal=['NONE','DENIED','EXPIRED','GET_DENIED'].includes(mode),closes=0;
+ const outcome=(status,stage)=>({kind:'NORMAL_UNDERSTANDING_RANGE_NOT_ACQUIRED',status,stage,path,query:'',requestId:id(6),slotRef:ref(4),expiresAt:end});
+ x.m.prepareRespond(r=>{assert.equal(r.path,path);return terminal&&mode!=='GET_DENIED'?outcome(mode,'PREPARE'):{path,query:'',auth:Buffer.from(canonicalJson(frame)).toString('base64url'),challengeRef:frame.challengeRef,requestId:id(6),expiresAt:end};});
+ let exact;
+ x.m.respond(r=>{
+  assert.equal(r.path,path);assert.equal(r.method,'GET');assert.equal(r.query,'');assert.equal(r.body,null);
+  if(terminal&&mode==='GET_DENIED')return outcome('DENIED','REQUEST');
+  const receipt={kind:'NORMAL_UNDERSTANDING_RANGE_ACQUIRED',binding:{...scope,transport:'NORMAL_PROTECTED',mode:'EXECUTION',scopeDigest:'b'.repeat(64),publicKeyFingerprint:'c'.repeat(64)},credentialRef:mode==='CREDENTIAL'?ref(799):ref(4),challengeRef:frame.challengeRef,packetHash:mode==='PACKET'?'f'.repeat(64):hash({frame,target}),target,requestId:id(6),rangeRequestRef:{...ref(787),version:mode==='RANGE_REF'?2:1},context,selection,observedAt:stamp,expiresAt:end};
+  exact={transport:'NORMAL_PROTECTED',status:mode==='DISCOVERY'?'DISCOVERY_ACQUIRED':'RANGE_ACQUIRED',proofResultRef:{...ref(788),contentHash:hash(receipt)},receipt,sourceAvailable:false,selectionAvailable:false,cacheControl:'no-store',nonceConsumed:true,executionAuthorized:false,dispatchPerformed:false};
+  if(mode==='EXTRA')exact.text='허용하지 않은 원문';return exact;
+ });
+ const children=new Set(),concurrent=[];
+ x.m.onFrame(v=>{
+  const child=x.m.calls.at(-1).child;
+  if(mode==='READ_PRE_BODY'&&v.operation==='NORMAL_SPOOL_PROFILE_STATE')x.advance(3500);
+  if(!children.has(child)){children.add(child);child.once('close',()=>{closes++;if(mode==='EXPIRED_CLOSE')x.advance(5000);if(mode==='SOURCE_CHANGED_CLOSE')sdk.expiresAt++;});}
+  if(v.payload.kind==='UNDERSTANDING_RANGE_PREPARE'){
+   concurrent.push(assert.rejects(worker.acquireUnderstandingRange(signal.signal)),assert.rejects(worker.run(signal.signal)),assert.rejects(worker.renew(signal.signal)));
+   if(mode==='CLOSE_UNKNOWN')child.stdin.end=(_a,_b,done)=>{queueMicrotask(()=>{child.stdout.emit('end');child.emit('close',1);done?.();});};
+  }
+ });
+ if(mode==='REPLAY_TIME')x.advance(10);if(mode==='CANCELLED')signal.abort();if(mode==='REVOKED')x.f.owner.invalidate();
+ if(mode==='SOURCE_CHANGED_BEFORE')sdk.expiresAt++;
+ const files=canonicalJson([...q.local.files].map(([p,f])=>[p,f.bytes.toString('base64')]));
+ if(mode.startsWith('READ_')||['OK','REPLAY_TIME','EXACT_BYTES','NONE','DENIED','EXPIRED','GET_DENIED'].includes(mode)){
+  if(terminal){assert.deepEqual(await worker.acquireUnderstandingRange(signal.signal),{kind:'NOT_ACQUIRED',status:mode==='GET_DENIED'?'DENIED':mode});terminal=false;}
+  const result=await worker.acquireUnderstandingRange(signal.signal);assert.equal(result.kind,'RANGE_ACQUIRED');
+  assert.deepEqual(result.rangeRequestRef,exact.receipt.rangeRequestRef);assert.deepEqual(result.selection,selection);assert.notDeepEqual(result.rangeRequestRef,selection.requestRef);
+  assert.equal(Object.isFrozen(result),true);assert.equal(Object.isFrozen(result.selection.ranges[0]),true);assert.equal(closes,children.size);
+  assert.equal(result.sourceAvailable,false);assert.equal(result.executionAuthorized,false);assert.equal('ticket'in result,false);assert.equal(/"text"|plannedSid|session_id|private|bodyHash/.test(JSON.stringify(result)),false);
+  await assert.rejects(x.pair.get.send(result,signal.signal));await assert.rejects(x.pair.post.send(result,signal.signal));
+  if(mode.startsWith('READ_')){
+   assert.equal(typeof worker.readUnderstandingRange,'function');
+   const projection={schemaVersion:1,kind:'FIXED_RANGE_SELECTION',attribution:'SESSION_ONLY',projectId:scope.projectId,executionId:scope.executionId,executionGeneration:scope.executionGeneration,requestRef:result.rangeRequestRef,acquisitionRef:result.acquisitionRef,sourceRequestRef:selection.requestRef,sourceResultRef:selection.resultRef,contextBundleRef:context.contextBundleRef,initConfirmationRef:selection.initConfirmationRef,tailRef:selection.tailRef,firstSequence:3,lastSequence:3,beforeRef:rangeRows[1].ref,afterRef:null,parts:[{outputRef:rangeRows[2].ref,sequence:3,payloadDigest:rangeRows[2].snapshot.payloadDigest,blockIndex:0,kind:'ASSISTANT_TEXT',text:rangeText,textHash:contentHash(rangeText)}],wholeConversationComplete:false,executionAuthorized:false};
+   const expectedBody=canonicalJson(projection),expectedHash=hash(projection),handle=q.profile.handle,steps=[];let nativeReads=0,prepareCount=0,sendCount=0,parentChild,physicalClosed=false,upload=[],uploadOffset=0;
+   const sendProof={...frame,proof:{...frame.proof,method:'POST',path:path.replace(/\/range$/,'/'+result.rangeRequestRef.id+'/result'),bodyHash:expectedHash}};
+   const auth=Buffer.from(canonicalJson(sendProof)).toString('base64url');
+   const consume=bytes=>{assert.equal(physicalClosed,true);assert.equal(bytes.toString(),expectedBody);assert.equal(contentHash(bytes),expectedHash);steps.push('send');sendCount++;return {state:'TEST_ONLY_TRANSPORT_UNCONFIRMED'};};
+   q.profile.handle=(v,...args)=>{
+    if(v.operation==='NORMAL_EXECUTION_UNDERSTANDING_RANGE_RESULT_PREPARE'){
+     assert.equal(args[0],parentChild);assert.equal(physicalClosed,false);steps.push('prepare');prepareCount++;
+     assert.deepEqual(v.payload,{attemptId:x.f.stored().attemptId,slotId:id(3),requestRef:result.rangeRequestRef,acquisitionRef:result.acquisitionRef,bodyHash:expectedHash});
+     const bad=mode==='READ_SEND_BAD_PROOF'?Buffer.from(canonicalJson({...sendProof,proof:{...sendProof.proof,bodyHash:'f'.repeat(64)}})).toString('base64url'):auth;
+     return {state:'NATIVE_RANGE_RESULT_PREPARED',requestRef:result.rangeRequestRef,acquisitionRef:result.acquisitionRef,preparedHash:'b'.repeat(64),auth:bad,expiresAt:end};
+    }
+    if(v.operation==='NORMAL_EXECUTION_UNDERSTANDING_RANGE_RESULT_SEND'){assert.notEqual(args[0],parentChild);return consume(Buffer.from(v.payload.body));}
+    if(v.operation==='NORMAL_EXECUTION_BEGIN'){assert.equal(v.payload.kind,'UNDERSTANDING_RANGE_RESULT_SEND');assert.equal(v.payload.bodyHash,expectedHash);assert.notEqual(args[0],parentChild);return {handle:id(810)};}
+    if(v.operation==='NORMAL_EXECUTION_WRITE'){assert.equal(v.payload.handle,id(810));assert.equal(v.payload.offset,uploadOffset);const b=Buffer.from(v.payload.bytes,'base64url');upload.push(b);uploadOffset+=b.length;return {handle:id(810),offset:uploadOffset};}
+    if(v.operation==='NORMAL_EXECUTION_EXECUTE'){assert.equal(v.payload.handle,id(810));return consume(Buffer.concat(upload));}
+
+    if(v.operation==='NORMAL_SPOOL_CLOSE'&&v.payload.understandingRange){
+     nativeReads++;parentChild=args[0];steps.push('native-close');parentChild.once('close',()=>{physicalClosed=true;steps.push('physical-close');if(mode==='READ_SEND_EXPIRE_CLOSE')x.advance(5000);});const received=v.payload.understandingRange;
+     assert.deepEqual(received,{requestRef:result.rangeRequestRef,acquisitionRef:result.acquisitionRef,selection,bodyHash:expectedHash});
+     if(mode==='READ_UNKNOWN')return {state:'UNKNOWN'};
+     const child=args[0];
+     if(mode==='READ_CLOSE_UNKNOWN'||mode==='READ_SEND_CLOSE_UNKNOWN')child.stdin.end=(_a,_b,done)=>{queueMicrotask(()=>{child.stdout.emit('end');child.emit('close',1);done?.();});};
+     if(mode==='READ_DEADLINE')child.once('close',()=>x.advance(5000));
+     if(mode==='READ_REVOKED')x.f.owner.invalidate();
+     return {state:'CLOSED_CONFIRMED',understandingRange:{state:mode==='READ_METADATA'?'NATIVE_METADATA_CLOSED':'NATIVE_RANGE_CLOSED',requestRef:result.rangeRequestRef,acquisitionRef:mode==='READ_BAD_REF'?ref(899):result.acquisitionRef,bodyHash:mode==='READ_BAD_HASH'?'f'.repeat(64):expectedHash}};
+    }return handle(v,...args);
+   };
+   const beforeRead=x.m.calls.length,read=()=>sendMode?worker.transmitUnderstandingRange(result,signal.signal):worker.readUnderstandingRange(mode==='READ_FORGED'?structuredClone(result):result,signal.signal);
+   if(sendMode&&['READ_SEND_OK','READ_SEND_CHUNK','READ_SEND_MISSING'].includes(mode)){
+    const selected=await read();assert.deepEqual(selected,{state:mode==='READ_SEND_MISSING'?'SIGNING_UNAVAILABLE':'TRANSMISSION_UNCONFIRMED',requestRef:result.rangeRequestRef,acquisitionRef:result.acquisitionRef,bodyHash:expectedHash,executionAuthorized:false,dispatchPerformed:false});
+    assert.equal(JSON.stringify(selected).includes(rangeText),false);assert.equal(nativeReads,1);
+    assert.equal(prepareCount,mode==='READ_SEND_MISSING'?0:1);assert.equal(sendCount,mode==='READ_SEND_MISSING'?0:1);
+    if(sendCount)assert.deepEqual(steps.slice(0,4),['native-close','prepare','physical-close','send']);
+   }else if(['READ_OK','READ_REPEAT'].includes(mode)){const selected=await read();assert.deepEqual(selected,{kind:'RANGE_READ_VERIFIED',requestRef:result.rangeRequestRef,acquisitionRef:result.acquisitionRef,bodyHash:expectedHash,executionAuthorized:false,dispatchPerformed:false});assert.equal('projection'in selected,false);assert.equal(JSON.stringify(selected).includes('선택된 이해 근거'),false);assert.equal(nativeReads,1);assert.equal(/session_id|plannedSid|cwd|subjectBindingRef|basisRefs/.test(JSON.stringify(selected)),false);}
+   else {await assert.rejects(read);if(sendMode)assert.equal(sendCount,0);}
+   if(mode==='READ_FORGED')assert.equal(x.m.calls.length,beforeRead);
+   if(mode==='READ_PRE_BODY')assert.equal(x.m.calls.slice(beforeRead).some(v=>v.operation==='NORMAL_SPOOL_RESUME'||v.operation==='NORMAL_SPOOL_CLOSE'),false);
+   const count=x.m.calls.length;await assert.rejects(read);assert.equal(x.m.calls.length,count);
+  }
+
+ }else{
+  await assert.rejects(worker.acquireUnderstandingRange(signal.signal));const n=x.m.calls.length;
+  await assert.rejects(worker.acquireUnderstandingRange(signal.signal));assert.equal(x.m.calls.length,n);
+ }
+ await Promise.all(concurrent);
+ const calls=x.m.calls.slice(before);assert.ok(calls.every(v=>v.operation==='NORMAL_EXECUTION_READ'||mode.startsWith('READ_')&&['NORMAL_SPOOL_PROFILE_STATE','NORMAL_SPOOL_RESUME','NORMAL_SPOOL_CLOSE'].includes(v.operation)||sendMode&&['NORMAL_EXECUTION_UNDERSTANDING_RANGE_RESULT_PREPARE','NORMAL_EXECUTION_UNDERSTANDING_RANGE_RESULT_SEND','NORMAL_EXECUTION_BEGIN','NORMAL_EXECUTION_WRITE','NORMAL_EXECUTION_EXECUTE'].includes(v.operation)||v.operation==='NORMAL_EXECUTION_CALL'&&['UNDERSTANDING_RANGE_PREPARE','UNDERSTANDING_RANGE_REQUEST'].includes(v.payload.kind)));
+ if(['NO_SDK','NO_ORIGIN','SOURCE_CHANGED_BEFORE'].includes(mode))assert.equal(calls.length,0);
+ assert.equal(calls.filter(v=>(!mode.startsWith('READ_')&&v.operation.startsWith('NORMAL_SPOOL_'))||['NORMAL_SPOOL_RESERVE','NORMAL_SPOOL_SETTLE'].includes(v.operation)||v.payload.request?.method==='POST'||v.operation.includes('UNDERSTANDING_RESULT')).length,0);
+ assert.equal(canonicalJson([...q.local.files].map(([p,f])=>[p,f.bytes.toString('base64')])),files);
+});
+
+async function pollingFixture(profile=null,workerOptions=false,mixed=false,resultConfiguration=undefined){
  const f=await fixtures.liveNativeOwner(),base=f.dependencies.now();let offset=0;
  f.dependencies.now=()=>base+offset;f.ports.now=()=>base+offset;
  const m=model(f,'PAIR',profile),scope=m.config.scope,clock=f.dependencies.now,signal=new AbortController().signal;
@@ -213,7 +346,7 @@ async function pollingFixture(profile=null,workerOptions=false,mixed=false){
  const current={transport:'NORMAL_PROTECTED',async current(e,attempt){return {transport:'NORMAL_PROTECTED',key:{...local,commandId:e.commandId},envelopeHash:e.envelopeHash,grantRef:scope.grantRef,localAttemptRef:attempt,sourceObservationRefs:[ref(47)],osOwnershipRef:ref(62),checkedAt:new Date(clock()).toISOString(),expiresAt:new Date(clock()+5000).toISOString()};}};
  const wire={transport:'NORMAL_PROTECTED',async send(value){seen.wires++;assert.equal(Buffer.from(value.options.bytes).toString(),bodies[1]);return {transport:'NORMAL_PROTECTED',responseRef:ref(63),processRef:null};}};
  const input={expected,intakeStore:store.intake(),journalStore:store,current,wire,timeoutMs:1000,deadline:clock()+30000,maxPages:1,idleMs:1};
- const source=profile?f.owner.createProfileExecutionClients(m.config):f.owner.createNormalExecutionClients(m.config),pair=await source.bootstrap(signal);
+ const source=profile?f.owner.createProfileExecutionClients(m.config,resultConfiguration):f.owner.createNormalExecutionClients(m.config),pair=await source.bootstrap(signal);
  if(profile){delete input.intakeStore;delete input.journalStore;}
  return {f,m,local,clock,signal,memory,input,source,pair,seen,advance(ms){offset+=ms;}};
 }
@@ -356,14 +489,14 @@ for(const scenario of ['OK','CAPACITY','WRONG_PROOF','LOST_SETTLE','OWNER_LOST',
  scenario==='OK'?'등록 owner 원 Query의 SDK 대기 중 독립 START ACK가 끝나고 같은 보호 예약에 출력이 정착한다':'보호 SDK 출력 거절 '+scenario,async()=>{
  const q=await outputProfile(),x=await pollingFixture(q.profile,true,true);q.bind(x);
  const {wire:unused,...input}=x.input;input.timeoutMs=2000;
- const sid='ram-session',message={type:'assistant',uuid:'private',session_id:sid,parent_tool_use_id:null,message:{content:[{type:'text',text:'합성 격리 본문'}]}};
- const init={type:'system',subtype:'init',uuid:'init',session_id:sid,apiKeySource:'none',claude_code_version:'2.1.224',cwd:'fixture',tools:[],mcp_servers:[],model:'fixture',permissionMode:'default',slash_commands:[],output_style:'fixture',skills:[],plugins:[]};
+ let sid;const message={type:'assistant',uuid:'private',session_id:sid,parent_tool_use_id:null,message:{content:[{type:'text',text:'합성 격리 본문'}]}};
+ const init={type:'system',subtype:'init',uuid:'init',session_id:null,apiKeySource:'none',claude_code_version:'2.1.224',cwd:'fixture',tools:[],mcp_servers:[],model:'fixture',permissionMode:'default',slash_commands:[],output_style:'fixture',skills:[],plugins:[]};
  let created=0,reads=0,independent,asked=0,valid=true,iteratorCalls=0,callGetter=0,proxyCalls=0,alternativeReads=0,ownQuery;const closed=[];
  if(scenario==='CAPACITY')q.state.room=0;if(scenario==='LOST_SETTLE')q.state.mode='LOSE';
- const sdk={plannedSid:sid,expiresAt:x.clock()+(scenario==='EXPIRED'?200:4000),check:scope=>valid?{scopeDigest:contentHash(canonicalJson(scope)),expiresAt:x.clock()+4000}:null,
+ const sdk={expiresAt:x.clock()+(scenario==='EXPIRED'?200:4000),check:scope=>valid?{scopeDigest:contentHash(canonicalJson(scope)),expiresAt:x.clock()+4000}:null,
   classify:v=>v.uuid==='private'?'SENSITIVE':'ORDINARY',close:async query=>{closed.push(query);},
-  async create(_,prompt){
-   created++;const user=await prompt[Symbol.asyncIterator]().next();assert.equal(user.value.message.content,'보호 출력 시험 입력');
+  async create(request,prompt){
+   created++;sid=request.plannedSid;assert.match(sid,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);assert.equal(request.scope.plannedSidDigest,contentHash(canonicalJson(sid)));message.session_id=sid;init.session_id=sid;const user=await prompt[Symbol.asyncIterator]().next();assert.equal(user.value.message.content,'보호 출력 시험 입력');assert.equal(user.value.session_id,sid);
    const query={};ownQuery=query;const acquire=function(){assert.equal(this,query);iteratorCalls++;return {async next(){
     const n=reads++;assert.ok(q.state.parked);
     if(n===0&&scenario==='OK'){
@@ -416,15 +549,102 @@ for(const scenario of ['OK','CAPACITY','WRONG_PROOF','LOST_SETTLE','OWNER_LOST',
  }finally{x.source.dispose();fixtures.setFiles(undefined);}
 });
 
+for(const mode of ['CALLER_SID','RNG_FAILURE','INVALID_UUID','EXPIRED','CANCELLED','EXPIRED_DURING_ISSUE','SID_ADDED'])test('등록 FIRST SID 발급의 효과 전 거절과 재발급0 '+mode,async(t)=>{
+ const q=await outputProfile(),x=await pollingFixture(q.profile,true,true);q.bind(x);
+ const {wire:unused,...input}=x.input;input.timeoutMs=1200;
+ let creates=0,issued=0;
+ const sdk={expiresAt:x.clock()+(mode==='EXPIRED'?0:4000),check:scope=>({scopeDigest:contentHash(canonicalJson(scope)),expiresAt:x.clock()+4000}),
+  classify:()=> 'ORDINARY',close:async()=>{},create:async()=>{creates++;throw Error('UNEXPECTED_QUERY');}};
+ if(mode==='CALLER_SID')sdk.plannedSid='caller-selected';
+ const crypto=require('node:crypto'),original=crypto.randomUUID;
+ const mocked=t.mock.method(crypto,'randomUUID',function(...args){
+  if(new Error().stack.includes('takeProfileFirstSid')){
+   issued++;if(mode==='RNG_FAILURE')throw Error('TEST_ONLY_RANDOM_UNAVAILABLE');
+   if(mode==='INVALID_UUID')return 'not-a-uuid';if(mode==='EXPIRED_DURING_ISSUE')x.advance(5000);if(mode==='SID_ADDED')sdk.plannedSid='late-caller-sid';
+  }
+  return Reflect.apply(original,crypto,args);
+ });
+ try{
+  if(mode==='CALLER_SID'){assert.throws(()=>x.source.createWorkerStartPolling(x.pair,input,sdk));}
+  else{
+   const poll=x.source.createWorkerStartPolling(x.pair,input,sdk);
+   if(mode==='CANCELLED')x.source.dispose();
+   await poll.run(x.signal).catch(()=>{});
+   const first=issued;await poll.run(x.signal).catch(()=>{});assert.equal(issued,first,'동일 원 시도 재입장으로 UUID 재발급0');
+  }
+  assert.equal(creates,0);assert.equal(q.state.settlements,0);
+  assert.equal(issued,['RNG_FAILURE','INVALID_UUID','EXPIRED_DURING_ISSUE','SID_ADDED'].includes(mode)?1:0);
+ }finally{mocked.mock.restore();x.source.dispose();fixtures.setFiles(undefined);}
+});
+
+for(const mode of ['CLOSE_PENDING','CLOSE_DURING_CHECK','CLOSE_AFTER_RETURN'])test('첫 SDK next의 실제 반환과 독립 init을 함께 검산한다 '+mode,async()=>{
+ const q=await outputProfile(),x=await pollingFixture(q.profile,true,true);q.bind(x);
+ const {wire:unused,...input}=x.input;input.timeoutMs=1200;
+ let creates=0,firstRejected=0,outputs=0,ownQuery,closeDuringCheck;
+ const closes=[];
+ const sdk={expiresAt:x.clock()+4000,check(scope){
+   const close=closeDuringCheck;closeDuringCheck=undefined;close?.();
+   return{scopeDigest:contentHash(canonicalJson(scope)),expiresAt:x.clock()+4000};
+  },classify:()=> 'ORDINARY',close:async query=>{closes.push(query);},
+  async create(request,prompt){
+   creates++;
+   const input=prompt[Symbol.asyncIterator](),pending=input.next();
+   if(mode==='CLOSE_AFTER_RETURN'){
+    const first=await pending;assert.equal(first.done,false);assert.equal(first.value.message.content,'보호 출력 시험 입력');
+    assert.equal((await input.return()).done,true);
+    await assert.rejects(input.next(),/NORMAL_WORKER_INPUT_UNAVAILABLE/);
+   }else{
+    const rejected=assert.rejects(pending).then(()=>{firstRejected++;});
+    if(mode==='CLOSE_DURING_CHECK')closeDuringCheck=()=>{void input.return();};
+    else assert.equal((await input.return()).done,true);
+    await rejected;
+   }
+   const init={type:'system',subtype:'init',uuid:'init',session_id:request.plannedSid,apiKeySource:'none',claude_code_version:'2.1.224',cwd:'fixture',tools:[],mcp_servers:[],model:'fixture',permissionMode:'default',slash_commands:[],output_style:'fixture',skills:[],plugins:[]};
+   ownQuery={[Symbol.asyncIterator](){return {async next(){return outputs++?{done:true,value:undefined}:{done:false,value:init};}};}};
+   return ownQuery;
+  }};
+ try{
+  const poll=x.source.createWorkerStartPolling(x.pair,input,sdk),result=await poll.run(x.signal);
+  if(mode==='CLOSE_DURING_CHECK')assert.equal(closeDuringCheck,undefined,'마지막 동기 검산 중 SDK return을 실행했다');
+  const records=()=>[...q.local.files].filter(([key])=>key.endsWith('.json')).map(([,file])=>JSON.parse(file.bytes).snapshot?.state);
+  assert.ok(records().includes('SESSION_INIT_CONFIRMED'),'동일 원 Query의 독립 init은 보호 보관한다');
+  assert.ok(records().includes('SEND_DISPATCH_ATTEMPTED'));
+  if(mode==='CLOSE_AFTER_RETURN'){
+   assert.equal(firstRejected,0);assert.equal(result.state,'LIMIT_REACHED');assert.equal(result.cursor.afterSequence,2);
+   assert.ok(records().includes('FIRST_SEND_INPUT_AND_INIT_RECORDED'));
+   assert.ok(x.seen.events.some(e=>e.commandId===id(90)));
+   assert.equal(creates,1);return;
+  }
+  assert.equal(firstRejected,1);
+  assert.equal(result.state,'UNKNOWN',JSON.stringify({cursor:result.cursor,records:records(),events:x.seen.events}));
+  // START와 SEND를 한 page에서 읽으므로 보관 ACK가 있어도 page cursor는 처음 값에 남는다.
+  assert.equal(result.cursor.afterSequence,0,'페이지는 원 cursor에 남는다');
+  assert.ok(!records().includes('FIRST_SEND_INPUT_AND_INIT_RECORDED'));
+  const sendEvents=x.seen.events.filter(e=>e.commandId===id(90));
+  assert.deepEqual(sendEvents.map(e=>e.type),['RECEIVED','PREPARED','PERMIT_RECORDED','UNKNOWN'],'수신·허가·불명 이력만 ACK에 포함되고 입력 제공이나 응답은 정착하지 않는다');
+  assert.equal(sendEvents.at(-1).reasonCode,'RECORD_UNCERTAIN');
+  const readAcks=()=>[...q.local.files].filter(([key])=>/^acks\.[0-9]+\.json$/.test(path.basename(key))).sort(([a],[b])=>a.localeCompare(b)).map(([,file])=>JSON.parse(file.bytes));
+  const sentPermits=x.seen.permits,events=structuredClone(x.seen.events),acks=readAcks();
+  const last=acks.at(-1);
+  assert.ok(events.some(e=>e.commandId===id(56)&&e.type==='PERMIT_RECORDED'));
+  assert.equal(last?.snapshot.highestContiguous,events.length,'보관 ACK는 이미 기록된 관측만 대조한다');
+  assert.equal(last?.snapshot.storedCount,events.length);
+  const replay=await poll.run(x.signal);
+  assert.equal(replay.state,'UNKNOWN');assert.equal(replay.cursor.afterSequence,0);
+  assert.equal(creates,1);assert.equal(outputs,1);
+  assert.deepEqual(closes,[ownQuery]);assert.equal(x.seen.permits,sentPermits);assert.deepEqual(x.seen.events,events);assert.deepEqual(readAcks(),acks);
+ }finally{x.source.dispose();fixtures.setFiles(undefined);}
+});
+
 for(const mode of ['PULL','NO_PULL','DISPOSE','CURRENT_LOST','EARLY_RETURN'])test('동일 등록 Query가 실제 소비한 후속 입력만 정착한다 '+mode,async()=>{
  const q=await outputProfile(),x=await pollingFixture(q.profile,true,'FOLLOW');q.bind(x);
  const {wire:unused,...input}=x.input;input.timeoutMs=1200;
  let queryCount=0,iterators=0,reader,pull,outputs=0,duplicate,valid=true;
- const delivered=[],sid='ram-session';
- const init={type:'system',subtype:'init',uuid:'init',session_id:sid,apiKeySource:'none',claude_code_version:'2.1.224',cwd:'fixture',tools:[],mcp_servers:[],model:'fixture',permissionMode:'default',slash_commands:[],output_style:'fixture',skills:[],plugins:[]};
- const sdk={plannedSid:sid,expiresAt:x.clock()+4000,check:scope=>valid?{scopeDigest:contentHash(canonicalJson(scope)),expiresAt:x.clock()+4000}:null,
-  classify:()=> 'ORDINARY',close:async()=>{},async create(_,prompt){
-   queryCount++;reader=prompt[Symbol.asyncIterator]();const first=await reader.next();delivered.push(first.value.message.content);
+ const delivered=[];
+ const init={type:'system',subtype:'init',uuid:'init',session_id:null,apiKeySource:'none',claude_code_version:'2.1.224',cwd:'fixture',tools:[],mcp_servers:[],model:'fixture',permissionMode:'default',slash_commands:[],output_style:'fixture',skills:[],plugins:[]};
+ const sdk={expiresAt:x.clock()+4000,check:scope=>valid?{scopeDigest:contentHash(canonicalJson(scope)),expiresAt:x.clock()+4000}:null,
+  classify:()=> 'ORDINARY',close:async()=>{},async create(request,prompt){
+   init.session_id=request.plannedSid;assert.match(init.session_id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);queryCount++;reader=prompt[Symbol.asyncIterator]();const first=await reader.next();delivered.push(first.value.message.content);
    if(mode!=='NO_PULL'){
     pull=reader.next().then(r=>{if(!r.done)delivered.push(r.value.message.content);},()=>{});
     duplicate=reader.next().then(()=>false,()=>true);
@@ -543,4 +763,330 @@ test('ACK 결과 불명은 원 cursor를 유지하고 같은 poller 재호출로
  assert.equal(x.seen.events.length,5);assert.equal(x.seen.wires,1);assert.equal(x.seen.permits,1);
  const before=x.m.calls.length;assert.equal((await poller.run(x.signal)).state,'UNKNOWN');await assert.rejects(poller.renew(x.signal),/UNKNOWN/);
  assert.equal(x.m.calls.length,before);x.source.dispose();
+});
+
+
+for(const mode of ['OK','NO_REQUEST','WRONG_ATTEMPT','CLOSE_UNKNOWN','CANCELLED'])test('FN09 원 등록 GET→private output read→정상 host close '+mode,async()=>{
+ const q=await outputProfile(),x=await pollingFixture(q.profile,true,true);q.bind(x);
+ const {wire:unused,...input}=x.input;input.timeoutMs=2000;
+ let n=0,closed=0;
+ const sdk={expiresAt:x.clock()+4000,check:scope=>({scopeDigest:contentHash(canonicalJson(scope)),expiresAt:x.clock()+4000}),classify:()=> 'ORDINARY',close:async()=>{},
+  async create(request,prompt){await prompt[Symbol.asyncIterator]().next();const sid=request.plannedSid;return{[Symbol.asyncIterator](){return{async next(){
+   const i=n++;if(i===0)return{done:false,value:{type:'system',subtype:'init',uuid:'init',session_id:sid,apiKeySource:'none',claude_code_version:'2.1.224',cwd:'fixture',tools:[],mcp_servers:[],model:'fixture',permissionMode:'default',slash_commands:[],output_style:'fixture',skills:[],plugins:[]}};
+   if(i===1)return{done:false,value:{type:'assistant',uuid:'answer',session_id:sid,parent_tool_use_id:null,message:{content:[{type:'text',text:'선택된 이해 근거'}]}}};
+   return{done:true,value:undefined};
+  }}}};}};
+ try{
+  const worker=x.source.createWorkerStartPolling(x.pair,input,sdk);assert.equal(x.m.calls.filter(v=>v.payload.request?.path?.endsWith('/understanding-response-read')).length,0);
+  const start=await worker.run(x.signal);assert.equal(start.state,'LIMIT_REACHED');
+  for(let i=0;i<50&&(q.state.holds.size||n<3);i++)await new Promise(r=>setImmediate(r));
+  const rows=[...q.local.files].filter(([p])=>path.basename(p).startsWith('sdk-session-output.')&&p.endsWith('.json')).sort(([a],[b])=>a.localeCompare(b)).map(([,f])=>JSON.parse(f.bytes));
+  assert.deepEqual(rows.map(r=>r.snapshot.state),['OUTPUT_PENDING_SESSION','SESSION_INIT_CONFIRMED','SESSION_OUTPUT']);
+  const hash=v=>contentHash(canonicalJson(v)),stamp=new Date(x.clock()).toISOString(),end=new Date(x.clock()+3000).toISOString();
+  const request={schemaVersion:1,requestId:id(777),attemptId:mode==='WRONG_ATTEMPT'?id(778):x.f.stored().attemptId,
+   selection:{scope:rows[0].snapshot.scope,initConfirmationRef:rows[1].ref,tailRef:rows[2].ref,firstSequence:3,lastSequence:3},
+   binding:{scope:rows[0].snapshot.scope,mode:'CONTEXT_REVIEW',bundleRef:ref(780),subjectBindingRef:ref(781),basisRefs:[ref(782)],requiredPartRefs:[ref(782)],receivedPartRefs:[ref(782)],checkedAt:stamp,expiresAt:end}};
+  const {executionTarget}=await import('../../apps/server/modules/executions/execution-proof.ts');
+  x.m.respond(r=>{
+   assert.equal(r.method,'GET');assert.ok(r.path.endsWith('/understanding-response-read'));
+   if(mode==='NO_REQUEST')return {code:'NORMAL_UNDERSTANDING_RESPONSE_SOURCE_UNAVAILABLE'};
+   const requestRef={...ref(777),contentHash:hash(request)},receipt={kind:'NORMAL_UNDERSTANDING_READ_ACQUIRED',target:executionTarget('GET',r.path,[],null),packetHash:hash({fixture:'original read proof'}),challengeRef:ref(5),slotRef:ref(4),requestRef,observedAt:stamp,expiresAt:end};
+   return{transport:'NORMAL_PROTECTED',proofResultRef:{...ref(783),contentHash:hash(receipt)},receipt,requestRef,request,cacheControl:'no-store',nonceConsumed:true,executionAuthorized:false,dispatchPerformed:false};
+  });
+  const handle=q.profile.handle;q.profile.handle=(v,...rest)=>{if(v.operation==='NORMAL_SPOOL_CLOSE'&&!v.payload.reservation){closed++;if(mode==='CLOSE_UNKNOWN')return{state:'UNKNOWN'};}return handle(v,...rest);};
+  const before=x.m.calls.length,files=canonicalJson([...q.local.files].map(([p,f])=>[p,f.bytes.toString('base64')])),a=new AbortController();if(mode==='CANCELLED')a.abort();
+  const concurrent=[],phases=new Set();
+  if(mode==='OK')x.m.onFrame(v=>{
+   const phase=v.operation==='NORMAL_SPOOL_PROFILE_STATE'?'PRIVATE_READ':v.payload.request?.path?.endsWith('/understanding-response-read')?v.payload.kind:null;
+   if(!phase||phases.has(phase))return;phases.add(phase);
+   concurrent.push(assert.rejects(worker.readUnderstanding(a.signal)),assert.rejects(worker.run(a.signal)),assert.rejects(worker.renew(a.signal)));
+  });
+  if(mode==='OK'){
+   const result=await worker.readUnderstanding(a.signal);assert.equal(result.parts[0].text,'선택된 이해 근거');assert.equal(result.attribution,'SESSION_ONLY');assert.equal(result.executionAuthorized,false);assert.equal(closed,1);await Promise.all(concurrent);assert.deepEqual([...phases],['PREPARE','REQUEST','PRIVATE_READ']);
+   assert.equal(/session_id|plannedSid|private|cwd/.test(JSON.stringify(result)),false);
+   const count=x.m.calls.length;await assert.rejects(worker.readUnderstanding(a.signal));assert.equal(x.m.calls.slice(count).filter(v=>v.operation.startsWith('NORMAL_SPOOL_')).length,0);
+  }else{await assert.rejects(worker.readUnderstanding(a.signal));const count=x.m.calls.length;await assert.rejects(worker.readUnderstanding(a.signal));assert.equal(x.m.calls.length,count);}
+  const calls=x.m.calls.slice(before);assert.equal(calls.filter(v=>v.payload.request?.method==='POST'||['NORMAL_SPOOL_ALLOCATE','NORMAL_SPOOL_RESERVE','NORMAL_SPOOL_SETTLE'].includes(v.operation)).length,0);
+  if(['NO_REQUEST','WRONG_ATTEMPT','CANCELLED'].includes(mode))assert.equal(calls.filter(v=>v.operation.startsWith('NORMAL_SPOOL_')).length,0);
+  assert.equal(canonicalJson([...q.local.files].map(([p,f])=>[p,f.bytes.toString('base64')])),files);
+  assert.equal(x.f.owner.isBusy(),false);assert.equal(x.f.timers(),0);
+ }finally{x.source.dispose();fixtures.setFiles(undefined);}
+});
+
+for(const mode of ['OK','NONE','DENIED','EXPIRED','GET_DENIED','PACKET','START','CONTEXT','REGISTRATION','CLOSE_UNKNOWN','NATIVE_BODY','NATIVE_EXTRA','NATIVE_UNKNOWN','NATIVE_HOST_CLOSE','CANCELLED','SEND_ONCE','SEND_PROVIDER_MISSING','SEND_NEXT_PROVIDER_MISSING','SEND_PARENT_UNKNOWN','SEND_CANCEL_CLOSE','SEND_EXPIRE_CLOSE','SEND_BAD_PROOF','SEND_LOST','SEND_LATE_PARENT_OPEN','SEND_LATE_NEXT_OPEN'])test('FN09 DISCOVERY 실제 registered owner→GET→원 close 메타 '+mode,async()=>{
+ const sendMode=mode.startsWith('SEND_'),steps=[];
+ let stagePrepare,stageSend,finishClose,releaseLate,firstSlot;
+ let lateClosed=0,discoveryStarted=false;
+ if(sendMode)syntheticResultOwner=factory=>({async open(signal,slot){
+  const native=await factory.open(signal,slot),isNext=steps.includes('physical-close');
+  if(slot){
+   if(isNext)assert.deepEqual(slot,firstSlot);
+   else firstSlot=structuredClone(slot);
+  }
+  let isParent=false;
+  const host={...native,
+   async prepareUnderstandingResult(binding){isParent=true;steps.push('prepare');return stagePrepare(binding);},
+   async close(disposition){
+    const result=await native.close(disposition);
+    if(!isParent)return result;
+    assert.equal(result.state,'CLOSED_CONFIRMED');
+    if(disposition!=='HOST_REQUEST_VALIDATED')return result;
+    steps.push('physical-close');
+    finishClose();
+    return mode==='SEND_PARENT_UNKNOWN'?{state:'UNKNOWN'}:result;
+   },
+   ...((mode==='SEND_PROVIDER_MISSING'||mode==='SEND_NEXT_PROVIDER_MISSING'&&isNext)?{}:{async sendUnderstandingResult(operation,payload){
+    assert.equal(operation,'NORMAL_EXECUTION_UNDERSTANDING_RESULT_SEND');
+    steps.push('send');return stageSend(payload);
+   }})
+  };
+  if(discoveryStarted&&slot&&(mode==='SEND_LATE_PARENT_OPEN'&&!isNext||mode==='SEND_LATE_NEXT_OPEN'&&isNext)){
+   return new Promise(resolve=>{releaseLate=()=>resolve({...host,close(disposition){
+    assert.equal(disposition,'OPERATION_UNKNOWN');lateClosed++;return host.close(disposition);
+   }});});
+  }
+  return host;
+ }});
+ const q=await outputProfile(),x=await pollingFixture(q.profile,true,true);q.bind(x);
+ syntheticResultOwner=undefined;
+ const {wire:unused,...input}=x.input;input.timeoutMs=2000;
+ let n=0,closed=0;
+ const sdk={expiresAt:x.clock()+4000,check:scope=>({scopeDigest:contentHash(canonicalJson(scope)),expiresAt:x.clock()+4000}),classify:()=> 'ORDINARY',close:async()=>{},
+  async create(request,prompt){await prompt[Symbol.asyncIterator]().next();const sid=request.plannedSid;return{[Symbol.asyncIterator](){return{async next(){
+   const i=n++;if(i===0)return{done:false,value:{type:'system',subtype:'init',uuid:'init',session_id:sid,apiKeySource:'none',claude_code_version:'2.1.224',cwd:'fixture',tools:[],mcp_servers:[],model:'fixture',permissionMode:'default',slash_commands:[],output_style:'fixture',skills:[],plugins:[]}};
+   if(i===1)return{done:false,value:{type:'assistant',uuid:'answer',session_id:sid,parent_tool_use_id:null,message:{content:[{type:'text',text:'선택된 이해 근거'}]}}};
+   return{done:true,value:undefined};
+  }}}};}};
+ try{
+  const worker=x.source.createWorkerStartPolling(x.pair,input,sdk);assert.equal(x.m.calls.filter(v=>v.payload.request?.path?.endsWith('/understanding-response-read')).length,0);
+  const start=await worker.run(x.signal);assert.equal(start.state,'LIMIT_REACHED');
+  for(let i=0;i<50&&(q.state.holds.size||n<3);i++)await new Promise(r=>setImmediate(r));
+  const rows=[...q.local.files].filter(([p])=>path.basename(p).startsWith('sdk-session-output.')&&p.endsWith('.json')).sort(([a],[b])=>a.localeCompare(b)).map(([,f])=>JSON.parse(f.bytes));
+  assert.deepEqual(rows.map(r=>r.snapshot.state),['OUTPUT_PENDING_SESSION','SESSION_INIT_CONFIRMED','SESSION_OUTPUT']);
+  const hash=v=>contentHash(canonicalJson(v)),stamp=new Date(x.clock()).toISOString(),end=new Date(x.clock()+(mode.startsWith('SEND_LATE_')?1200:3000)).toISOString();
+  const {executionTarget}=await import('../../apps/server/modules/executions/execution-proof.ts');
+  const scope=x.m.config.scope,base='/api/v1/connectors/'+scope.connectorId+'/executions/'+scope.executionId+'/understanding-response-read',target=executionTarget('GET',base,[],null);
+  const frame={schemaVersion:1,challengeRef:ref(5),proof:{requestId:id(6),...target,grantRef:scope.grantRef,credentialGeneration:scope.credentialGeneration,serverNonce:Buffer.alloc(32,1).toString('base64url')},signature:Buffer.alloc(64,2).toString('base64url')};
+  let terminal=['NONE','DENIED','EXPIRED','GET_DENIED'].includes(mode),prepares=0;
+  const outcome=(status,stage)=>({kind:'NORMAL_UNDERSTANDING_NOT_ACQUIRED',status,stage,path:base,query:'',requestId:id(6),slotRef:ref(4),expiresAt:end});
+  x.m.prepareRespond(r=>{prepares++;if(terminal&&mode!=='GET_DENIED')return outcome(mode,'PREPARE');return {path:r.path,query:'',auth:Buffer.from(canonicalJson(frame)).toString('base64url'),challengeRef:frame.challengeRef,requestId:frame.proof.requestId,expiresAt:end};});
+  const sourceScope=rows[0].snapshot.scope;
+  const context={...scope,registrationRef:sourceScope.registrationRef,startCommandId:id(56),startCommandRef:ref(785),assignmentRef:ref(40),preparationRef:ref(784),contextBundleRef:ref(50),sessionBindingRef:sourceScope.sessionBindingRef};
+  assert.notEqual(context.startCommandId,context.startCommandRef.id); // 원 queue 행 ref와 envelope 명령 ID는 독립이다.
+  if(mode==='START')context.startCommandId=id(789);
+  if(mode==='CONTEXT')context.contextBundleRef=ref(789);if(mode==='REGISTRATION')context.registrationRef=ref(789);
+  x.m.respond(r=>{
+   assert.equal(r.method,'GET');assert.equal(r.path,base);
+   if(terminal&&mode==='GET_DENIED')return outcome('DENIED','REQUEST');
+   const receipt={kind:'NORMAL_UNDERSTANDING_DISCOVERY_ACQUIRED',binding:{...scope,transport:'NORMAL_PROTECTED',mode:'EXECUTION',scopeDigest:'b'.repeat(64),publicKeyFingerprint:'c'.repeat(64)},credentialRef:ref(4),challengeRef:frame.challengeRef,packetHash:mode==='PACKET'?'f'.repeat(64):hash({frame,target}),target,requestId:frame.proof.requestId,understandingRequestRef:ref(777),context,observedAt:stamp,expiresAt:end};
+   acquisitionRef={...ref(783),contentHash:hash(receipt)};return {transport:'NORMAL_PROTECTED',status:'DISCOVERY_ACQUIRED',proofResultRef:acquisitionRef,receipt,sourceAvailable:false,selectionAvailable:false,cacheControl:'no-store',nonceConsumed:true,executionAuthorized:false,dispatchPerformed:false};
+  });
+  // RAM native 대역. 입력 해시를 그대로 권위로 반사하지 않고 이 fixture의 원 행/획득으로 별도 기대값을 구성한다.
+  let acquisitionRef;
+  const expectedMetadata=()=>({attribution:'SESSION_ONLY',projectId:scope.projectId,executionId:scope.executionId,executionGeneration:scope.executionGeneration,requestRef:ref(777),acquisitionRef,contextBundleRef:context.contextBundleRef,initConfirmationRef:rows[1].ref,tailRef:rows[2].ref,ranges:[{outputRef:rows[2].ref,sequence:3,payloadDigest:rows[2].snapshot.payloadDigest,textBlocks:1,textBytes:Buffer.byteLength('선택된 이해 근거')}],wholeConversationComplete:false,executionAuthorized:false});
+  const expectedBody=()=>canonicalJson({schemaVersion:1,kind:'DISCOVERY_METADATA',metadata:expectedMetadata()});
+  let exactPrepared;
+  stagePrepare=binding=>{
+   assert.deepEqual(steps,['metadata-close','prepare']);
+   const expected=expectedMetadata(),body=expectedBody();
+   assert.deepEqual(binding,{attemptId:x.f.stored().attemptId,slotId:id(3),requestRef:expected.requestRef,acquisitionRef:expected.acquisitionRef,bodyHash:contentHash(body)});
+   const resultTarget=executionTarget('POST',base+'/'+expected.requestRef.id+'/result',[],body);
+   const proof={requestId:id(812),...resultTarget,grantRef:scope.grantRef,credentialGeneration:scope.credentialGeneration,serverNonce:Buffer.alloc(32,3).toString('base64url')};
+   if(mode==='SEND_BAD_PROOF')proof.credentialGeneration++;
+   const auth=Buffer.from(canonicalJson({schemaVersion:1,challengeRef:ref(813),proof,signature:Buffer.alloc(64,4).toString('base64url')})).toString('base64url');
+   exactPrepared={attemptId:binding.attemptId,slotId:binding.slotId,requestRef:binding.requestRef,acquisitionRef:binding.acquisitionRef,preparedHash:contentHash('protected synthetic row'),auth};
+   return {state:'NATIVE_DISCOVERY_RESULT_PREPARED',requestRef:binding.requestRef,acquisitionRef:binding.acquisitionRef,preparedHash:exactPrepared.preparedHash,auth,expiresAt:end};
+  };
+  stageSend=payload=>{
+   assert.deepEqual(steps,['metadata-close','prepare','physical-close','send']);
+   assert.deepEqual(payload,{...exactPrepared,body:expectedBody()});
+   if(mode==='SEND_LOST')throw Error('SYNTHETIC_REPLY_LOST');
+   return {unverified:'fixture'};
+  };
+  const handle=q.profile.handle;q.profile.handle=(v,...rest)=>{
+   if(v.operation==='NORMAL_SPOOL_CLOSE'&&!v.payload.reservation){closed++;if(mode==='CLOSE_UNKNOWN')return{state:'UNKNOWN'};
+    if(v.payload.understanding){
+     steps.push('metadata-close');
+     if(mode==='NATIVE_HOST_CLOSE'){const child=rest[0];child.stdin.end=(_a,_b,done)=>{queueMicrotask(()=>{child.stdout.emit('end');child.emit('close',1);done?.();});};}
+     const request=v.payload.understanding,expected=expectedMetadata(),bodyHash=hash({schemaVersion:1,kind:'DISCOVERY_METADATA',metadata:expected});
+     assert.deepEqual(request,{requestRef:expected.requestRef,acquisitionRef:expected.acquisitionRef,bodyHash});
+     if(mode==='NATIVE_UNKNOWN')return{state:'UNKNOWN'};
+     return{state:'CLOSED_CONFIRMED',understanding:{state:'NATIVE_METADATA_CLOSED',requestRef:expected.requestRef,acquisitionRef:expected.acquisitionRef,bodyHash:mode==='NATIVE_BODY'?'f'.repeat(64):bodyHash,...(mode==='NATIVE_EXTRA'?{verified:true}:{})}};
+    }
+   }return handle(v,...rest);
+  };
+  const before=x.m.calls.length,files=canonicalJson([...q.local.files].map(([p,f])=>[p,f.bytes.toString('base64')])),a=new AbortController();if(mode==='CANCELLED')a.abort();
+  finishClose=()=>{
+   if(mode==='SEND_CANCEL_CLOSE')a.abort();
+   if(mode==='SEND_EXPIRE_CLOSE')x.advance(Date.parse(end)-x.clock());
+  };
+  const concurrent=[],phases=new Set();
+  if(mode==='OK')x.m.onFrame(v=>{
+   const phase=v.operation==='NORMAL_SPOOL_PROFILE_STATE'?'PRIVATE_READ':v.payload.request?.path?.endsWith('/understanding-response-read')?v.payload.kind:null;
+   if(!phase||phases.has(phase))return;phases.add(phase);
+   concurrent.push(assert.rejects(worker.discoverUnderstanding(a.signal)),assert.rejects(worker.run(a.signal)),assert.rejects(worker.renew(a.signal)));
+  });
+  // 최초 START 조회도 slot을 전달하므로, 늦은 open은 DISCOVERY 진입 이후에만 주입한다.
+  discoveryStarted=true;
+  if(terminal){
+   const result=await worker.discoverUnderstanding(a.signal);assert.deepEqual(result,{kind:'NOT_ACQUIRED',status:mode==='GET_DENIED'?'DENIED':mode});
+   assert.equal(closed,0);assert.equal(x.m.calls.slice(before).filter(v=>v.operation.startsWith('NORMAL_SPOOL_')).length,0);terminal=false;
+  }
+  if(['OK','NONE','DENIED','EXPIRED','GET_DENIED','SEND_ONCE','SEND_PROVIDER_MISSING'].includes(mode)){
+   const result=await worker.discoverUnderstanding(a.signal);assert.equal(result.kind,'DISCOVERY');assert.equal(result.metadata.ranges.length,1);assert.equal(result.metadata.ranges[0].sequence,3);assert.deepEqual(result.metadata.initConfirmationRef,rows[1].ref);assert.deepEqual(result.metadata.tailRef,rows[2].ref);assert.equal(closed,2);await Promise.all(concurrent);
+   const body=canonicalJson({schemaVersion:1,kind:'DISCOVERY_METADATA',metadata:result.metadata});
+   assert.deepEqual(result.preparation,{state:mode==='SEND_ONCE'?'TRANSMISSION_UNCONFIRMED':'SIGNING_UNAVAILABLE',requestRef:result.metadata.requestRef,acquisitionRef:result.metadata.acquisitionRef,bodyHash:executionTarget('POST',base+'/'+result.metadata.requestRef.id+'/result',[],body).bodyHash,executionAuthorized:false,dispatchPerformed:false});
+   assert.equal(Object.isFrozen(result.preparation),true);assert.equal(Object.isFrozen(result.preparation.acquisitionRef),true);
+   const beforeForged=x.m.calls.length;
+   await assert.rejects(x.pair.post.send(result.preparation,a.signal),/NORMAL_POST_PACKET_INVALID/);
+   assert.equal('sendUnderstandingResult' in x.pair.post,false);
+   assert.equal(x.m.calls.length,beforeForged);
+   if(mode==='OK')assert.deepEqual([...phases],['PREPARE','REQUEST','PRIVATE_READ']);
+   assert.equal(/선택된|session_id|plannedSid|private|cwd|textHash/.test(JSON.stringify(result)),false);
+   const count=x.m.calls.length;await assert.rejects(worker.discoverUnderstanding(a.signal));assert.equal(x.m.calls.slice(count).filter(v=>v.operation.startsWith('NORMAL_SPOOL_')).length,0);
+  }else{await assert.rejects(worker.discoverUnderstanding(a.signal));const count=x.m.calls.length;await assert.rejects(worker.discoverUnderstanding(a.signal));assert.equal(x.m.calls.length,count);}
+  if(mode.startsWith('SEND_LATE_')){
+   assert.equal(typeof releaseLate,'function');
+   releaseLate();
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(lateClosed,1);
+  }
+  const calls=x.m.calls.slice(before);assert.equal(calls.filter(v=>v.payload.request?.method==='POST'||['NORMAL_SPOOL_ALLOCATE','NORMAL_SPOOL_RESERVE','NORMAL_SPOOL_SETTLE'].includes(v.operation)).length,0);
+  if(sendMode)assert.equal(steps.filter(step=>step==='send').length,['SEND_ONCE','SEND_LOST'].includes(mode)?1:0);
+  if(mode==='SEND_PROVIDER_MISSING')assert.deepEqual(steps,['metadata-close']);
+  if(mode==='SEND_NEXT_PROVIDER_MISSING')assert.deepEqual(steps,['metadata-close','prepare','physical-close']);
+  if(mode==='SEND_LATE_PARENT_OPEN')assert.deepEqual(steps,[]);
+  if(mode==='SEND_LATE_NEXT_OPEN')assert.deepEqual(steps,['metadata-close','prepare','physical-close']);
+  if(['PACKET','START','CONTEXT','REGISTRATION','CANCELLED'].includes(mode))assert.equal(calls.filter(v=>v.operation.startsWith('NORMAL_SPOOL_')).length,0);
+  assert.equal(canonicalJson([...q.local.files].map(([p,f])=>[p,f.bytes.toString('base64')])),files);
+  assert.equal(x.f.owner.isBusy(),false);assert.equal(x.f.timers(),0);
+ }finally{x.source.dispose();fixtures.setFiles(undefined);}
+});
+
+test('FN09 native 목적 부정 응답은 exact TLS HTTP412 또는 정상 NONE만 값으로 보존 · 정적',()=>{
+ const source=fs.readFileSync(path.resolve(__dirname,'../../apps/connector/native/NormalExecutionCredentialSource.cs'),'utf8');
+ assert.match(source,/sealed class DiscoveryRefusal:Dictionary/);
+ assert.ok(source.includes('if(value is DiscoveryRefusal)return'));
+ assert.match(source,/original.StatusCode!=HttpStatusCode.PreconditionFailed/);
+ assert.match(source,/transport,status,challenge,nonceConsumed,executionAuthorized,dispatchPerformed/);
+ assert.match(source,/code,message,requestId,targetId,retryDisposition,details/);
+ assert.ok(source.includes('NORMAL_UNDERSTANDING_DISCOVERY_DENIED')&&source.includes('NORMAL_UNDERSTANDING_DISCOVERY_EXPIRED'));
+ assert.ok(source.includes('NORMAL_UNDERSTANDING_NOT_ACQUIRED'));
+ assert.ok(source.includes('req.AllowAutoRedirect=false;req.Proxy=null;req.UseDefaultCredentials=false;req.Credentials=null;'));
+ assert.ok(source.includes('response.ResponseUri.AbsoluteUri!=S(record,"origin")+path+query'));
+ assert.ok(source.includes('if(H(Record(Id(h,"attemptId")))!=recordHash||clock()>=end)throw Invalid();'));
+});
+
+
+test('FN09 raw result native Call은 출처 증명 없이 CA·challenge·서명 전에 거절 · 정적',()=>{
+ const source=fs.readFileSync(path.resolve(__dirname,'../../apps/connector/native/NormalExecutionCredentialSource.cs'),'utf8');
+ const call=source.slice(source.indexOf('object Call(Dictionary<string,object> h,byte[] bodyBytes)'));
+ const gate=call.indexOf('S(target,"path").StartsWith(Base(scope)+"/understanding-response-read/",StringComparison.Ordinal))throw Invalid();');
+ assert.ok(gate>=0&&gate<call.indexOf('ProtectedStore.LoadNormalOwned'));
+ assert.ok(gate<call.indexOf('ChallengeRequest(')&&gate<call.indexOf('Sign('));
+});
+
+test('FN09 native 원 획득과 원 파일 close가 목적 body 증거를 독립 도출 · 정적',()=>{
+ const credential=fs.readFileSync(path.resolve(__dirname,'../../apps/connector/native/NormalExecutionCredentialSource.cs'),'utf8');
+ const profile=fs.readFileSync(path.resolve(__dirname,'../../apps/connector/native/NormalExecutionSpoolProfileSource.cs'),'utf8');
+ assert.match(credential,/ValidateUnderstandingPickup\(answer,record,slot,packet,target/);
+ assert.ok(credential.includes('answer.ContainsKey("status")&&Object.Equals(answer["status"],"DISCOVERY_ACQUIRED")'));
+ assert.match(profile,/UNDERSTANDING_PICKUP/);
+ assert.match(profile,/UNDERSTANDING_READ_STARTED/);
+ assert.match(profile,/UNDERSTANDING_READ_CLOSED/);
+ assert.match(profile,/ReadUnderstandingOutput/);
+ assert.ok(profile.includes('S(pickup,"pickupHost")==understandingHost'));
+ assert.ok(profile.includes('Has(rows,"UNDERSTANDING_READ_STARTED",key)'));
+ assert.ok(profile.includes('Unsettled(rows).Values.Any(r=>S(r,"allocation")==id)'));
+ assert.ok(profile.includes('FileIdentity(file,path)!=identity'));
+ assert.ok(profile.includes('cipher.Length>MaxEntry')&&profile.includes('ManagementHold(rows))>AdminCap'));
+ assert.ok(credential.includes('new JsonKeys(text,64).Check()'));
+ assert.ok(credential.includes('Double.IsNaN(n)||Double.IsInfinity(n)'));
+ assert.ok(!profile.includes('H(message)'));
+ assert.ok(profile.indexOf('var metadata=ReadUnderstandingOutput')<profile.indexOf('Append(log,rows,R("kind","UNDERSTANDING_READ_CLOSED"'));
+ assert.match(profile,/metadataHash!=S\(purpose,"bodyHash"\)/);
+ assert.match(profile,/Array.Clear\(bytes,0,bytes.Length\)/);
+});
+
+// C#은 실행하지 않는다. 작은 동일성 식을 원 source에서 꺼내 RAM 값으로 대조하며,
+// 실제 DPAPI/파일/host 종료는 이 시험의 입증 범위가 아니다.
+test('FN09 pickup exact replay 원 시각·보호 동일성·무쓰기 분기 · source RAM',()=>{
+ const credential=fs.readFileSync(path.resolve(__dirname,'../../apps/connector/native/NormalExecutionCredentialSource.cs'),'utf8');
+ const profile=fs.readFileSync(path.resolve(__dirname,'../../apps/connector/native/NormalExecutionSpoolProfileSource.cs'),'utf8');
+ const validation=credential.slice(credential.indexOf('void ValidateUnderstandingPickup('),credential.indexOf('object Call(Dictionary'));
+ assert.equal(validation.includes('At(receipt,"observedAt")<started'),false,'fresh HTTP 시작은 기존 protected pickup의 하한이 아니다');
+ const expression=profile.match(/static bool SameUnderstandingPickup\([^\n]+\)\{\s*return ([\s\S]*?);\s*\}/)?.[1];assert.ok(expression);
+ const hash=v=>contentHash(canonicalJson(v)),stamp=1000,expiry=3000;
+ const record={attemptId:id(21)},slot={slotId:id(22)},requestRef=ref(23),acquisitionRef=ref(24),context={startCommandId:id(25)};
+ const pickup={recordHash:hash(record),slotHash:hash(slot),attemptId:record.attemptId,requestRef,acquisitionRef,context,observedAt:stamp,expiresAt:expiry};
+ const compare=new Function('S','H','J','Time','pickup','record','slot','requestRef','acquisitionRef','context','observed','expires','return '+expression.replaceAll('DesktopTrustKeyHostSource.Time','Time'));
+ const check=(p=pickup,r=record,s=slot,q=requestRef,a=acquisitionRef,c=context,o=stamp,e=expiry)=>compare((v,k)=>v[k],hash,canonicalJson,(v,k)=>v[k],p,r,s,q,a,c,o,e);
+ assert.equal(check(),true);
+ for(const key of ['recordHash','slotHash','attemptId','requestRef','acquisitionRef','context','observedAt','expiresAt']){
+  const changed=structuredClone(pickup);changed[key]=typeof changed[key]==='object'?{...changed[key],changed:true}:String(changed[key])+'changed';assert.equal(check(changed),false,key);
+ }
+ assert.equal(check(pickup,{attemptId:id(26)}),false);assert.equal(check(pickup,record,{slotId:id(26)}),false);
+ const bind=profile.slice(profile.indexOf('internal void BindUnderstandingPickup('),profile.indexOf('Row ReadUnderstandingRow('));
+ assert.ok(bind.includes('DesktopTrustKeyHostSource.Exact(pickup,'));
+ const replay=bind.slice(bind.indexOf('if(pickup!=null)'),bind.indexOf('if(observed<started)'));
+ assert.ok(replay.includes('SameUnderstandingPickup(')&&replay.includes('return true;'));
+ assert.equal(/Append\(|pickup\[[^\]]+\]\s*=/.test(replay),false);
+ assert.ok(bind.indexOf('expires<=DateTime.UtcNow')<bind.indexOf('if(pickup!=null)'));
+ assert.ok(bind.includes('begun.Count!=1||closed.Count!=1'));
+ assert.ok(bind.includes('S(closed[0],"pickupHash")!=H(pickup)'));
+ const partial=bind.match(/if\((begun\.Count!=1[\s\S]*?)\)throw Invalid\(\);/)?.[1];assert.ok(partial);
+ const incomplete=new Function('S','H','Time','begun','closed','pickup','expires','return '+partial.replaceAll('.Count','.length').replaceAll('DesktopTrustKeyHostSource.Time','Time'));
+ const started={pickupHash:hash(pickup),host:id(29)},ended={...started,expiresAt:expiry};
+ const bad=(begun,closed)=>incomplete((v,k)=>v[k],hash,(v,k)=>v[k],begun,closed,pickup,expiry);
+ assert.equal(bad([started],[ended]),false);
+ for(const [begun,closed] of [[[started],[]],[[],[ended]],[[started,started],[ended]],[[started],[{...ended,pickupHash:'f'.repeat(64)}]],[[started],[{...ended,host:id(30)}]],[[started],[{...ended,expiresAt:expiry+1}]]])assert.equal(bad(begun,closed),true);
+
+ assert.ok(bind.indexOf('if(observed<started)')<bind.indexOf('Append(log,rows,R("kind","UNDERSTANDING_PICKUP"'));
+ assert.ok(profile.includes('Has(rows,"UNDERSTANDING_READ_STARTED",key)'));
+});
+
+test('FN09 lower owned GET 동일 packet 명시 재확인은 원 응답·정상 host close만 반환 · RAM',async()=>{
+ const f=await fixtures.liveNativeOwner(),base=f.dependencies.now();let offset=0;
+ f.dependencies.now=()=>base+offset;f.ports.now=()=>base+offset;
+ const m=model(f),port=await f.owner.createNormalCredentialBootstrap(m.config).bootstrap(new AbortController().signal),signal=new AbortController().signal;
+ const target={method:'GET',path:'/api/v1/connectors/'+m.config.scope.connectorId+'/executions/'+m.config.scope.executionId+'/understanding-response-read',query:'',body:null,auth:Buffer.from(canonicalJson({proof:{requestId:id(6)}})).toString('base64url'),expiresAt:m.expiresAt};
+ const receipt={kind:'NORMAL_UNDERSTANDING_DISCOVERY_ACQUIRED',binding:m.config.scope,credentialRef:ref(4),challengeRef:ref(5),packetHash:'a'.repeat(64),target:{method:'GET',path:target.path},requestId:id(6),understandingRequestRef:ref(777),context:{startCommandId:id(56)},observedAt:new Date(base).toISOString(),expiresAt:m.expiresAt};
+ const response={transport:'NORMAL_PROTECTED',status:'DISCOVERY_ACQUIRED',proofResultRef:{...ref(783),contentHash:contentHash(canonicalJson(receipt))},receipt,sourceAvailable:false,selectionAvailable:false,cacheControl:'no-store',nonceConsumed:true,executionAuthorized:false,dispatchPerformed:false};
+ // native 진위 검산은 위 source 검사와 구분한다. 이 RAM host는 수송/close만 대행한다.
+ m.respond(()=>response);const before=m.calls.length,first=await port.requestUnderstandingDiscovery(target,signal);offset=10;
+ const replay=await port.requestUnderstandingDiscovery(target,signal);assert.deepEqual(replay,first);assert.equal(replay.kind,'RESPONSE');assert.equal(replay.value.receipt.observedAt,new Date(base).toISOString());
+ const calls=m.calls.slice(before);assert.equal(calls.length,2);assert.ok(calls.every(v=>v.operation==='NORMAL_EXECUTION_CALL'&&v.payload.kind==='REQUEST'));
+ assert.deepEqual(calls[0].payload,calls[1].payload);assert.equal(f.ends(),f.calls());assert.equal(f.owner.isBusy(),false);assert.equal(f.timers(),0);
+ const n=m.calls.length;offset=5001;await assert.rejects(port.requestUnderstandingDiscovery(target,signal));assert.equal(m.calls.length,n);
+});
+
+test('FIRST 정상 factory는 보호 source 획득 직후 원 기한이 끝나면 인계 대신 원 discard와 host close만 수행한다 · RAM',async()=>{
+ const f=await fixtures.liveNativeOwner(),m=model(f),signal=new AbortController().signal,trace=[];
+ let factory,source,current=true,host;
+
+ const create=f.dependencies.createOperation;
+ const firstCurrent=()=>{if(!current)throw Error('FIRST_EXPIRED');};
+ const slot={slotId:id(3),receiptRef:ref(4),origin:m.config.origin,scope:m.config.scope,expiresAt:m.expiresAt,caHash:contentHash(m.config.ca)};
+ const scope={slotRef:slot.receiptRef},raw={attemptId:f.stored().attemptId,slotId:slot.slotId,startCommandId:id(56),sendCommandId:id(90),scope,handoff:{scope}};
+ f.dependencies.createOperation=async(...args)=>{
+  const operation=await Reflect.apply(create,f.dependencies,args);
+  return Object.freeze({...operation,async normalSdkChildSource(value,check){
+   assert.deepEqual(value,raw);assert.equal(check,firstCurrent);args[0].check();
+   trace.push('PREPARED');current=false;assert.equal(signal.aborted,false);
+   return Object.freeze({async discard(){trace.push('DISCARD');return{state:'UNKNOWN'};},
+    async acknowledge(){trace.push('ACK');},async afterClose(){trace.push('ADMIT');}});
+  },async close(){trace.push('HOST_CLOSE');return operation.close();}});
+ };
+ syntheticResultOwner=captured=>{factory=captured;return captured;};
+ try{source=f.owner.createProfileExecutionClients(m.config);}finally{syntheticResultOwner=undefined;}
+ try{
+  assert.ok(factory);host=await factory.open(signal,slot,firstCurrent);
+  await assert.rejects(host.prepareSdkChildSource(raw),/FIRST_EXPIRED/);
+  assert.deepEqual(trace,['PREPARED','DISCARD']);
+  assert.deepEqual(await host.close('OPERATION_UNKNOWN'),{state:'UNKNOWN'});
+  await assert.rejects(host.prepareSdkChildSource(raw));
+  const opened=f.calls();await assert.rejects(factory.open(signal,slot,firstCurrent));assert.equal(f.calls(),opened);
+  assert.deepEqual(trace,['PREPARED','DISCARD','HOST_CLOSE']);
+  assert.equal(m.calls.length,0);assert.equal(f.ends(),f.calls());assert.equal(f.owner.isBusy(),false);assert.equal(f.timers(),0);
+ }finally{await host?.close('OPERATION_UNKNOWN');source.dispose();}
 });

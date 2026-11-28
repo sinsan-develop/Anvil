@@ -16,3 +16,18 @@ db/migrations/0075_user_common_setup_definitions.sql.pending text eol=lf
 db/migrations/0076_native_first_receive.sql.pending text eol=lf
 # 미적용 forward SQL 전체. Windows autocrlf 작업본에서도 LF를 유지해 원문 바이트·hash 검산이 같게 한다.
 db/migrations/*.sql.pending text eol=lf
+# Windows autocrlf 작업본에서 CRLF로 풀리던 저장소 LF 원문. 고정 hash·shell 실행이 checkout 설정과 무관하게 같게 한다.
+*.sql.pending text eol=lf
+*.sh text eol=lf
+*.cs text eol=lf
+*.cjs text eol=lf
+*.mjs text eol=lf
+*.mts text eol=lf
+*.cts text eol=lf
+*.js text eol=lf
+*.tsv text eol=lf
+*.yml text eol=lf
+*.c text eol=lf
+*.gyp text eol=lf
+contracts/vendor/codex/0.161.0/LICENSE text eol=lf
+contracts/vendor/codex/0.161.0/NOTICE text eol=lf

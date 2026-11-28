@@ -1,8 +1,8 @@
-import { NormalProtectedGetClient, type NormalProtectedGetOptions } from '../../connector/runtime/normal-protected-get-client.ts';
+import { NormalProtectedGetClient, type NormalProtectedGetOptions,type NormalUnderstandingRangeAcquisition } from '../../connector/runtime/normal-protected-get-client.ts';
 import { NormalProtectedPostClient } from '../../connector/runtime/normal-protected-post-client.ts';
 import { NormalInstructionWire } from '../../connector/adapters/secondary/normal-instruction-wire.ts';
 import { NormalInstructionIntake } from '../../connector/runtime/normal-instruction-intake.ts';
-import { OwnedSpoolRuntime,type WorkerSdkPorts } from '../../connector/runtime/normal-owned-spool-profile.ts';
+import { OwnedSpoolRuntime,prepareNormalUnderstandingResult,discardNormalUnderstandingResult,discardNormalUnderstandingRangeReadResult,type NormalUnderstandingRangeReadResult,type WorkerSdkPorts } from '../../connector/runtime/normal-owned-spool-profile.ts';
 import { NormalCredentialBootstrapClient, type NormalOwnedHostFactory, NormalOwnedCredentialPort } from '../../connector/runtime/normal-credential-bootstrap-client.ts';
 import { cloneV1, recordV1, refV1, type RuntimeRefV1 } from '../../../contracts/runtime/validation-v1.ts';
 import { canonicalJson } from '../../../contracts/canonical.ts';
@@ -11,9 +11,10 @@ import { NormalStartIntake, type NormalStartStore } from '../../connector/runtim
 import { NormalObservationSpool } from '../../connector/runtime/normal-observation-spool.ts';
 import { NormalStartPolling, type NormalPollingClients,type NormalStartPollingOptions } from '../../connector/runtime/normal-start-polling.ts';
 import { isProxy } from 'node:util/types';
+export {verifyKeeperInstallationV1} from '../../../contracts/runtime/keeper-installation-v1.ts';
 
 const pairs = new WeakMap<NormalPollingClients, { port: NormalOwnedCredentialPort; scope: NormalProtectedGetOptions['scope'] }>();
-const getMethods = ['prepareCommandPage','prepareMaterial','send'] as const;
+const getMethods = ['prepareCommandPage','prepareMaterial','send','receiveUnderstandingRead','receiveUnderstandingDiscovery','receiveUnderstandingRangeAcquisition'] as const;
 const postMethods = ['preparePermit','prepareObservations','send'] as const;
 const originalGet = getMethods.map(name => NormalProtectedGetClient.prototype[name]);
 const originalPost = postMethods.map(name => NormalProtectedPostClient.prototype[name]);
@@ -118,7 +119,7 @@ export function createOwnedSpoolController(host: NormalOwnedHostFactory, attempt
     const store=service.journal({projectId,executionId,executionGeneration},signal);
     const current=input.current,currentMethod=current?.current;
     if(current?.transport!=='NORMAL_PROTECTED'||typeof currentMethod!=='function')throw Error('NORMAL_START_PORTS_REQUIRED');
-    let active=pair,running=false;
+    let active=pair,running=false,readingUnderstanding=false,understandingUnknown=false;
     const clock=()=>service.external(()=>{
       if(latest?.pair!==active||signal.aborted||current.current!==currentMethod)throw Error('NORMAL_OWNED_PREDECESSOR');
       return now();
@@ -139,10 +140,70 @@ export function createOwnedSpoolController(host: NormalOwnedHostFactory, attempt
     const poll=assembleStartPolling(pair,latest.port,registration,{...input,intakeStore:store.intake(),journalStore:store,current,wire},checkedClock,
       async(previous,signal)=>active=await renew(previous,signal),instruction);
     return Object.freeze({run:async(signal:AbortSignal)=>{
-      if(running||signal.aborted||lifetime.signal.aborted)throw Error('NORMAL_POLL_UNAVAILABLE');running=true;
+      if(running||readingUnderstanding||signal.aborted||lifetime.signal.aborted)throw Error('NORMAL_POLL_UNAVAILABLE');running=true;
       const cancel=()=>lifetime.abort();signal.addEventListener('abort',cancel,{once:true});
       try{return await poll.run(signal);}finally{signal.removeEventListener('abort',cancel);running=false;}
-    },renew:poll.renew});
+    },acquireUnderstandingRange:async(requestSignal:AbortSignal)=>{
+      checkClients(active);checkedClock();
+      if(!worker||!sdkWorker||running||readingUnderstanding||understandingUnknown||!(requestSignal instanceof AbortSignal)||requestSignal.aborted||!latest||latest.pair!==active)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');
+      readingUnderstanding=true;
+      try{
+       const original=active,owned=latest.port,readSignal=AbortSignal.any([signal,requestSignal]);
+       sdkWorker.checkUnderstandingRangeAcquisition();checkedClock();
+       const received=await original.get.receiveUnderstandingRangeAcquisition(readSignal);checkedClock();checkClients(original);
+       if(active!==original||latest?.port!==owned||readSignal.aborted)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');
+       sdkWorker.checkUnderstandingRangeAcquisition(received.kind==='RANGE_ACQUIRED'?received.context:undefined);checkedClock();
+       return received;
+      }catch(error){understandingUnknown=true;throw error;}finally{readingUnderstanding=false;}
+    },readUnderstandingRange:async(acquired:NormalUnderstandingRangeAcquisition,requestSignal:AbortSignal)=>{
+      checkClients(active);checkedClock();
+      if(!worker||!sdkWorker||running||readingUnderstanding||understandingUnknown||!(requestSignal instanceof AbortSignal)||requestSignal.aborted||!latest||latest.pair!==active)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');
+      readingUnderstanding=true;let held:NormalUnderstandingRangeReadResult|undefined;
+      try{
+       const original=active,owned=latest.port,readSignal=AbortSignal.any([signal,requestSignal]);
+       const current=()=>{checkedClock();checkClients(original);if(understandingUnknown||active!==original||latest?.port!==owned||readSignal.aborted)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');};
+       current();held=await sdkWorker.readUnderstandingRange(acquired,original.get,owned,readSignal,current);current();return held;
+      }catch(error){if(held)discardNormalUnderstandingRangeReadResult(held);understandingUnknown=true;throw error;}finally{readingUnderstanding=false;}
+    },transmitUnderstandingRange:async(acquired:NormalUnderstandingRangeAcquisition,requestSignal:AbortSignal)=>{
+      checkClients(active);checkedClock();
+      if(!worker||!sdkWorker||running||readingUnderstanding||understandingUnknown||!(requestSignal instanceof AbortSignal)||requestSignal.aborted||!latest||latest.pair!==active)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');
+      readingUnderstanding=true;
+      try{
+       const original=active,owned=latest.port,readSignal=AbortSignal.any([signal,requestSignal]);
+       const current=()=>{checkedClock();checkClients(original);if(understandingUnknown||active!==original||latest?.port!==owned||readSignal.aborted)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');};
+       current();const outcome=await sdkWorker.transmitUnderstandingRange(acquired,original.get,owned,readSignal,current);current();return outcome;
+      }catch(error){understandingUnknown=true;throw error;}finally{readingUnderstanding=false;}
+    },discoverUnderstanding:async(requestSignal:AbortSignal)=>{
+      checkClients(active);
+      checkedClock();if(!sdkWorker||running||readingUnderstanding||understandingUnknown||requestSignal.aborted||!latest||latest.pair!==active)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');
+      readingUnderstanding=true;try{
+       const original=active,owned=latest.port,readSignal=AbortSignal.any([signal,requestSignal]);
+       const received=await original.get.receiveUnderstandingDiscovery(readSignal);checkedClock();
+       if(active!==original||latest?.port!==owned||readSignal.aborted)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');
+       if(received.kind==='NOT_ACQUIRED')return received;
+       const current=()=>{
+        checkedClock();checkClients(original);
+        if(active!==original||latest?.port!==owned||readSignal.aborted)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');
+       };
+       const result=await sdkWorker.readUnderstandingDiscovery(received.ticket,original.get,owned,original.post,readSignal,current);
+       try{
+        current();
+        const preparation=await prepareNormalUnderstandingResult(result.seal,original.get,original.post,owned,readSignal);checkedClock();
+        if(active!==original||latest?.port!==owned||readSignal.aborted)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');
+        return {kind:'DISCOVERY' as const,metadata:result.metadata,preparation};
+       }finally{discardNormalUnderstandingResult(result.seal);}
+      }catch(error){understandingUnknown=true;throw error;}finally{readingUnderstanding=false;}
+    },renew:async(renewSignal:AbortSignal)=>{if(readingUnderstanding)throw Error('NORMAL_POLL_UNAVAILABLE');return poll.renew(renewSignal);},readUnderstanding:async(requestSignal:AbortSignal)=>{
+      checkClients(active);
+      checkedClock();if(!sdkWorker||running||readingUnderstanding||understandingUnknown||requestSignal.aborted||!latest||latest.pair!==active)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');
+      readingUnderstanding=true;try{
+      const original=active,owned=latest.port,readSignal=AbortSignal.any([signal,requestSignal]);
+      const ticket=await original.get.receiveUnderstandingRead(readSignal);checkedClock();
+      if(active!==original||latest?.port!==owned)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');
+      const result=await sdkWorker.readUnderstanding(ticket,original.get,owned);checkedClock();
+      if(active!==original||latest?.port!==owned||readSignal.aborted)throw Error('NORMAL_UNDERSTANDING_SOURCE_UNAVAILABLE');return result;
+      }catch(error){understandingUnknown=true;throw error;}finally{readingUnderstanding=false;}
+    }});
   };
   return Object.freeze({
     bootstrap:async(signal:AbortSignal)=>bind(await issuer.bootstrap(signal)),renew,

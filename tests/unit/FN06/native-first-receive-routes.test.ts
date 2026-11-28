@@ -138,7 +138,7 @@ async function sessionChallengeFixture(mode='valid',phase='STREAM'){
 test('receive-only phase challenge service는 네 phase의 실제 목적 writer·COMMIT·원 요청 replay를 소비한다',async()=>{for(const phase of ['STREAM','ARM','STATE','CLOSE']){const x=await sessionChallengeFixture('valid',phase);assert.equal(typeof(x.service as any).sessionChallenge,'function');const first=await(x.service as any).sessionChallenge(x.session.ref.id,x.token,x.input),again=await(x.service as any).sessionChallenge(x.session.ref.id,x.token,x.input);assert.deepEqual(first,again);assert.equal(first.snapshot.phase,phase);assert.equal(x.issuedCount,1);assert.equal(x.calls.filter(q=>q.sql==='COMMIT').length,2);assert.ok(x.calls.every(q=>!JSON.stringify(q.args).includes(x.token)));}});
 test('receive-only challenge HTTP는 전용 bearer만 허용하고 profile 불일치·COMMIT 유실·지연 만료는 원문을 반환하지 않는다',async()=>{const x=await sessionChallengeFixture(),{default:Fastify}=await import('fastify'),{registerNativeFirstReceiveRoutes:register}=await import('../../../apps/server/modules/executions/native-first-receive-routes.ts'),app=Fastify(),url=`/api/v1/native-first-receive/sessions/${x.session.ref.id}/challenges`,headers={host:'anvil.example','content-type':'application/json',authorization:'AnvilReceive '+x.token};register(app,{enabled:true,service:x.service},{origin:'https://anvil.example'}as any);try{const bad=await app.inject({method:'POST',url,headers:{...headers,authorization:'Bearer '+x.token},payload:x.canonical()});assert.equal(bad.statusCode,401);assert.equal(x.calls.length,0);const good=await app.inject({method:'POST',url,headers,payload:x.canonical()});assert.equal(good.statusCode,200);assert.equal(good.json().snapshot.phase,'STREAM');assert.equal(good.body.includes(x.token),false);}finally{await app.close();}for(const mode of ['origin','lost','delayed']){const f=await sessionChallengeFixture(mode);await assert.rejects((f.service as any).sessionChallenge(f.session.ref.id,f.token,f.input),(e:any)=>e.message===(mode==='origin'?'NATIVE_RECEIVE_PROFILE_UNAVAILABLE':'NATIVE_RECEIVE_OUTCOME_UNKNOWN'));assert.equal(f.calls.at(-1)?.sql,'RELEASE_DESTROY');if(mode==='origin')assert.equal(f.calls.some(q=>q.sql.includes('native_receive_phase_challenge')),false);if(mode==='lost')assert.equal(f.calls.filter(q=>q.sql==='COMMIT').length,1);if(mode==='delayed')assert.equal(f.calls.filter(q=>q.sql==='COMMIT').length,0);}});
 async function phaseProofFixture(phase='STREAM'){
- const f=await sessionChallengeFixture('valid',phase),challenge=await(f.service as any).sessionChallenge(f.session.ref.id,f.token,f.input),base=await openSignedFixture(),crypto=await import('node:crypto'),runtime=await import('../../../contracts/runtime/native-first-receive-v1.ts'),window=base.frame.window,s=challenge.snapshot,body=phase==='STREAM'?{}:phase==='ARM'?{schemaVersion:1,windowRef:window.ref,offerRef:s.offerRef,commandHash:s.commandHash}:phase==='CLOSE'?{schemaVersion:1,windowRef:window.ref,reason:'USER_CANCELLED'}:{schemaVersion:1,windowRef:window.ref},proof={...base.frame.proof,phase,requestId:s.requestId,windowRef:window.ref,receiveSessionRef:f.session.ref,offerRef:s.offerRef,armRef:s.armRef,deliveryRef:s.deliveryRef,authorityRef:s.authorityRef,commandHash:s.commandHash,challengeRef:challenge.ref,serverNonce:s.serverNonce,target:s.target,issuedAt:s.issuedAt,expiresAt:s.expiresAt},b64=(v:string)=>Buffer.from(v,'hex').toString('base64url'),key=crypto.createPrivateKey({key:{kty:'EC',crv:'P-256',x:b64('60FED4BA255A9D31C961EB74C6356D68C049B8923B61FA6CE669622E60F29FB6'),y:b64('7903FE1008B8BC99A41AE9E95628BC64F2F1B20C2D7E9F5177A3C294D4462299'),d:b64('C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721')},format:'jwk'}),signature=crypto.sign('sha256',Buffer.from(runtime.receiveCanonical(proof)),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');assert.deepEqual(window.ref,f.session.snapshot.windowRef);return{session:f.session,window,proof,body,signature,token:f.token,challenge,now:()=>base.now,publicKeySpki:base.frame.publicKeySpki};
+ const f=await sessionChallengeFixture('valid',phase),challenge=await(f.service as any).sessionChallenge(f.session.ref.id,f.token,f.input),base=await openSignedFixture(),crypto=await import('node:crypto'),runtime=await import('../../../contracts/runtime/native-first-receive-v1.ts'),window=base.frame.window,s=challenge.snapshot,body=phase==='STREAM'?{}:phase==='ARM'?{schemaVersion:1,windowRef:window.ref,offerRef:s.offerRef,commandHash:s.commandHash}:phase==='CLOSE'?{schemaVersion:1,windowRef:window.ref,reason:'USER_CANCELLED'}:{schemaVersion:1,windowRef:window.ref},proof={...base.frame.proof,phase,requestId:s.requestId,windowRef:window.ref,receiveSessionRef:f.session.ref,offerRef:s.offerRef,armRef:s.armRef,deliveryRef:s.deliveryRef,authorityRef:s.authorityRef,commandHash:s.commandHash,challengeRef:challenge.ref,serverNonce:s.serverNonce,target:s.target,issuedAt:s.issuedAt,expiresAt:s.expiresAt},b64=(v:string)=>Buffer.from(v,'hex').toString('base64url'),key=crypto.createPrivateKey({key:{kty:'EC',crv:'P-256',x:b64('60FED4BA255A9D31C961EB74C6356D68C049B8923B61FA6CE669622E60F29FB6'),y:b64('7903FE1008B8BC99A41AE9E95628BC64F2F1B20C2D7E9F5177A3C294D4462299'),d:b64('C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721')},format:'jwk'}),signature=crypto.sign('sha256',Buffer.from(runtime.receiveCanonical(proof)),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');assert.deepEqual(window.ref,f.session.snapshot.windowRef);return{session:f.session,window,proof,body,signature,token:f.token,challenge,now:()=>base.now,publicKeySpki:base.frame.publicKeySpki,key};
 }
 test('네 phase 실제 proof owner는 원 Tx·고정 등록키 서명·private 단발 lease를 같은 효과 SQL에 결박한다',async()=>{
  const runtime:any=await import('../../../apps/server/modules/executions/native-first-receive-store.ts');assert.equal(typeof runtime.withNativeReceivePhaseTransaction,'function');assert.equal(typeof runtime.verifyNativeReceivePhaseProof,'function');assert.equal(typeof runtime.consumeNativeReceivePhaseProof,'function');
@@ -212,7 +212,7 @@ test('STREAM service는 실제 proof·점유 Store·COMMIT와 release 뒤에만 
  if(mode==='valid'){const stream=await work;let bytes=0;stream.on('data',(v:Buffer)=>{bytes+=v.length;});assert.equal(calls.at(-1),'RELEASE');assert.equal(stream.destroyed,false);assert.equal(bytes,0);controller.abort();assert.equal(stream.destroyed,true);assert.equal(bytes,0);}else await assert.rejects(work,['lost','release','expired','handoff-rollback'].includes(mode)?/OUTCOME_UNKNOWN/:mode==='signature'?/PURPOSE_DENIED/:/PROFILE_UNAVAILABLE/);assert.equal(calls.filter(s=>s.includes('native_receive_stream_consume')).length,['signature','origin'].includes(mode)?0:1);}
 });
 
-async function streamServiceFixture(mode='valid'){const {NativeFirstReceiveService:Service}=await import('../../../apps/server/modules/executions/native-first-receive-service.ts'),{NativeFirstReceiveStore:Store}=await import('../../../apps/server/modules/executions/native-first-receive-store.ts');const f=await phaseProofFixture('STREAM');let time=f.now(),next=1900,releasedReads=0;const calls:string[]=[],current={window:f.window,session:f.session,challenge:f.challenge,publicKeySpki:f.publicKeySpki,profileOrigin:mode==='origin'?'https://other.example':'https://anvil.example',transactionId:'123',phase:'OPENED',revision:2},state={schemaVersion:1,purpose:'NATIVE_FIRST_RECEIVE_STATE',windowRef:f.window.ref,phase:'STREAMING',receiveSessionRef:f.session.ref,offerRef:null,armRef:null,bindingRef:null,deliveryRef:null,authorityRef:null,ackRef:null,terminalRef:null,current:{checkedAt:new Date(time).toISOString(),usable:true,reason:'CURRENT'},observedAt:new Date(time).toISOString(),expiresAt:f.session.snapshot.expiresAt,executionAuthorized:false},db={query:async(sql:string,args:any[]=[])=>{calls.push(sql);if(sql==='BEGIN'||sql==='COMMIT'){if(sql==='COMMIT'&&mode==='lost')throw Error('TEST_ONLY_COMMIT_LOST');return{rows:[],rowCount:0};}if(sql==='SELECT txid_current()::text AS transaction_id'||sql==='SELECT anvil.native_receive_open_transaction($1) AS transaction_id')return{rows:[{transaction_id:'123'}],rowCount:1};if(sql==='SELECT anvil.native_receive_phase_verification($1,$2,$3::jsonb,$4::jsonb) AS result'||sql==='SELECT anvil.native_receive_phase_entry($1,$2,$3::jsonb,$4::jsonb) AS result')return{rows:[{result:sql.includes('native_receive_phase_entry(')?{context:current,replay:false}:current}],rowCount:1};if(sql==='SELECT anvil.native_receive_phase_denial($1,$2::jsonb,$3::jsonb) AS result')return{rows:[{result:{code:'NATIVE_RECEIVE_PURPOSE_DENIED',requestHash:JSON.parse(args[1]).requestHash}}],rowCount:1};assert.equal(sql,'SELECT anvil.native_receive_stream_consume($1,$2::jsonb,$3::jsonb) AS result');const material=JSON.parse(args[1]),proposed=JSON.parse(args[2]);if(mode==='expired')time+=30000;return{rows:[{result:{state,requestHash:material.requestHash,brokerInstanceId:proposed.brokerInstanceId,operationFence:proposed.operationFence}}],rowCount:1};},release:()=>{calls.push('RELEASE');if(mode==='release')throw Error('TEST_ONLY_RELEASE_LOST');}},access={installationId:f.window.snapshot.installationId,pool:{connect:async()=>db},authenticated:async()=>{throw Error('NO_HUMAN_SESSION');}},clock=()=>{if(mode==='handoff-rollback'&&calls.at(-1)==='RELEASE'){releasedReads++;return releasedReads===1?time+1000:time;}return time;},service=new Service(access as any,new Store(()=>id(next++),clock),clock,null,undefined,'https://anvil.example'),controller=new AbortController();return{...f,service,controller,calls};}
+async function streamServiceFixture(mode='valid'){const {NativeFirstReceiveService:Service}=await import('../../../apps/server/modules/executions/native-first-receive-service.ts'),{NativeFirstReceiveStore:Store}=await import('../../../apps/server/modules/executions/native-first-receive-store.ts');const f=await phaseProofFixture('STREAM');let time=f.now(),next=1900,releasedReads=0;const streamIdentity={brokerInstanceId:"",operationFence:""};const calls:string[]=[],current={window:f.window,session:f.session,challenge:f.challenge,publicKeySpki:f.publicKeySpki,profileOrigin:mode==='origin'?'https://other.example':'https://anvil.example',transactionId:'123',phase:'OPENED',revision:2},state={schemaVersion:1,purpose:'NATIVE_FIRST_RECEIVE_STATE',windowRef:f.window.ref,phase:'STREAMING',receiveSessionRef:f.session.ref,offerRef:null,armRef:null,bindingRef:null,deliveryRef:null,authorityRef:null,ackRef:null,terminalRef:null,current:{checkedAt:new Date(time).toISOString(),usable:true,reason:'CURRENT'},observedAt:new Date(time).toISOString(),expiresAt:f.session.snapshot.expiresAt,executionAuthorized:false},db={query:async(sql:string,args:any[]=[])=>{calls.push(sql);if(sql==='BEGIN'||sql==='COMMIT'){if(sql==='COMMIT'&&mode==='lost')throw Error('TEST_ONLY_COMMIT_LOST');return{rows:[],rowCount:0};}if(sql==='SELECT txid_current()::text AS transaction_id'||sql==='SELECT anvil.native_receive_open_transaction($1) AS transaction_id')return{rows:[{transaction_id:'123'}],rowCount:1};if(sql==='SELECT anvil.native_receive_phase_verification($1,$2,$3::jsonb,$4::jsonb) AS result'||sql==='SELECT anvil.native_receive_phase_entry($1,$2,$3::jsonb,$4::jsonb) AS result')return{rows:[{result:sql.includes('native_receive_phase_entry(')?{context:current,replay:false}:current}],rowCount:1};if(sql==='SELECT anvil.native_receive_phase_denial($1,$2::jsonb,$3::jsonb) AS result')return{rows:[{result:{code:'NATIVE_RECEIVE_PURPOSE_DENIED',requestHash:JSON.parse(args[1]).requestHash}}],rowCount:1};assert.equal(sql,'SELECT anvil.native_receive_stream_consume($1,$2::jsonb,$3::jsonb) AS result');const material=JSON.parse(args[1]),proposed=JSON.parse(args[2]);Object.assign(streamIdentity,{brokerInstanceId:proposed.brokerInstanceId,operationFence:proposed.operationFence});if(mode==='expired')time+=30000;return{rows:[{result:{state,requestHash:material.requestHash,brokerInstanceId:proposed.brokerInstanceId,operationFence:proposed.operationFence}}],rowCount:1};},release:()=>{calls.push('RELEASE');if(mode==='release')throw Error('TEST_ONLY_RELEASE_LOST');}},access={installationId:f.window.snapshot.installationId,pool:{connect:async()=>db},authenticated:async()=>{throw Error('NO_HUMAN_SESSION');}},clock=()=>{if(mode==='handoff-rollback'&&calls.at(-1)==='RELEASE'){releasedReads++;return releasedReads===1?time+1000:time;}return time;},service=new Service(access as any,new Store(()=>id(next++),clock),clock,null,undefined,'https://anvil.example'),controller=new AbortController();return{...f,service,controller,calls,db,access,streamIdentity,advance:(ms:number)=>{time+=ms;}};}
 
 test('STREAM HTTP는 raw GET 고정경로·body 없음·receive proof를 검산하며 실제 COMMIT 불명에 통로0이다',async()=>{
  const {default:Fastify}=await import('fastify'),{registerNativeFirstReceiveRoutes:register}=await import('../../../apps/server/modules/executions/native-first-receive-routes.ts');
@@ -358,4 +358,686 @@ test('waiter E는 원 remaining 밖이면 입장 전에 거절하고 후보의 �
 
 test('원 E timer 종료 뒤 wall clock 역행으로 같은 Window를 다시 열지 않고 원 E 이후에만 유한 표식을 회수한다',async()=>{
  const {NativeFirstReceiveBroker}=await import('../../../apps/server/modules/executions/native-first-receive-service.ts'),f=fixture();let now=Date.parse(at);const tasks:(()=>void)[]=[],broker=new NativeFirstReceiveBroker(id(20),()=>now,{schedule:(fn)=>{tasks.push(fn);return fn;},cancel:()=>{}}),signal=new AbortController(),handle=broker.begin(f.binding,signal.signal,()=>{},10000);now=Date.parse(end)-1;tasks.shift()!();await assert.rejects(handle.wait(),/OUTCOME_UNKNOWN/);assert.throws(()=>broker.begin(f.binding,new AbortController().signal,()=>{},10000),'timer가 관측한 원 E보다 이전인 wall 시각에서 재입장0');now=Date.parse(end);const next=broker.begin({...f.binding,expiresAt:new Date(now+1000).toISOString()},signal.signal,()=>{},1000);signal.abort();await assert.rejects(next.wait(),/OUTCOME_UNKNOWN/);now+=1000;tasks.shift()!();assert.equal(tasks.length,0);
+});
+
+
+function normalPreparationReceiverScope(f:Pick<Awaited<ReturnType<typeof streamServiceFixture>>,'window'|'session'>){
+ const w=f.window.snapshot;
+ return {purpose:'NORMAL_START_PREPARATION_RECEIVER_V1' as const,installationId:w.installationId,projectId:w.projectId,
+  registrationRef:w.registrationRef,connectorRef:w.connectorRef,windowRef:f.window.ref,receiveSessionRef:f.session.ref,
+  localReceiveAttemptId:w.localReceiveAttemptId,actorId:w.human.userId,clientId:w.human.clientId,humanSessionId:id(8),
+  credentialGeneration:w.human.credentialGeneration,controlGeneration:w.human.controlGeneration};
+}
+
+async function normalResultTransportFixture(mode='valid',prepared=false){
+ const f=await streamServiceFixture(),wire=await import('../../../contracts/runtime/normal-start-preparation-v1.ts'),crypto=await import('node:crypto');
+ const stream=await f.service.nativeStream(f.session.ref.id,f.token,f.proof,f.signature,f.controller.signal,mode.startsWith('frame-')&&mode!=='frame-legacy'?'application/octet-stream':undefined) as import('node:stream').PassThrough;
+ assert.equal(f.calls.at(-1),'RELEASE');let bytes=0;stream.on('data',chunk=>{bytes+=chunk.length;});
+ const scope=normalPreparationReceiverScope(f),w=f.window.snapshot,issuedAt=new Date(f.now()).toISOString(),expiresAt=new Date(f.now()+10000).toISOString();
+ const request={schemaVersion:1,purpose:'NORMAL_START_PREPARATION_REQUEST_V1',requestId:id(3200),attemptId:id(3201),installationId:w.installationId,projectId:w.projectId,registrationRef:w.registrationRef,connectorRef:w.connectorRef,
+  windowRef:f.window.ref,receiveSessionRef:f.session.ref,profileRef:w.profileRef,hostPublicKeyFingerprint:w.hostPublicKeyFingerprint,authBindingHash:w.authBindingHash,localReceiveAttemptId:w.localReceiveAttemptId,
+  actorId:scope.actorId,clientId:scope.clientId,humanSessionId:scope.humanSessionId,credentialGeneration:scope.credentialGeneration,controlGeneration:scope.controlGeneration,
+  admissionRef:ref(3202),claimRef:ref(3203),normalCommandId:id(3204),normalRequestHash:'d'.repeat(64),executionId:id(3205),executionGeneration:1,executionPreparationRef:ref(3206),writerNoneRef:w.writerHeadRef,
+  serverNonce:Buffer.alloc(32,3).toString('base64url'),issuedAt,expiresAt};
+ const normalCommand={schemaVersion:1,projectId:request.projectId,commandId:request.normalCommandId,clientId:request.clientId,controlGeneration:request.controlGeneration,operation:'queueExecutionCommand',targetId:null,expectedVersion:0,baselineRefs:[],approvalRef:null,payload:{operation:'START_SESSION',executionId:request.executionId,executionGeneration:request.executionGeneration,preparationRef:request.executionPreparationRef,permissionPolicyRef:ref(3250),budgetPolicyRef:ref(3251),payload:{contextBundleRef:ref(3252),optionsRef:request.executionPreparationRef}}};
+ if(mode.startsWith('frame-'))request.normalRequestHash=receiveHash(normalCommand);
+ const requestRef=wire.normalStartPreparationRequestRef(request),basisSnapshot={schemaVersion:1,purpose:'NORMAL_START_PREPARATION_PROTECTED_BASIS_V1',basisId:id(3210),requestRef,attemptId:request.attemptId,
+  objectRef:ref(3211),sourceRef:ref(3212),writerNoneRef:w.writerHeadRef,osFenceRef:ref(3213),issuedAt,expiresAt,executionAuthorized:false,dispatchPerformed:false};
+ const snapshot={schemaVersion:1,purpose:'NORMAL_START_PREPARATION_PEER_RECEIPT_V1',receiptId:id(3220),requestRef,attemptId:request.attemptId,outcome:'PREPARED',
+  preparationBasis:{ref:{id:id(3210),version:1,contentHash:receiveHash(basisSnapshot)},snapshot:basisSnapshot},issuedAt,expiresAt,executionAuthorized:false,dispatchPerformed:false};
+ const result={schemaVersion:1,purpose:'NORMAL_START_PREPARATION_RESULT_V1',requestRef,receipt:{ref:{id:id(3220),version:1,contentHash:receiveHash(snapshot)},snapshot}};
+  // 거래·실패·재조회 시험은 원 peer의 명시 REJECTED를 사용한다. PREPARED는 별도 EOF/producer 경계를 검산한다.
+  if(!prepared){snapshot.outcome='REJECTED';snapshot.preparationBasis=null as any;result.receipt.ref.contentHash=receiveHash(snapshot);}
+ const proof={schemaVersion:1,purpose:'NORMAL_START_PREPARATION_RESULT_PROOF_V1',requestRef,attemptId:request.attemptId,installationId:request.installationId,projectId:request.projectId,registrationRef:request.registrationRef,connectorRef:request.connectorRef,
+  windowRef:f.window.ref,receiveSessionRef:f.session.ref,hostPublicKeyFingerprint:w.hostPublicKeyFingerprint,serverNonce:request.serverNonce,
+  target:{method:'POST',path:wire.normalStartPreparationResultPath(f.session.ref.id),queryHash:receiveHash({}),bodyHash:receiveHash(result)},issuedAt,expiresAt:new Date(f.now()+(mode.startsWith('late-')?80:2000)).toISOString()};
+ const sign=()=>crypto.sign('sha256',Buffer.from(receiveCanonical(proof)),{key:f.key,dsaEncoding:'ieee-p1363'}).toString('base64url');
+ let signature=sign(),records=0,reads=0,releases=0,commits=0,replays=0,committedRecord=false;let lateRelease!:(v:any)=>void;
+ const gate=new Promise<any>(resolve=>{lateRelease=resolve;}),oldQuery=f.db.query;
+ const current={window:f.window,session:f.session,phase:'STREAMING',revision:3,profileOrigin:'https://anvil.example'};
+ const rawCredentialDigest=crypto.createHash('sha256').update(f.token).digest('hex');
+ const sourceBasis={request:{ref:requestRef,snapshot:request},publicKeySpki:f.publicKeySpki,expiresAt};
+ const resultSnapshot={schemaVersion:1,purpose:'NORMAL_START_PREPARATION_RESULT_RECORD_V1',recordId:id(3230),requestRef,peerReceiptRef:result.receipt.ref,resultHash:receiveHash(result),proofHash:receiveHash(proof),recordedAt:issuedAt,executionAuthorized:false,dispatchPerformed:false};
+ const stored={ref:{id:id(3230),version:1,contentHash:receiveHash(resultSnapshot)},snapshot:resultSnapshot};
+ f.db.query=(async(sql:string,args:any[]=[])=>{
+  f.calls.push('RESULT:'+sql);
+  if(sql==='BEGIN'||sql==='ROLLBACK')return{rows:[],rowCount:0,command:sql};
+  if(sql==='COMMIT'){commits++;committedRecord=true;if(mode==='commit-lost'&&commits===1)throw Error('TEST_ONLY_RESULT_COMMIT_LOST');if(mode==='late-commit')return gate;return{rows:[],rowCount:0,command:'COMMIT'};}
+  if(sql==='SELECT txid_current()::text AS transaction_id')return{rows:[{transaction_id:'456'}],rowCount:1};
+  if(sql==='SELECT anvil.native_receive_session_current($1,$2) AS result'){
+   assert.equal(args[0],f.session.ref.id);assert.equal(args[1],rawCredentialDigest);if(mode==='late-query')return gate;
+   return{rows:[{result:structuredClone(current)}],rowCount:1};
+  }
+  if(sql==='SELECT anvil.fn08_normal_start_preparation_result_basis($1,$2,$3::jsonb,$4) AS result'){
+   reads++;assert.equal(args[0],f.session.ref.id);assert.equal(args[1],rawCredentialDigest);assert.deepEqual(JSON.parse(args[2]),requestRef);assert.equal(args[3],'456');
+   const basis=structuredClone(sourceBasis);if(mode==='key')basis.publicKeySpki='A'.repeat(20);if(mode==='current-swap'&&reads===2)basis.request.snapshot.normalRequestHash='e'.repeat(64);
+   return{rows:[{result:basis}],rowCount:1};
+  }
+  if(sql==='SELECT anvil.fn08_normal_start_preparation_result_commit($1,$2::jsonb,$3) AS result'){
+   records++;assert.equal(args[0],f.session.ref.id);assert.equal(args[2],'456');const material=JSON.parse(args[1]);assert.equal(material.credentialDigest,rawCredentialDigest);assert.equal(material.signature,signature);
+   assert.deepEqual(material.request,request);assert.deepEqual(material.result,result);assert.equal(JSON.stringify(args).includes(f.token),false);
+    // 실제 PG 실행이 아니라, 기존 0106의 보호 producer 미공급 PREPARED 거절을 모델링한다.
+    if(mode==='frame-prepared'){assert.equal(material.result.receipt.snapshot.outcome,'PREPARED');throw Error('NATIVE_RECEIVE_SOURCE_UNAVAILABLE');}
+   if(mode==='late-record')return gate;return{rows:[{result:stored}],rowCount:1};
+  }
+  if(sql==='SELECT anvil.fn08_normal_start_preparation_result_replay($1,$2::jsonb,$3) AS result'){
+   replays++;const material=JSON.parse(args[1]);assert.equal(args[0],f.session.ref.id);assert.equal(args[2],'456');assert.equal(material.signature,signature);assert.deepEqual(material.result,result);
+   return{rows:[{result:committedRecord?stored:null}],rowCount:1};
+  }
+  return oldQuery(sql,args);
+ }) as any;
+ f.db.release=(()=>{releases++;if(mode==='release-lost')throw Error('TEST_ONLY_RESULT_RELEASE_LOST');}) as any;
+ if(mode==='late-connect')f.access.pool.connect=(()=>gate) as any;
+ const source={purpose:'NORMAL_START_PREPARATION_RESULT_SOURCE_V1' as const,
+  async readResultBasis(db:any,sid:string,digest:string,r:any,check:()=>void){check();const tx=await db.query('SELECT txid_current()::text AS transaction_id');const out=await db.query('SELECT anvil.fn08_normal_start_preparation_result_basis($1,$2,$3::jsonb,$4) AS result',[sid,digest,receiveCanonical(r),tx.rows[0].transaction_id]);check();return out.rows[0].result;},
+  async recordResult(db:any,material:any,check:()=>void){if(mode==='root-missing')return null;if(mode==='late-hook')await gate;check();const out=await db.query('SELECT anvil.fn08_normal_start_preparation_result_commit($1,$2::jsonb,$3) AS result',[f.session.ref.id,receiveCanonical(material),material.transactionId]);check();return out.rows[0].result;},
+  async readRecordedResult(db:any,material:any,check:()=>void){check();if(mode==='fake-replay')return structuredClone(stored);
+   if(mode==='write-in-replay')return(await db.query('SELECT anvil.fn08_normal_start_preparation_result_commit($1,$2::jsonb,$3) AS result',[f.session.ref.id,receiveCanonical(material),material.transactionId])).rows[0].result;
+   const out=await db.query('SELECT anvil.fn08_normal_start_preparation_result_replay($1,$2::jsonb,$3) AS result',[f.session.ref.id,receiveCanonical(material),material.transactionId]);check();
+   if(mode==='swap-replay'){const value=structuredClone(out.rows[0].result);value.ref.id=id(3299);value.snapshot.recordId=value.ref.id;value.ref.contentHash=receiveHash(value.snapshot);return value;}
+   return out.rows[0].result;},
+ };
+ if(mode==='actual-adapter'||mode.startsWith('frame-')&&mode!=='frame-result-missing'){
+  const {connectNormalStartPreparationResultStore}=await import('../../../apps/server/modules/executions/normal-start-preparation-result-store.ts');
+  connectNormalStartPreparationResultStore(f.service);
+ }else if(mode!=='missing'&&mode!=='frame-result-missing')f.service.connectNormalStartPreparationResultSource(source);
+ if(mode==='signature')signature=Buffer.alloc(64,1).toString('base64url');
+ if(mode==='nonce'){proof.serverNonce=Buffer.alloc(32,9).toString('base64url');signature=sign();}
+ const run=()=>f.service.nativeNormalStartPreparationResult(f.session.ref.id,f.token,result,proof,signature,new AbortController().signal);
+ return{...f,normalCommand,stream,wire,request,result,proof,normalSignature:signature,repairSignature:()=>{signature=sign();return signature;},source,stored,run,current,lateRelease,state:()=>({records,reads,releases,commits,bytes,replays})};
+}
+
+for(const mode of ['valid','actual-adapter'])test('normal result 전용 route/service는 원 signed STREAM·DB current SPKI·목적 receipt를 원 거래에 결박한다 '+mode,async()=>{
+ const f=await normalResultTransportFixture(mode),{default:Fastify}=await import('fastify'),{registerNativeFirstReceiveRoutes}=await import('../../../apps/server/modules/executions/native-first-receive-routes.ts'),app=Fastify();
+ registerNativeFirstReceiveRoutes(app,{enabled:true,service:f.service},{origin:'https://anvil.example'} as any);
+ const call=()=>app.inject({method:'POST',url:f.proof.target.path,headers:{host:'anvil.example','content-type':'application/json',authorization:'AnvilReceive '+f.token,
+  [f.wire.normalStartPreparationHeaders.proof]:Buffer.from(receiveCanonical(f.proof)).toString('base64url'),[f.wire.normalStartPreparationHeaders.signature]:f.normalSignature},payload:receiveCanonical(f.result)});
+ try{
+  const response=await call();assert.equal(response.statusCode,200);const value=response.json();assert.equal(value.status,'NORMAL_START_PREPARATION_RESULT_STORED');assert.deepEqual(value.ref,f.stored.ref);
+  assert.deepEqual(f.state(),{records:1,reads:2,releases:1,commits:1,bytes:0,replays:0});assert.equal(JSON.stringify(value).includes(f.token),false);assert.equal(JSON.stringify(value).includes(f.publicKeySpki),false);
+  const again=await call();assert.equal(again.statusCode,200);assert.deepEqual(again.json(),value);assert.equal(f.state().records,1);assert.equal(f.state().replays,1);assert.equal(f.state().bytes,0,'new peer 개시 근거 없이 frame/ACK를 쓰지 않는다');
+ }finally{await app.close();f.controller.abort();}
+});
+
+test('PREPARED legacy live STREAM의 exact signed HTTP 결과는 EOF owner 없이 pool 진입0이다',async()=>{
+ const f=await normalResultTransportFixture('valid',true),{default:Fastify}=await import('fastify'),{registerNativeFirstReceiveRoutes}=await import('../../../apps/server/modules/executions/native-first-receive-routes.ts'),app=Fastify();
+ let connects=0;const connect=f.access.pool.connect;
+ f.access.pool.connect=(async()=>{connects++;return Reflect.apply(connect,f.access.pool,[]);}) as any;
+ registerNativeFirstReceiveRoutes(app,{enabled:true,service:f.service},{origin:'https://anvil.example'} as any);
+ try{
+  const before=f.calls.length;
+  const response=await app.inject({method:'POST',url:f.proof.target.path,headers:{host:'anvil.example','content-type':'application/json',authorization:'AnvilReceive '+f.token,
+   [f.wire.normalStartPreparationHeaders.proof]:Buffer.from(receiveCanonical(f.proof)).toString('base64url'),[f.wire.normalStartPreparationHeaders.signature]:f.normalSignature},payload:receiveCanonical(f.result)});
+  assert.equal(response.statusCode,503);assert.equal(connects,0);assert.equal(f.calls.length,before);
+  assert.deepEqual(f.state(),{records:0,reads:0,releases:0,commits:0,bytes:0,replays:0});
+  assert.equal(f.stream.writableEnded,false,'원 legacy STREAM은 새 목적의 실패로 종료하지 않는다');
+ }finally{await app.close();f.controller.abort();}
+});
+
+test('normal result 비서명 거절은 원 attempt를 소진하지 않고 올바른 명시 후속 검산을 허용한다',async()=>{
+ const f=await normalResultTransportFixture('signature');try{
+  await assert.rejects(f.run());assert.equal(f.state().records,0);f.repairSignature();const value=await f.run();
+  assert.equal(value.status,'NORMAL_START_PREPARATION_RESULT_STORED');assert.equal(f.state().records,1);assert.equal(f.state().bytes,0);
+ }finally{f.controller.abort();}
+});
+
+test('normal result의 누락 producer·다른 key/nonce/signature·current 교체·COMMIT/회수 불명은 ACK/재시도0이다',async()=>{
+ for(const mode of ['missing','root-missing','key','nonce','signature','current-swap','commit-lost','release-lost']){
+  const f=await normalResultTransportFixture(mode);try{
+   await assert.rejects(f.run(),mode);assert.equal(f.state().records,['current-swap','commit-lost','release-lost'].includes(mode)?1:0,mode);assert.equal(f.state().bytes,0);assert(f.state().releases<=1,mode);
+   const records=f.state().records;
+   if(mode==='commit-lost'){const restored=await f.run();assert.equal(restored.status,'NORMAL_START_PREPARATION_RESULT_STORED');assert.equal(f.state().replays,1);}
+   else await assert.rejects(f.run());
+   assert.equal(f.state().records,records,mode);
+  }finally{f.controller.abort();}
+ }
+});
+
+test('normal result exact 재조회는 same-q replay RPC0·다른 원 응답·쓰기 hook이면 성공/추가 record0이다',async()=>{
+ for(const mode of ['fake-replay','swap-replay','write-in-replay']){
+  const f=await normalResultTransportFixture(mode);try{
+   assert.equal((await f.run()).status,'NORMAL_START_PREPARATION_RESULT_STORED');const before=f.state();
+   await assert.rejects(f.run());assert.equal(f.state().records,1,mode);assert.equal(f.state().bytes,0);assert.equal(f.state().commits,before.commits,mode);
+   assert.equal(f.state().replays,mode==='swap-replay'?1:0,mode);
+  }finally{f.controller.abort();}
+ }
+});
+
+test('normal result 공유 기한은 late connect/query/record/COMMIT의 다음 효과0과 원 release1을 보존한다',{timeout:15000},async()=>{
+ for(const mode of ['late-connect','late-query','late-record','late-hook','late-commit']){
+  const f=await normalResultTransportFixture(mode);try{
+   const began=performance.now();await assert.rejects(f.run(),/OUTCOME_UNKNOWN/);assert(performance.now()-began<1500,mode);
+   const before=f.state();assert.equal(before.bytes,0);assert.equal(f.calls.filter(v=>v==='RESULT:ROLLBACK').length,0,mode);
+   if(mode==='late-connect')f.lateRelease(f.db);
+   else if(mode==='late-query')f.lateRelease({rows:[{result:f.current}],rowCount:1});
+   else if(mode==='late-commit')f.lateRelease({rows:[],rowCount:0,command:'COMMIT'});
+   else if(mode==='late-record')f.lateRelease({rows:[{result:f.stored}],rowCount:1});
+   else f.lateRelease(undefined);
+   await new Promise<void>(resolve=>setImmediate(resolve));
+   assert.equal(f.state().releases,1,mode);assert.equal(f.state().records,before.records,mode);assert.equal(f.state().commits,before.commits,mode);
+   // 사전 read/connect 지연은 슬롯 소진이 아니다. 결과 쓰기 뒤에는 exact durable read만 가능하다.
+   let connects=0;f.access.pool.connect=(async()=>{connects++;throw Error('TEST_ONLY_NEW_OWNER_UNAVAILABLE');}) as any;
+   await assert.rejects(f.run());assert.equal(connects,1,mode);assert.equal(f.state().records,before.records,mode);assert.equal(f.state().releases,1,mode);
+  }finally{f.controller.abort();}
+ }
+});
+
+test('normal 준비 custody는 실제 signed STREAM COMMIT/release와 같은 원 owner에서만 단회 빌린다',async()=>{
+ const f=await streamServiceFixture(),service=f.service as any,scope=normalPreparationReceiverScope(f);
+ assert.equal(typeof service.takeNormalStartPreparationReceiver,'function');
+ assert.throws(()=>service.takeNormalStartPreparationReceiver(scope));
+ const stream=await service.nativeStream(f.session.ref.id,f.token,f.proof,f.signature,f.controller.signal);
+ let bytes=0;stream.on('data',(chunk:Buffer)=>{bytes+=chunk.length;});
+ try{
+  assert.equal(f.calls.at(-1),'RELEASE');
+  for(const changed of [{actorId:id(88)},{clientId:id(89)},{humanSessionId:id(90)},{credentialGeneration:2},
+   {controlGeneration:2},{registrationRef:ref(91)},{windowRef:ref(92)},{receiveSessionRef:ref(93)},
+   {purpose:'NATIVE_PREPARATION_ONLY'}])assert.throws(()=>service.takeNormalStartPreparationReceiver({...scope,...changed}));
+  const custody=service.takeNormalStartPreparationReceiver(scope),before=f.calls.length,view=custody.read(scope);
+  assert.equal(view.purpose,'NORMAL_START_PREPARATION_RECEIVER_PROVENANCE');
+  assert.deepEqual(view.scope,scope);assert.equal(view.streamProofHash,receiveHash(f.proof));
+  assert.equal(view.executionAuthorized,false);assert.equal(view.dispatchPerformed,false);
+  assert.deepEqual(view.streamChallengeRef,f.challenge.ref);
+  assert.throws(()=>JSON.stringify(custody));
+  assert.throws(()=>service.takeNormalStartPreparationReceiver(scope));
+  assert.equal(f.calls.length,before,'원 custody read는 새 DB current/claim/nonce를 호출하지 않는다');
+  assert.equal(bytes,0,'normal/native frame·credential을 새로 보내지 않는다');
+  assert.deepEqual(Object.keys(custody).sort(),['read','revoke']);
+  custody.revoke();assert.throws(()=>custody.read(scope));
+  assert.equal(stream.destroyed,false,'evidence 폐기는 원 native delivery stream을 종료하지 않는다');
+  assert.throws(()=>service.takeNormalStartPreparationReceiver(scope),'같은 stream 권위를 재발급하지 않는다');
+ }finally{f.controller.abort();}
+});
+
+test('normal 준비 custody는 원 stream close/abort/finish와 다른 epoch에서 폐기되고 복제할 수 없다',async()=>{
+ for(const mode of ['abort','close','finish','epoch','copy']){
+  const f=await streamServiceFixture(),service=f.service as any,scope=normalPreparationReceiverScope(f);
+  const stream=await service.nativeStream(f.session.ref.id,f.token,f.proof,f.signature,f.controller.signal);
+  try{
+   const custody=service.takeNormalStartPreparationReceiver(scope);
+   if(mode==='abort')f.controller.abort();
+   if(mode==='close')stream.destroy();
+   if(mode==='finish')stream.end();
+   if(mode==='epoch')assert.throws(()=>custody.read({...scope,humanSessionId:id(97)}));
+   if(mode==='copy'){
+    assert.throws(()=>custody.read.call({...custody},scope));
+    assert.deepEqual(custody.read(scope).scope,scope,'복제의 거절은 원 evidence를 바꾸지 않는다');
+    custody.revoke();
+   }
+   assert.throws(()=>custody.read(scope));
+   assert.throws(()=>service.takeNormalStartPreparationReceiver(scope));
+  }finally{f.controller.abort();}
+ }
+});
+
+test('normal 준비 custody는 STREAM signature·COMMIT·release 불명에서 발급0이다',async()=>{
+ for(const mode of ['signature','lost','release','expired','handoff-rollback']){
+  const f=await streamServiceFixture(mode),service=f.service as any,scope=normalPreparationReceiverScope(f);
+  await assert.rejects(service.nativeStream(f.session.ref.id,f.token,f.proof,mode==='signature'?'A'.repeat(86):f.signature,f.controller.signal));
+  assert.throws(()=>service.takeNormalStartPreparationReceiver(scope));
+  f.controller.abort();
+ }
+});
+
+
+test('normal 준비 custody는 STREAM 원 기한을 보존하고 새 admission 10초를 미리 시작하지 않는다',async()=>{
+ const f=await streamServiceFixture(),service=f.service as any,scope=normalPreparationReceiverScope(f);
+ const stream=await service.nativeStream(f.session.ref.id,f.token,f.proof,f.signature,f.controller.signal);
+ try{
+  f.advance(10001);
+  const custody=service.takeNormalStartPreparationReceiver(scope),view=custody.read(scope);
+  assert.equal(view.expiresAt,f.proof.expiresAt);
+  assert.equal(view.observedAt,new Date(f.now()).toISOString());
+  f.advance(Date.parse(view.expiresAt)-f.now()-10001);
+  assert.throws(()=>custody.read(scope));
+  assert.throws(()=>service.takeNormalStartPreparationReceiver(scope));
+  assert.equal(stream.destroyed,false,'provenance 만료 자체로 원 stream을 임의 종료하지 않는다');
+ }finally{f.controller.abort();}
+});
+
+
+test('normal 준비 custody는 원 monotonic 기한·객체 메서드 identity를 검산하고 raw token을 소비하지 않는다',async(t)=>{
+ const f=await streamServiceFixture(),service=f.service as any,scope=normalPreparationReceiverScope(f);
+ let mono=performance.now();t.mock.method(performance,'now',()=>mono);
+ const stream=await service.nativeStream(f.session.ref.id,f.token,f.proof,f.signature,f.controller.signal);
+ try{
+  const custody=service.takeNormalStartPreparationReceiver(scope);
+  assert.throws(()=>custody.read.call({},scope));
+  assert.throws(()=>custody.read.call({...custody},scope));
+  const view=custody.read(scope),remaining=Date.parse(view.expiresAt)-f.now();
+  assert.ok(remaining>0);mono+=remaining;
+  assert.throws(()=>custody.read(scope));assert.throws(()=>service.takeNormalStartPreparationReceiver(scope));
+  assert.equal(stream.destroyed,false);
+ }finally{f.controller.abort();}
+});
+
+async function normalFrameDispatchFixture(mode='frame-valid',prepared=false){
+ const f=await normalResultTransportFixture(mode,prepared),{connectNormalStartPreparationFrameStore}=await import('../../../apps/server/modules/executions/normal-start-preparation-result-store.ts');
+ const scope=normalPreparationReceiverScope(f),order:string[]=[],old=f.db.query;let claims=0,authCalls=0;
+ const provenance={purpose:'NORMAL_START_PREPARATION_RECEIVER_PROVENANCE',scope,streamProofHash:'a'.repeat(64),streamChallengeRef:ref(3300),observedAt:f.request.issuedAt,expiresAt:f.request.expiresAt,executionAuthorized:false,dispatchPerformed:false};
+ if(mode==='frame-fake')f.service.connectNormalStartPreparationFrameSource({purpose:'NORMAL_START_PREPARATION_FRAME_SOURCE_V1',reserve:async()=>({disposition:'FIRST_COMMIT',request:{ref:f.result.requestRef,snapshot:f.request},claimRef:f.request.claimRef,expiresAt:f.request.expiresAt,dispatchPerformed:false})});
+ else if(mode!=='frame-unconfigured')connectNormalStartPreparationFrameStore(f.service);
+ const actor={actorId:scope.actorId,clientId:scope.clientId,credentialGeneration:scope.credentialGeneration,serverOwner:false,reauthUntil:new Date(f.request.expiresAt),authSession:{id:scope.humanSessionId,idleExpiresAt:f.request.expiresAt,absoluteExpiresAt:f.request.expiresAt}};
+ f.db.query=(async(sql:string,args:any[]=[])=>{
+  if(sql==='SELECT anvil.fn08_normal_start_preparation_dispatch_claim($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9) AS result'){
+   order.push('CLAIM_RPC');claims++;assert.equal(args[0],scope.humanSessionId);assert.deepEqual(JSON.parse(args[4]),f.normalCommand);assert.deepEqual(JSON.parse(args[5]),f.request.admissionRef);assert.deepEqual(JSON.parse(args[6]),provenance);assert.equal(args[8],'456');
+   const proposal=JSON.parse(args[7]);Object.assign(f.request,{requestId:proposal.requestId,attemptId:proposal.attemptId,serverNonce:proposal.serverNonce});if(mode==='frame-cross')f.request.windowRef=ref(3399);
+    Object.assign(f.result.requestRef,f.wire.normalStartPreparationRequestRef(f.request));f.result.receipt.snapshot.attemptId=proposal.attemptId;
+    const basis=f.result.receipt.snapshot.preparationBasis;
+    if(basis){basis.snapshot.attemptId=proposal.attemptId;basis.ref.contentHash=receiveHash(basis.snapshot);}
+    f.result.receipt.ref.contentHash=receiveHash(f.result.receipt.snapshot);
+   f.proof.attemptId=proposal.attemptId;f.proof.serverNonce=proposal.serverNonce;f.proof.target.bodyHash=receiveHash(f.result);f.repairSignature();
+   f.stored.snapshot.resultHash=receiveHash(f.result);f.stored.snapshot.proofHash=receiveHash(f.proof);f.stored.ref.contentHash=receiveHash(f.stored.snapshot);
+   if(mode==='frame-late')f.advance(10000);
+   return{rows:[{result:{disposition:mode==='frame-replay'?'REPLAY_ONLY':'FIRST_COMMIT',request:{ref:f.result.requestRef,snapshot:f.request},claimRef:f.request.claimRef,expiresAt:f.request.expiresAt,dispatchPerformed:false}}],rowCount:1};
+  }
+  return old(sql,args);
+ }) as any;
+ f.access.authenticated=(async(_token:string,_csrf:string,body:Function)=>{
+  authCalls++;order.push('AUTH_BEGIN');const out=await body(f.db,actor);order.push('AUTH_COMMIT');
+  if(mode==='frame-commit-lost')throw Error('RAM_COMMIT_UNKNOWN');
+  order.push('AUTH_RELEASE');if(mode==='frame-release-lost')throw Error('RAM_RELEASE_UNKNOWN');return out;
+ }) as any;
+ let bytes=0;const references:Buffer[]=[];f.stream.on('data',(chunk:Buffer)=>{order.push('FRAME_BYTES');assert(order.includes('AUTH_RELEASE'));bytes+=chunk.length;references.push(chunk);});
+ const prepare=()=>f.service.prepareNormalStartPreparationFrame('A'.repeat(43),'C'.repeat(43),f.normalCommand as any,f.request.admissionRef,provenance);
+ return{...f,scope,provenance,order,prepare,references,frameState:()=>({claims,authCalls,bytes})};
+}
+
+test('동일 STREAM의 DELIVERY 선점은 반대 normal capture·claim RPC를 차단한다',async(t)=>{
+ const {NativeFirstReceiveBroker}=await import('../../../apps/server/modules/executions/native-first-receive-service.ts');
+ const original=NativeFirstReceiveBroker.prototype.captureNormalStartPreparationFrame;let broker:any;
+ t.mock.method(NativeFirstReceiveBroker.prototype,'captureNormalStartPreparationFrame',function(this:InstanceType<typeof NativeFirstReceiveBroker>,...args:any[]){broker=this;return Reflect.apply(original,this,args);});
+ const f=await normalFrameDispatchFixture();try{
+  f.service.assertNormalStartPreparationFrame(f.scope);
+  const raw={...f.streamIdentity,windowRef:f.window.ref,receiveSessionRef:f.session.ref,expiresAt:f.session.snapshot.expiresAt},lease={};
+  broker.reserveDeliveryStream(raw,lease);
+  assert.throws(()=>f.service.assertNormalStartPreparationFrame(f.scope));
+  await assert.rejects(f.prepare());
+  assert.equal(f.frameState().claims,0);assert.equal(f.frameState().authCalls,0);assert.equal(f.frameState().bytes,0);
+  assert.throws(()=>broker.reserveDeliveryStream(raw,{}),'다른 거래의 느린 continuation은 다시 선점하지 않는다');
+ }finally{f.controller.abort();}
+});
+
+test('동일 STREAM의 NORMAL 선점·COMMIT 불명은 느린 DELIVERY 예약과 재선택을 허용하지 않는다',async(t)=>{
+ const {NativeFirstReceiveBroker}=await import('../../../apps/server/modules/executions/native-first-receive-service.ts');
+ const original=NativeFirstReceiveBroker.prototype.captureNormalStartPreparationFrame;let broker:any;
+ t.mock.method(NativeFirstReceiveBroker.prototype,'captureNormalStartPreparationFrame',function(this:InstanceType<typeof NativeFirstReceiveBroker>,...args:any[]){broker=this;return Reflect.apply(original,this,args);});
+ for(const mode of ['frame-valid','frame-commit-lost']){
+  const f=await normalFrameDispatchFixture(mode);let resume!:()=>void,entered!:()=>void;
+  const started=new Promise<void>(resolve=>{entered=resolve;}),held=new Promise<void>(resolve=>{resume=resolve;}),auth=f.access.authenticated;
+  f.access.authenticated=(async(...args:any[])=>{entered();await held;return Reflect.apply(auth,f.access,args);})as any;
+  try{
+   f.service.assertNormalStartPreparationFrame(f.scope);
+   const preparing=f.prepare();void preparing.catch(()=>{});await started;
+   const raw={...f.streamIdentity,windowRef:f.window.ref,receiveSessionRef:f.session.ref,expiresAt:f.session.snapshot.expiresAt};
+   assert.throws(()=>broker.reserveDeliveryStream(raw,{}));
+   assert.equal(f.frameState().claims,0,'원 NORMAL CAS 뒤에도 아직 DB mutation은 시작 전이다');
+   resume();if(mode==='frame-valid')await preparing;else await assert.rejects(preparing,/OUTCOME_UNKNOWN/);
+   assert.throws(()=>broker.reserveDeliveryStream(raw,{}));await assert.rejects(f.prepare());
+   assert.equal(f.frameState().claims,1);assert.equal(f.frameState().bytes,0);
+  }finally{resume();f.controller.abort();}
+ }
+});
+
+test('FRAME의 exact claim COMMIT/release 뒤 원 frame1·정상 EOF만 결과 owner로 보유하고 old receiver·재전송은 닫는다',async()=>{
+ const f=await normalFrameDispatchFixture();try{
+  f.service.assertNormalStartPreparationFrame(f.scope);assert.equal(f.frameState().claims,0,'협상은 새 marker를 만들지 않는다');
+  const before=f.calls.length;await assert.rejects(f.run());assert.equal(f.calls.length,before,'협상 직후 legacy result owner로 진입하지 않는다');
+  const cap=await f.prepare();assert.throws(()=>JSON.stringify(cap));assert.deepEqual(f.order,['AUTH_BEGIN','CLAIM_RPC','AUTH_COMMIT','AUTH_RELEASE']);assert.equal(f.frameState().bytes,0);
+  f.stream.pause();const sending=f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);sending.catch(()=>{});
+  await assert.rejects(f.run());assert.equal(f.state().records,0,'EOF 전 결과는 DB 결과 쓰기에 도달하지 않는다');
+  f.stream.resume();const eof=await sending;assert.equal(eof.status,'NORMAL_START_PREPARATION_FRAME_EOF');assert.equal(eof.executionAuthorized,false);
+  assert.equal(f.frameState().bytes,4+Buffer.byteLength(receiveCanonical(f.request)));assert.throws(()=>f.service.takeNormalStartPreparationReceiver(f.scope));
+  const value=await f.run();assert.equal(value.status,'NORMAL_START_PREPARATION_RESULT_STORED');assert.deepEqual(value.ref,f.stored.ref);assert.equal(f.state().records,1);
+  assert.equal(f.references.length,1);assert.equal(f.references[0]!.readUInt32BE(),Buffer.byteLength(receiveCanonical(f.request)));assert.deepEqual(JSON.parse(f.references[0]!.subarray(4).toString('utf8')),f.request,'EOF/결과 정착 뒤에도 downstream 원 Buffer 참조가 지워지지 않는다');
+  await assert.rejects(f.service.sendNormalStartPreparationFrame(cap,f.controller.signal));await assert.rejects(f.service.sendNormalStartPreparationFrame({} as any,f.controller.signal));await assert.rejects(f.prepare());
+  assert.equal(f.frameState().claims,1);assert.equal(f.frameState().authCalls,1);
+ }finally{f.controller.abort();}
+});
+
+for(const mode of ['CONFIRMED','OTHER_FENCE','COMMIT_LOST','RELEASE_LOST'] as const)test('정상 EOF 뒤 signed CLOSE는 확정된 원 수신 기록만 닫는다 '+mode,async()=>{
+ const f=await normalFrameDispatchFixture('frame-valid',true),close=await phaseProofFixture('CLOSE');
+ const {default:Fastify}=await import('fastify'),{registerNativeFirstReceiveRoutes}=await import('../../../apps/server/modules/executions/native-first-receive-routes.ts');
+ assert.deepEqual(close.window,f.window);assert.deepEqual(close.session,f.session);assert.equal(close.token,f.token);
+ const app=Fastify();registerNativeFirstReceiveRoutes(app,{enabled:true,service:f.service},{origin:'https://anvil.example'} as any);
+ const waitingOwner=new AbortController();
+ const query=f.db.query,release=f.db.release,order:string[]=[];
+ let closing=false,waiterFinished=false,closedState:Record<string,unknown>|undefined,replay=false;
+ try{
+  const cap=await f.prepare();await f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);
+  if(!f.stream.closed)await new Promise<void>(resolve=>f.stream.once('close',resolve));
+  const waiting=f.service.waitNormalStartPreparationResult(cap,waitingOwner.signal).catch(error=>error).finally(()=>{waiterFinished=true;});
+  f.db.query=(async(sql:string,args:any[]=[])=>{
+   if(sql==='SELECT anvil.native_receive_phase_verification($1,$2,$3::jsonb,$4::jsonb) AS result'||sql==='SELECT anvil.native_receive_phase_entry($1,$2,$3::jsonb,$4::jsonb) AS result'){
+    assert.deepEqual(JSON.parse(args[2]),close.proof);assert.deepEqual(JSON.parse(args[3]),close.body);
+    const context={...f.current,challenge:close.challenge,publicKeySpki:close.publicKeySpki,transactionId:'456',...(replay?{phase:'CLOSED',revision:4}:{})};
+    return{rows:[{result:sql.includes('native_receive_phase_entry(')?{context,replay}:context}],rowCount:1};
+   }
+   if(sql==='SELECT anvil.native_receive_open_transaction($1) AS transaction_id')return{rows:[{transaction_id:'456'}],rowCount:1};
+   if(sql==='SELECT anvil.native_receive_close_consume($1,$2::jsonb,$3::jsonb) AS result'){
+    const material=JSON.parse(args[1]),proposed=JSON.parse(args[2]),observedAt=new Date(f.now()).toISOString();
+    assert.equal(args[0],f.session.ref.id);assert.equal(material.signature,close.signature);assert.equal(proposed.brokerInstanceId,f.streamIdentity.brokerInstanceId);
+    order.push('CLOSE_RPC');closing=true;
+    const snapshot={schemaVersion:1,purpose:'NATIVE_FIRST_RECEIVE_TERMINAL',terminalId:proposed.terminalId,windowRef:f.window.ref,outcome:'CLOSED',nativeOutcomeRef:null,ackRef:null,commandRef:null,recordedAt:observedAt};
+    const terminal={ref:{id:proposed.terminalId,version:1,contentHash:receiveHash(snapshot)},snapshot};
+    const state={schemaVersion:1,purpose:'NATIVE_FIRST_RECEIVE_STATE',windowRef:f.window.ref,phase:'CLOSED',receiveSessionRef:f.session.ref,offerRef:null,armRef:null,bindingRef:null,deliveryRef:null,authorityRef:null,ackRef:null,
+     terminalRef:terminal.ref,current:{checkedAt:observedAt,usable:false,reason:'OWNER_UNAVAILABLE'},observedAt,expiresAt:f.session.snapshot.expiresAt,executionAuthorized:false};
+    closedState=state;
+    return{rows:[{result:{terminal,state,requestHash:material.requestHash,...f.streamIdentity,
+     operationFence:mode==='OTHER_FENCE'?id(3398):f.streamIdentity.operationFence}}],rowCount:1};
+   }
+   if(sql==='SELECT anvil.native_receive_phase_replay($1,$2::jsonb) AS result'){
+    const material=JSON.parse(args[1]);
+    assert.equal(replay,true);assert(closedState);assert.equal(args[0],f.session.ref.id);
+    assert.equal(material.signature,close.signature);assert.deepEqual(material.proof,close.proof);
+    order.push('CLOSE_REPLAY');
+    return{rows:[{result:{resultCanonical:receiveCanonical(closedState),requestHash:material.requestHash}}],rowCount:1};
+   }
+   if(sql==='COMMIT'&&replay){order.push('REPLAY_COMMIT');return{rows:[],rowCount:0,command:'COMMIT'};}
+   if(sql==='COMMIT'&&closing){assert.equal(waiterFinished,false);order.push('CLOSE_COMMIT');if(mode==='COMMIT_LOST')throw Error('RAM_CLOSE_COMMIT_LOST');return{rows:[],rowCount:0,command:'COMMIT'};}
+   return query(sql,args);
+  }) as any;
+  f.db.release=((destroy?:boolean)=>{
+   if(!replay)assert.equal(waiterFinished,false);
+   order.push(destroy?'DESTROY':'RELEASE');
+   if(mode==='RELEASE_LOST')throw Error('RAM_CLOSE_RELEASE_LOST');
+   Reflect.apply(release,f.db,[destroy]);
+  }) as any;
+  const postClose=()=>app.inject({method:'POST',url:close.proof.target.path,headers:{host:'anvil.example','content-type':'application/json',authorization:'AnvilReceive '+f.token,
+   'x-anvil-native-receive-proof':Buffer.from(receiveCanonical(close.proof)).toString('base64url'),'x-anvil-native-receive-signature':close.signature},payload:receiveCanonical(close.body)});
+  const out=await postClose();
+  assert.deepEqual(order,['CLOSE_RPC','CLOSE_COMMIT',mode==='COMMIT_LOST'?'DESTROY':'RELEASE']);
+  if(mode==='CONFIRMED'){
+   assert.equal(out.statusCode,200,out.body);assert.equal(out.json().phase,'CLOSED');assert.equal(out.json().executionAuthorized,false);
+   assert.equal((await waiting).message,'NATIVE_RECEIVE_OUTCOME_UNKNOWN');
+   const before=f.calls.length;await assert.rejects(f.run());assert.equal(f.calls.length,before);
+   replay=true;
+   const repeated=await postClose();assert.equal(repeated.statusCode,200,repeated.body);assert.deepEqual(repeated.json(),out.json());
+   assert.deepEqual(order,['CLOSE_RPC','CLOSE_COMMIT','RELEASE','CLOSE_REPLAY','REPLAY_COMMIT','RELEASE']);
+  }else{
+   assert.equal(out.statusCode,503,out.body);
+   await new Promise<void>(resolve=>setImmediate(resolve));
+   assert.equal(waiterFinished,false,'확인 못 한 CLOSE의 waiter는 조기 폐쇄하지 않는다');
+   waitingOwner.abort();
+   assert.equal((await waiting).message,'NATIVE_RECEIVE_OUTCOME_UNKNOWN');
+  }
+  assert.equal(f.frameState().claims,1);assert.equal(f.references.length,1);assert.equal(f.state().records,0);
+ }finally{waitingOwner.abort();f.controller.abort();await app.close();}
+});
+
+test('PREPARED exact FRAME EOF만 실제 adapter의 기존 SQL producer gate까지 도달하고 ACK는 없다',async()=>{
+ for(const mode of ['same','request']){
+  const f=await normalFrameDispatchFixture('frame-prepared',true),{default:Fastify}=await import('fastify'),{registerNativeFirstReceiveRoutes}=await import('../../../apps/server/modules/executions/native-first-receive-routes.ts'),app=Fastify();
+  let connects=0;const connect=f.access.pool.connect;
+  f.access.pool.connect=(async()=>{connects++;return Reflect.apply(connect,f.access.pool,[]);}) as any;
+  registerNativeFirstReceiveRoutes(app,{enabled:true,service:f.service},{origin:'https://anvil.example'} as any);
+  const call=()=>app.inject({method:'POST',url:f.proof.target.path,headers:{host:'anvil.example','content-type':'application/json',authorization:'AnvilReceive '+f.token,
+   [f.wire.normalStartPreparationHeaders.proof]:Buffer.from(receiveCanonical(f.proof)).toString('base64url'),[f.wire.normalStartPreparationHeaders.signature]:f.repairSignature()},payload:receiveCanonical(f.result)});
+  try{
+   assert.equal((await call()).statusCode,503);assert.equal(connects,0,'협상만으로 PREPARED를 수용하지 않는다');
+   const cap=await f.prepare();f.stream.pause();const sending=f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);void sending.catch(()=>{});
+   assert.equal((await call()).statusCode,503);assert.equal(connects,0,'원 frame 전송 중에도 pool 진입0');
+   f.stream.resume();assert.equal((await sending).status,'NORMAL_START_PREPARATION_FRAME_EOF');
+   if(mode==='request'){
+    f.result.requestRef.contentHash='f'.repeat(64);
+    const basis=f.result.receipt.snapshot.preparationBasis!;basis.ref.contentHash=receiveHash(basis.snapshot);
+    f.result.receipt.ref.contentHash=receiveHash(f.result.receipt.snapshot);f.proof.target.bodyHash=receiveHash(f.result);
+   }
+   const before=f.calls.length,response=await call();assert.equal(response.statusCode,503);assert.equal(response.body.includes('RESULT_STORED'),false);
+   if(mode==='request'){assert.equal(connects,0);assert.equal(f.calls.length,before);assert.equal(f.state().records,0);}
+   else{assert.equal(connects,1);assert.equal(f.state().records,1,'실제 adapter가 동일 PREPARED로 기존 commit RPC를 요청했다');assert.ok(f.calls.includes('RESULT:ROLLBACK'));}
+   assert.equal(f.state().commits,0);assert.equal(f.state().replays,0);assert.equal(f.frameState().claims,1);assert.equal(f.references.length,1);
+  }finally{await app.close();f.controller.abort();}
+ }
+});
+
+test('같은 PREPARED 원 FRAME 대기는 exact route 저장 COMMIT과 release 뒤에만 단회 증빙을 수거한다',async()=>{
+ const f=await normalFrameDispatchFixture('frame-valid',true),{default:Fastify}=await import('fastify'),{registerNativeFirstReceiveRoutes}=await import('../../../apps/server/modules/executions/native-first-receive-routes.ts'),app=Fastify();
+ const entered=Promise.withResolvers<void>(),commit=Promise.withResolvers<void>(),query=f.db.query;
+ const waitAbort=new AbortController();
+ f.db.query=(async(sql:string,args:any[])=>{if(sql==='COMMIT'){entered.resolve();await commit.promise;}return query(sql,args);})as any;
+ registerNativeFirstReceiveRoutes(app,{enabled:true,service:f.service},{origin:'https://anvil.example'}as any);
+ try{
+  const cap=await f.prepare();await f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);
+  let observed=false;
+  const waiting=f.service.waitNormalStartPreparationResult(cap,waitAbort.signal).then(v=>{observed=true;return v;});void waiting.catch(()=>{});
+  await assert.rejects(f.service.waitNormalStartPreparationResult(cap,waitAbort.signal));
+  const call=()=>app.inject({method:'POST',url:f.proof.target.path,headers:{host:'anvil.example','content-type':'application/json',authorization:'AnvilReceive '+f.token,
+   [f.wire.normalStartPreparationHeaders.proof]:Buffer.from(receiveCanonical(f.proof)).toString('base64url'),[f.wire.normalStartPreparationHeaders.signature]:f.repairSignature()},payload:receiveCanonical(f.result)});
+  const running=call();await entered.promise;
+  assert.equal(observed,false);assert.equal(f.state().releases,0);assert.equal(f.state().records,1);
+  commit.resolve();
+  const response=await running;assert.equal(response.statusCode,200,response.body);
+  assert.deepEqual(response.json(),{status:'NORMAL_START_PREPARATION_RESULT_STORED',...f.stored});
+  assert.deepEqual(await waiting,{status:'NORMAL_START_PREPARATION_RESULT_OBSERVED',requestRef:f.result.requestRef,claimRef:f.request.claimRef,peerReceiptRef:f.result.receipt.ref,resultRecordRef:f.stored.ref,executionAuthorized:false,dispatchPerformed:false});
+  assert.equal(f.state().releases,1);
+  assert.equal((await call()).statusCode,200,'정확한 HTTP 재확인은 기존 보관본에 한정');
+  await assert.rejects(f.service.waitNormalStartPreparationResult(cap,waitAbort.signal));
+  await assert.rejects(f.service.sendNormalStartPreparationFrame(cap,f.controller.signal));
+  assert.equal(f.state().records,1);assert.equal(f.state().replays,1);assert.equal(f.frameState().claims,1);assert.equal(f.references.length,1);
+ }finally{commit.resolve();waitAbort.abort();f.controller.abort();await app.close();}
+});
+
+for(const mode of ['COMMIT_LOST','RELEASE_LOST','ABORT','EXPIRED'] as const)test('PREPARED '+mode+'는 보관 재확인으로 새 수거·frame을 만들지 않는다',async()=>{
+ const f=await normalFrameDispatchFixture('frame-valid',true),waitingOwner=new AbortController();
+ const query=f.db.query,release=f.db.release;
+ try{
+  const cap=await f.prepare();await f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);
+  let published=false;
+  const waiting=f.service.waitNormalStartPreparationResult(cap,waitingOwner.signal).then(()=>{published=true;},error=>error);
+  if(mode==='COMMIT_LOST')f.db.query=(async(sql:string,args:any[])=>{const v=await query(sql,args);if(sql==='COMMIT')throw Error('RAM_COMMIT_RESPONSE_LOST');return v;})as any;
+  if(mode==='RELEASE_LOST')f.db.release=(()=>{release();throw Error('RAM_RELEASE_LOST');})as any;
+  if(mode==='ABORT')waitingOwner.abort();
+  if(mode==='EXPIRED')f.advance(2000);
+  const initial=f.run();
+  if(mode==='ABORT'){
+   assert.equal((await initial).status,'NORMAL_START_PREPARATION_RESULT_STORED','대기 취소가 원 POST의 이미 승인된 정착을 재작성하지 않는다');
+  }else{
+   await assert.rejects(initial,/UNKNOWN|EXPIRED/);
+  }
+  f.db.query=query;f.db.release=release;
+  if(mode!=='EXPIRED'){
+   assert.equal((await f.run()).status,'NORMAL_START_PREPARATION_RESULT_STORED','같은 원 보관본 조회만 가능');
+   assert.equal(f.state().records,1);assert.equal(f.state().replays,1);
+  }else{
+   assert.equal(f.state().records,0);assert.equal(f.state().replays,0);
+  }
+  waitingOwner.abort();
+  const failure=await waiting;assert.equal(failure.message,'NATIVE_RECEIVE_OUTCOME_UNKNOWN');assert.equal(published,false);
+  await assert.rejects(f.service.waitNormalStartPreparationResult(cap,new AbortController().signal));
+  await assert.rejects(f.service.sendNormalStartPreparationFrame(cap,f.controller.signal));
+  assert.equal(f.frameState().claims,1);assert.equal(f.references.length,1);
+ }finally{waitingOwner.abort();f.controller.abort();}
+});
+
+test('이미 PREPARED가 정착돼도 원 결과 기한이 지난 뒤 첫 대기에서 수거할 수 없다',async()=>{
+ const f=await normalFrameDispatchFixture('frame-valid',true);
+ try{
+  const cap=await f.prepare();await f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);
+  assert.equal((await f.run()).status,'NORMAL_START_PREPARATION_RESULT_STORED');
+  f.advance(2000);
+  await assert.rejects(f.service.waitNormalStartPreparationResult(cap,f.controller.signal),/OUTCOME_UNKNOWN/);
+  await assert.rejects(f.service.waitNormalStartPreparationResult(cap,f.controller.signal));
+  assert.equal(f.state().records,1);assert.equal(f.frameState().claims,1);assert.equal(f.references.length,1);
+ }finally{f.controller.abort();}
+});
+
+test('FRAME 원 EOF 뒤 같은 signed REJECTED의 exact RPC COMMIT/release만 확정 거절 brand를 깨운다',async()=>{
+ const f=await normalFrameDispatchFixture();try{
+  const cap=await f.prepare();await f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);
+  assert.equal(typeof (f.service as any).waitNormalStartPreparationResult,'function');
+  let settled=false;const waiting=(f.service as any).waitNormalStartPreparationResult(cap,f.controller.signal).catch((e:unknown)=>{settled=true;return e;});
+  await Promise.resolve();assert.equal(settled,false,'EOF 자체는 실패/성공 정착이 아니다');
+  const stored=await f.run();assert.equal(stored.status,'NORMAL_START_PREPARATION_RESULT_STORED');
+  const error=await waiting,m=await import('../../../apps/server/modules/executions/native-first-receive-service.ts');
+  assert.equal(error.message,'NORMAL_START_PREPARATION_REJECTED');assert.equal(error.statusCode,412);
+  assert.equal((m as any).isCommittedNormalStartPreparationRejection(error,f.service,f.normalCommand,f.scope),true);
+  assert.equal((m as any).isCommittedNormalStartPreparationRejection(new Error(error.message),f.service,f.normalCommand,f.scope),false);
+  assert.equal((m as any).isCommittedNormalStartPreparationRejection(error,f.service,{...f.normalCommand,commandId:id(3391)},f.scope),false);
+  assert.equal((m as any).isCommittedNormalStartPreparationRejection(error,f.service,f.normalCommand,{...f.scope,receiveSessionRef:ref(3391)}),false);
+  assert.equal(f.state().records,1);assert.equal(f.state().commits,1);assert.equal(f.state().releases,1);assert.equal(f.frameState().claims,1);
+  await assert.rejects((f.service as any).waitNormalStartPreparationResult(cap,f.controller.signal));
+ }finally{f.controller.abort();}
+});
+
+test('FRAME COMMIT 불명 뒤 같은 packet의 실제 durable readonly 재확인만 대기 중 원 거절을 확정하고 추가 record0이다',async()=>{
+ const f=await normalFrameDispatchFixture();try{
+  const cap=await f.prepare();await f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);
+  let settled=false;const waiting=f.service.waitNormalStartPreparationResult(cap,f.controller.signal).catch(e=>{settled=true;return e;}),query=f.db.query;let commits=0;
+  f.db.query=(async(sql:string,args:any[])=>{const value=await query(sql,args);if(sql==='COMMIT'&&++commits===1)throw Error('RAM_COMMITTED_RESPONSE_LOST');return value;})as any;
+  await assert.rejects(f.run());assert.equal(settled,false);assert.equal(f.state().records,1);
+  const replay=await f.run();assert.equal(replay.status,'NORMAL_START_PREPARATION_RESULT_STORED');assert.equal(f.state().records,1);assert.equal(f.state().replays,1);
+  const error=await waiting;assert.equal(error.message,'NORMAL_START_PREPARATION_REJECTED');assert.equal(error.statusCode,412);assert.equal(f.frameState().claims,1);
+ }finally{f.controller.abort();}
+});
+
+test('FRAME 확정 거절은 COMMIT 응답/원 release 전에는 공개되지 않고 선행 정착도 같은 원 요청에만 반환한다',async()=>{
+ for(const timing of ['COMMIT','RELEASE','ALREADY_STORED']){
+  const f=await normalFrameDispatchFixture();let unblock!:(v:any)=>void;const gate=new Promise<any>(r=>{unblock=r;});
+  try{
+   const cap=await f.prepare();await f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);
+   const query=f.db.query,release=f.db.release;let entered=false,settled=false;
+   if(timing==='COMMIT')f.db.query=(async(sql:string,args:any[])=>{if(sql==='COMMIT'){entered=true;return gate;}return query(sql,args);})as any;
+   if(timing==='RELEASE')f.db.release=(()=>{entered=true;assert.equal(settled,false,'release 반환 전에는 확정 결과0');release();})as any;
+   if(timing==='ALREADY_STORED')await f.run();
+   const waiting=f.service.waitNormalStartPreparationResult(cap,f.controller.signal).catch(e=>{settled=true;return e;});
+   if(timing!=='ALREADY_STORED'){
+    const storing=f.run();
+    if(timing==='COMMIT'){while(!entered)await new Promise<void>(r=>setImmediate(r));assert.equal(settled,false);unblock({rows:[],rowCount:0,command:'COMMIT'});}
+    await storing;
+   }
+   const error=await waiting;assert.equal(error.message,'NORMAL_START_PREPARATION_REJECTED');assert.equal(error.statusCode,412);
+   assert.equal(f.state().records,1);assert.equal(f.state().releases,1);assert.equal(f.frameState().claims,1);if(timing==='RELEASE')assert(entered);
+  }finally{f.controller.abort();unblock?.({rows:[],rowCount:0,command:'COMMIT'});}
+ }
+});
+
+test('FRAME 원 종료의 COMMIT/회수 불명·손상·서명/현재성 실패는 확정 거절 brand를 만들지 않는다',async()=>{
+ const {isCommittedNormalStartPreparationRejection:branded}=await import('../../../apps/server/modules/executions/native-first-receive-service.ts');
+ for(const mode of ['COMMIT_UNKNOWN','RELEASE_UNKNOWN','WRONG_STORED','WRONG_RESULT','CURRENT_CHANGED']){
+  const f=await normalFrameDispatchFixture(),abort=new AbortController();try{
+   const cap=await f.prepare();await f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);
+   const waiting=f.service.waitNormalStartPreparationResult(cap,abort.signal).catch(e=>e);const query=f.db.query;
+   if(mode==='COMMIT_UNKNOWN')f.db.query=(async(sql:string,args:any[])=>{if(sql==='COMMIT')throw Error('RAM_COMMIT_UNKNOWN');return query(sql,args);})as any;
+   if(mode==='RELEASE_UNKNOWN')f.db.release=(()=>{throw Error('RAM_RELEASE_UNKNOWN');})as any;
+   if(mode==='WRONG_STORED')f.stored.snapshot.requestRef=ref(3390);
+   if(mode==='WRONG_RESULT'){f.result.receipt.ref.id=id(3390);f.result.receipt.snapshot.receiptId=id(3390);f.result.receipt.ref.contentHash=receiveHash(f.result.receipt.snapshot);}
+   if(mode==='CURRENT_CHANGED'){let reads=0;f.db.query=(async(sql:string,args:any[])=>{if(sql==='SELECT anvil.native_receive_session_current($1,$2) AS result'&&++reads===2)f.current.revision++;return query(sql,args);})as any;}
+   await assert.rejects(f.run(),mode);abort.abort();const error=await waiting;assert.equal(error.message,'NATIVE_RECEIVE_OUTCOME_UNKNOWN',mode);assert.equal(branded(error,f.service,f.normalCommand as any,f.scope),false);
+   await assert.rejects(f.service.waitNormalStartPreparationResult(cap,new AbortController().signal));assert.equal(f.frameState().claims,1);assert.equal(f.references.length,1);
+  }finally{abort.abort();f.controller.abort();}
+ }
+});
+
+test('FRAME 원 결과 대기는 2초/짧은 원 기한·취소를 유지하고 다른 service/capability 및 late 정착을 되살리지 않는다',async(t)=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ for(const mode of ['TIMEOUT','ORIGINAL_END','ABORT','CROSS_SERVICE']){
+  const f=await normalFrameDispatchFixture(),abort=new AbortController();try{
+   const cap=await f.prepare();await f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);
+   if(mode==='ORIGINAL_END')f.advance(9999);
+   const waiting=f.service.waitNormalStartPreparationResult(cap,abort.signal).catch(e=>e);
+   if(mode==='CROSS_SERVICE'){const other=await normalFrameDispatchFixture();try{await assert.rejects(other.service.waitNormalStartPreparationResult(cap,abort.signal));}finally{other.controller.abort();}abort.abort();}
+   else if(mode==='ABORT')abort.abort();
+   else{f.advance(mode==='TIMEOUT'?2000:1);t.mock.timers.tick(mode==='TIMEOUT'?2000:1);}
+   const error=await waiting;assert.equal(error.message,'NATIVE_RECEIVE_OUTCOME_UNKNOWN',mode);
+   if(mode==='TIMEOUT'||mode==='ORIGINAL_END'){await assert.rejects(f.run());assert.equal(f.state().records,0);}
+   await assert.rejects(f.service.waitNormalStartPreparationResult(cap,new AbortController().signal));assert.equal(f.frameState().claims,1);assert.equal(f.references.length,1);
+  }finally{abort.abort();f.controller.abort();}
+ }
+});
+
+for(const prepared of [false,true])test('FRAME 실제 admission→claim COMMIT/release→원 EOF→결과 POST 뒤 queue0 '+(prepared?'PREPARED 정착':'REJECTED 확정'),async(t)=>{
+ const f=await normalFrameDispatchFixture('frame-valid',prepared),{NormalStartPreparationAdmissions}=await import('../../../apps/server/modules/executions/normal-start-preparation-admission.ts');
+ t.mock.timers.enable({apis:['Date'],now:f.now()});
+ const query=f.db.query;let admits=0,queue=0;
+ f.db.query=(async(sql:string,args:any[]=[])=>{
+  if(sql==='SELECT txid_current()::text AS transaction_id'&&admits===0)return{rows:[{transaction_id:'455'}],rowCount:1};
+  if(sql==='SELECT clock_timestamp() AS at')return{rows:[{at:new Date(f.now())}],rowCount:1};
+  if(sql==='SELECT anvil.native_receive_human_read($1,$2,$3,$4::jsonb,$5) AS result'){
+   assert.equal(args[0],f.scope.projectId);assert.equal(args[1],f.scope.humanSessionId);assert.equal(args[4],'455');
+   const observedAt=new Date(f.now()).toISOString(),value=args[2]==='ACTIVE'?{projectId:f.scope.projectId,registrationRef:f.scope.registrationRef,window:f.window,observedAt,executionAuthorized:false}:
+    {schemaVersion:1,purpose:'NATIVE_FIRST_RECEIVE_STATE',windowRef:f.window.ref,phase:'STREAMING',receiveSessionRef:f.session.ref,offerRef:null,armRef:null,bindingRef:null,deliveryRef:null,authorityRef:null,ackRef:null,terminalRef:null,current:{checkedAt:observedAt,usable:true,reason:'CURRENT'},observedAt,expiresAt:f.request.expiresAt,executionAuthorized:false};
+   return{rows:[{result:{value,transactionId:'455',expiresAt:f.request.expiresAt}}],rowCount:1};
+  }
+  if(sql.includes('fn08_start_preparation_admit(')){
+   admits++;assert.equal(admits,1);assert.equal(args[6],'455');assert.deepEqual(JSON.parse(args[4]),f.normalCommand);
+   const input=JSON.parse(args[5]);Object.assign(f.provenance,input.provenance);
+   const snapshot={schemaVersion:1,purpose:'NORMAL_START_PREPARATION_ADMISSION',admissionId:input.ids.admissionId,claimId:input.ids.claimId,request:f.normalCommand,requestHash:receiveHash(f.normalCommand),scope:input.scope,
+    provenance:input.provenance,...f.streamIdentity,transactionId:'455',recordedAt:new Date(f.now()).toISOString(),expiresAt:input.expiresAt,executionAuthorized:false,dispatchPerformed:false};
+   const r={id:input.ids.admissionId,version:1,contentHash:receiveHash(snapshot)};f.request.admissionRef=r;f.request.claimRef.id=input.ids.claimId;
+   return{rows:[{result:{disposition:'FIRST_COMMIT',ref:r,snapshot}}],rowCount:1};
+  }
+  if(sql.includes('fn08_start_preparation_queue(')||sql.includes('fn08_start_preparation_claim(')){queue++;throw Error('UNEXPECTED_LEGACY_QUEUE');}
+  return query(sql,args);
+ })as any;
+ const admission=new NormalStartPreparationAdmissions(f.access as any,{purpose:'NORMAL_START_PREPARATION_ADMISSION_V1',receiver:f.service,mode:'FRAME'},async()=>({registrationRef:f.scope.registrationRef,connectorRef:f.scope.connectorRef,expiresAt:f.request.expiresAt}));
+ let finished=false;const pending=admission.enter('A'.repeat(43),'C'.repeat(43),f.normalCommand as any).catch(e=>{finished=true;return e;});
+ const {default:Fastify}=await import('fastify'),{registerNativeFirstReceiveRoutes}=await import('../../../apps/server/modules/executions/native-first-receive-routes.ts'),app=Fastify();
+ registerNativeFirstReceiveRoutes(app,{enabled:true,service:f.service},{origin:'https://anvil.example'}as any);
+ try{
+  while(!f.references.length&&!finished)await new Promise<void>(r=>setImmediate(r));assert.equal(finished,false,'정상 EOF만으로 완료하지 않는다');
+  const response=await app.inject({method:'POST',url:f.proof.target.path,headers:{host:'anvil.example','content-type':'application/json',authorization:'AnvilReceive '+f.token,
+   [f.wire.normalStartPreparationHeaders.proof]:Buffer.from(receiveCanonical(f.proof)).toString('base64url'),[f.wire.normalStartPreparationHeaders.signature]:f.repairSignature()},payload:receiveCanonical(f.result)});
+  assert.equal(response.statusCode,200,response.body);assert.equal(response.json().status,'NORMAL_START_PREPARATION_RESULT_STORED');
+  const error=await pending;assert.equal(error.message,prepared?'NORMAL_START_PREPARATION_OUTCOME_UNKNOWN':'NORMAL_START_PREPARATION_REJECTED');assert.equal(error.statusCode,prepared?503:412);
+  assert.equal(admits,1);assert.equal(queue,0);assert.equal(f.frameState().claims,1);assert.equal(f.frameState().authCalls,2);assert.equal(f.state().records,1);
+  assert.deepEqual(f.order.filter(s=>s!=='FRAME_BYTES'),['AUTH_BEGIN','AUTH_COMMIT','AUTH_RELEASE','AUTH_BEGIN','CLAIM_RPC','AUTH_COMMIT','AUTH_RELEASE']);
+  assert.equal(f.references.length,1);
+ }finally{f.controller.abort();await pending;await app.close();}
+});
+
+test('FRAME 미구성·일반 STREAM은 claim 전 효과0이며 원 legacy 결과 경로를 가로채지 않는다',async()=>{
+ for(const mode of ['frame-unconfigured','frame-legacy','frame-result-missing']){
+  const f=await normalFrameDispatchFixture(mode);try{
+   assert.throws(()=>f.service.assertNormalStartPreparationFrame(f.scope));await assert.rejects(f.prepare());assert.deepEqual(f.frameState(),{claims:0,authCalls:0,bytes:0});
+   const custody=f.service.takeNormalStartPreparationReceiver(f.scope);assert.equal(custody.read(f.scope).executionAuthorized,false);custody.revoke();
+  }finally{f.controller.abort();}
+ }
+});
+
+test('FRAME COMMIT/회수 불명·기존 marker 재조회는 frame0·같은 원 시도 재생성0이며 caller raw capability를 받지 않는다',async()=>{
+ for(const mode of ['frame-commit-lost','frame-release-lost','frame-replay','frame-late','frame-cross']){
+  const f=await normalFrameDispatchFixture(mode);try{
+   await assert.rejects(f.prepare());await assert.rejects(f.prepare());assert.equal(f.frameState().claims,1);assert.equal(f.frameState().bytes,0);
+   await assert.rejects(f.service.sendNormalStartPreparationFrame({request:f.request,committed:true} as any,f.controller.signal));assert.equal(f.frameState().bytes,0);
+  }finally{f.controller.abort();}
+ }
+});
+
+test('FRAME의 실제 same-q RPC 없는 fabricated source는 committed token/frame을 발급하지 않는다',async()=>{
+ const f=await normalFrameDispatchFixture('frame-fake');try{
+  await assert.rejects(f.prepare());assert.equal(f.frameState().claims,0);assert.equal(f.frameState().bytes,0);
+  await assert.rejects(f.service.sendNormalStartPreparationFrame({request:f.request,claimRef:f.request.claimRef} as any,f.controller.signal));assert.equal(f.frameState().bytes,0);
+ }finally{f.controller.abort();}
+});
+
+test('FRAME 원 EOF 전 abort·close와 EOF 뒤 취소·기한·다른 body는 결과 정착을 만들지 않는다',async()=>{
+ for(const mode of ['ABORT_BEFORE','CLOSE_BEFORE','ABORT_AFTER','EXPIRED_AFTER','OTHER_BODY']){
+  const f=await normalFrameDispatchFixture();try{
+   const cap=await f.prepare();if(mode.endsWith('BEFORE'))f.stream.pause();
+   const sending=f.service.sendNormalStartPreparationFrame(cap,f.controller.signal);sending.catch(()=>{});
+   if(mode==='ABORT_BEFORE')f.controller.abort();if(mode==='CLOSE_BEFORE')f.stream.destroy();
+   if(mode.endsWith('BEFORE'))await assert.rejects(sending);else{
+    await sending;if(mode==='ABORT_AFTER')f.controller.abort();if(mode==='EXPIRED_AFTER')f.advance(10000);
+    if(mode==='OTHER_BODY'){f.result.receipt.snapshot.receiptId=id(3390);f.result.receipt.ref.id=id(3390);f.result.receipt.ref.contentHash=receiveHash(f.result.receipt.snapshot);}
+    await assert.rejects(f.run());
+   }
+   assert.equal(f.state().records,0,mode);await assert.rejects(f.service.sendNormalStartPreparationFrame(cap,f.controller.signal));assert.equal(f.frameState().claims,1);
+  }finally{f.controller.abort();}
+ }
+});
+
+test('STREAM route의 exact 단일 Accept는 원 P-256/COMMIT 뒤 형식 후보만 표시하고 일반/생략/복수는 기존 흐름을 유지한다',async()=>{
+ const {default:Fastify}=await import('fastify'),{registerNativeFirstReceiveRoutes}=await import('../../../apps/server/modules/executions/native-first-receive-routes.ts'),store=await import('../../../apps/server/modules/executions/normal-start-preparation-result-store.ts');
+ for(const accept of [undefined,'*/*','application/octet-stream, application/json','application/octet-stream','Application/Octet-Stream',' application/octet-stream ',['application/octet-stream','application/octet-stream']]){
+  const f=await streamServiceFixture(),app=Fastify(),original=f.service.nativeStream,scope=normalPreparationReceiverScope(f);let eligible=false;
+  store.connectNormalStartPreparationResultStore(f.service);store.connectNormalStartPreparationFrameStore(f.service);
+  f.service.nativeStream=(async(...args:any[])=>{const stream=await Reflect.apply(original,f.service,args);try{f.service.assertNormalStartPreparationFrame(scope);eligible=true;}catch{}if(stream instanceof(await import('node:stream')).PassThrough)stream.end();return stream;}) as any;
+  registerNativeFirstReceiveRoutes(app,{enabled:true,service:f.service},{origin:'https://anvil.example'} as any);
+  try{
+   const response=await app.inject({method:'GET',url:f.proof.target.path,headers:{host:'anvil.example',authorization:'AnvilReceive '+f.token,'x-anvil-native-receive-proof':Buffer.from(receiveCanonical(f.proof)).toString('base64url'),'x-anvil-native-receive-signature':f.signature,...(accept===undefined?{}:{accept})}});
+   assert.equal(response.statusCode,200);assert.equal(eligible,accept==='application/octet-stream',JSON.stringify(accept));
+   assert.equal(f.calls.filter(v=>v.includes('native_receive_stream_consume')).length,1);assert.equal(f.calls.some(v=>v.includes('normal_start_preparation_dispatch_claim')),false);
+  }finally{await app.close();f.controller.abort();}
+ }
 });
