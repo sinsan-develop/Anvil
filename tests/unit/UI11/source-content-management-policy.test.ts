@@ -15,6 +15,8 @@ import * as policyApi from '../../../apps/web/src/features/connections/candidate
 const pid='11111111-1111-4111-8111-111111111111',uid='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333';
 const session={user:{id:uid},clientId:uid,csrfToken:'C'.repeat(43)},expiry='2099-01-01T00:00:00.000Z';
 const additions=[['defineSourceContentPolicy','소스 내용 정책 관리 저장'],['readSourceContentPolicyManagementOrigin','소스 내용 정책 관리 출처 내부 조회']] as const;
+// a68074173(이해 자료 탐색 정책)·17710eb91(불변 인계본)이 이 기준 이후 PROJECT_PREPARATION에 추가한 목적.
+const laterPreparationAdditions=[['a68074173',['readNormalUnderstandingResponse']],['17710eb91',['createTransferManifest','readTransferManifest']]] as const;
 const ops=additions.map(([op])=>op),hash=(v:unknown)=>contentHash(canonicalJson(v));
 const preserved={ruleId:'KEEP',subjectRef:{kind:'HUMAN',userId:uid},operations:['registerConnection'],targetScopes:[{kind:'PROJECT',projectId:pid}],disposition:'DENY',limitPolicyRef:null,expiresAt:expiry};
 function policy(rules:Record<string,any>[]){const body={rules,reason:'기존 정책 보존',reviewRefs:[]};return {...body,ref:{id,version:1,contentHash:hash(body)},createdAt:'2026-11-20T00:00:00.000Z'};}
@@ -39,7 +41,15 @@ test('고정 기존 표에서 PROJECT_MATERIAL 두 목적만 추가, 모든 다�
  assert.deepEqual(policyEditorOperations.PROJECT_MATERIAL.filter(([op])=>ops.includes(op as typeof ops[number])),additions);
  assert.deepEqual(policyEditorOperations.PROJECT_MATERIAL.filter(([op])=>!ops.includes(op as typeof ops[number])),expected.PROJECT_MATERIAL);
  for(const profile of Object.keys(policyEditorOperations) as PolicyEditorProfile[]){
-  if(profile!=='PROJECT_MATERIAL')assert.deepEqual(policyEditorOperations[profile],expected[profile]);
+  if(profile==='PROJECT_PREPARATION'){
+   // 이후 별도 승인 커밋이 PROJECT_PREPARATION에만 추가한 목적은 그 도입 커밋 원문과 같아야 하고, 나머지는 기준표와 같아야 한다.
+   const laterOps=new Set<string>(laterPreparationAdditions.flatMap(([,names])=>names));
+   assert.deepEqual(policyEditorOperations[profile].filter(([op])=>!laterOps.has(op)),expected[profile]);
+   for(const [commit,names] of laterPreparationAdditions){
+    const introduced=(await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(execFileSync('git',['show',commit+':apps/web/src/features/connections/policy-editor-profile.ts'],{encoding:'utf8'}))).toString('base64'))).policyEditorOperations.PROJECT_PREPARATION;
+    for(const name of names)assert.deepEqual(policyEditorOperations[profile].filter(([op])=>op===name),introduced.filter(([op]:[string,string])=>op===name));
+   }
+  }else if(profile!=='PROJECT_MATERIAL')assert.deepEqual(policyEditorOperations[profile],expected[profile]);
   const b=policyApi.newCandidatePolicyBuffer(pid,session,2,null,profile);
   assert.deepEqual(b.draft.operations,[]);assert.equal(b.draft.disposition,'DENY');assert.equal(b.draft.acknowledged,false);assert.equal(b.pending,null);
  }
