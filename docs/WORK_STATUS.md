@@ -18,6 +18,14 @@
 최신 상세 근거: [작업 branch WORK_STATUS](https://github.com/sinsan-develop/Anvil/blob/codex/av3-settings-panel-keys/docs/WORK_STATUS.md), [WORK_CHECK](https://github.com/sinsan-develop/Anvil/blob/codex/av3-settings-panel-keys/docs/WORK_CHECK.md).
 <!-- CURRENT_WORK_ENTRY_END -->
 
+## 2026-11-29 Stage B / UI00 공통 입력 경계·select 초점 — 소스·합성 단위
+
+- **재개 요약:** Stage B / UI00(부분 구현 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 소스 단위 완료·Main 검수 통과. 직전 PR #160(main `74971b9c`) 병합·worktree/브랜치 정리 완료.
+- **변경:** `apps/web/src/styles/app.css` `.auth-form textarea` border `var(--line)`→`#54799e`(2.27→4.10:1), 공통 `:focus-visible` outline에 `select` 추가. `tests/unit/UI00/contrast.test.ts` 2건 추가. 영향: UI00 AuthForm/AccountSecurity, UI02 ProjectCreatePage/ProjectBaselinePanel textarea, 앱 전체 `select` 초점 표시.
+- **검증:** branch `codex/ui00-shell-controls` 기준 `74971b9c`. RED contrast 2/4 실패(`.auth-form textarea 2.27`, select focus 누락, exit1) Main 재현. GREEN UI00 단위 39/39·typecheck/build/`git diff --check` exit0. 오류 0회.
+- **미검증:** 렌더링 대비·초점 표시, UI00 브라우저 spec, 200%·PC 1920/1440·모바일, UI02 화면 육안 확인. 서비스 미기동·개발 CA 만료(PG 복구·새 CA/신뢰 결정 대기).
+- **잔여·다음:** `.project-toolbar input/select`, `.button-link` 경계(2.04~2.27:1)는 UI01 카드 범위로 다음 항목에서 처리.
+
 ## 2026-11-29 Stage B / UI00 공통 도움말 경계 대비 — 소스·합성 단위
 
 - **재개 요약:** 단계 Stage B / UI00(부분 구현 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 상태 소스 단위 완료·Main 검수 통과, UI00 전체 완료 아님.
