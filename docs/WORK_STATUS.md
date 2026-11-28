@@ -773,6 +773,14 @@
 최신 상세 근거: [작업 branch WORK_STATUS](https://github.com/sinsan-develop/Anvil/blob/codex/av3-normal-sdk-producer/docs/WORK_STATUS.md), [WORK_CHECK](https://github.com/sinsan-develop/Anvil/blob/codex/av3-normal-sdk-producer/docs/WORK_CHECK.md).
 <!-- CURRENT_WORK_ENTRY_END -->
 
+## 2026-11-29 Stage B / UI02 낡은 브라우저 시험 3개 갱신
+
+- **재개 요약:** Stage B / UI02(작업 중 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 시험만 변경, 제품 변경 0. 직전 PR #164(main `08c29965`) 병합·정리 완료.
+- **변경:** `tests/browser/UI02/project-create.spec.ts`·`project-finalize.spec.ts`는 4단계 마법사 잠금(`e5c5f9206`)에 맞춰 4단계까지 이동 후 생성, 2단계 비활성·목적 미저장 수정 시 비활성·미확정 전용 초안 비활성 단언을 추가하고, 저장 후 GET 재조회 fake를 보완. `baseline-upload-approval.spec.ts`는 `98ff23953`이 추가한 h4로 생긴 heading 중복을 level 3로 정확히 지정.
+- **검증:** 임시 정적 preview(http://127.0.0.1:4173)+Edge, route fixture. 수정 전 7개 spec 25중 19 실패 → 수정 후 3개 spec 13/13(Main 재확인 13 passed). UI02 단위 145/145, typecheck·`git diff --check` exit0. 임시 설정·preview·dist 정리, 4173 LISTEN 0.
+- **남은 UI02 브라우저:** `project-baseline.spec.ts:38` 1건 원인 미확정(재확인 후 판정 label 부재, 후보 커밋 `0a71b9244`·`06a3d68b2`·`199d1cf76`·`1364817c5`) → 다음 작업. `baseline-design-selection` 3·`draft-node-deletion` 1·`uncertain-project-drafts` 7건은 spec이 `https://localhost:3830` 주소를 직접 비교해 정식 served 환경에서만 판정 가능(미검증).
+- **미검증:** 정식 HTTPS served·실제 API/DB/로그인. 오류 0회.
+
 ## 2026-11-29 기준선 단위 시험 수리·작업 브랜치 main 통합
 
 - **재개 요약:** 기존 작업 브랜치 `codex/av3-normal-sdk-producer`(main 미반영 641커밋)를 main에 통합하기 위한 시험 부채 수리. Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 상태: 수리 완료·Main 검수 통과, 결정 대기 실패 23건 명시 후 병합.
