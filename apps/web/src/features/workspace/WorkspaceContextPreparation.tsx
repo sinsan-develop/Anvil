@@ -25,7 +25,7 @@ export function WorkspaceContextPreparation({ client, confirmed, session, buffer
  if(live.current.client!==client||live.current.session!==session||live.current.transport!==client.transport||live.current.confirmed!==ordered(confirmed.ref)||live.current.binding!==buffer?.bindingId)live.current={client,session,transport:client.transport,confirmed:ordered(confirmed.ref),binding:buffer?.bindingId,epoch:live.current.epoch+1};
  const epoch=live.current.epoch,transport=client.transport;
  const alive = useRef(true), sequence = useRef(0); useEffect(() => { alive.current = true; return () => { alive.current = false; sequence.current++; }; }, []);
- const routeEpoch=useRef(0),renderedRoute=useRef(window.location.hash).current;
+ const routeEpoch=useRef(0),renderedRoute=useRef(typeof window==='undefined'?'':window.location.hash).current;
  useEffect(()=>{
   const routeChanged=()=>{routeEpoch.current++;};
   window.addEventListener('hashchange',routeChanged);
