@@ -773,6 +773,39 @@
 최신 상세 근거: [작업 branch WORK_STATUS](https://github.com/sinsan-develop/Anvil/blob/codex/av3-normal-sdk-producer/docs/WORK_STATUS.md), [WORK_CHECK](https://github.com/sinsan-develop/Anvil/blob/codex/av3-normal-sdk-producer/docs/WORK_CHECK.md).
 <!-- CURRENT_WORK_ENTRY_END -->
 
+## 2026-11-29 Stage B / UI01 새로고침 실패 브라우저 시험 계약 갱신
+
+- **재개 요약:** Stage B / UI01(작업 중 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer(시험 1파일). 직전 PR #162(main `e7ea0fc8`) 병합·정리 완료.
+- **변경:** `tests/browser/UI01/projects.spec.ts` 135행 시험만. 새로고침 실패 뒤 열기 링크를 기대하던 낡은 단언(`1000da26a`)을 현재 잠금 계약(`d4d0d5157`, `ProjectsPage.tsx:15,19,22,26`, `FN01/project-list-results.test.ts:20`)에 맞춤: 재확인 안내 글자·"오래된 자료 · 현재 상태 미확인" 표시, 열기·인계 링크 0, 요청 ≥2, 빈 목록 문구 0 유지. 제품 코드 변경 0.
+- **검증:** typecheck exit0, UI01·FN01 단위 19/19, `git diff --check` exit0. Main 실제 Edge 실행: 임시 `vite preview` http://127.0.0.1:4173(정적 build, API는 spec의 route fixture)로 기존 단언은 143행 `toBeVisible` 실패, 갱신 후 해당 시험 1/1·UI01 spec 전체 14/14 PASS. 임시 설정 `D:\tmp\anvil-ui01-spec-qa`·preview 프로세스·dist 정리 후 잔여 0 확인.
+- **오류:** 임시 Playwright 설정 모듈 해석 실패 2회(외부 경로 import 원인) → import 없는 독립 설정으로 해소. 제품 무관, 동일 원인 3회 미도달.
+- **미검증:** 정식 served HTTPS(localhost:3830)·실제 API/DB·Network same-origin 운영 확인. 서비스 미기동·개발 CA 만료.
+
+## 2026-11-29 Stage B / UI01 목록 도구줄·링크 버튼 경계 — 소스·합성 단위
+
+- **재개 요약:** Stage B / UI01(작업 중 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 소스 단위 완료·Main 검수 통과. 직전 UI00 PR #161(main `9e0c087f`) 병합·정리 완료, UI00 소스 범위 잔여 없음(실제 화면 검수만 환경 결정 대기).
+- **변경:** `apps/web/src/styles/app.css` `.project-toolbar input`·`.project-toolbar select`·`.button-link` border `var(--line)`→`#54799e`(2.27→4.10:1). `tests/unit/UI00/contrast.test.ts` 1건 추가. 영향: UI01 ProjectsPage 검색·새 프로젝트 링크, DocumentsPage 버전 입력, FormsCatalog 양식 선택.
+- **검증:** branch `codex/ui01-toolbar-contrast` 기준 `9e0c087f`. RED contrast 1실패(`.project-toolbar input 2.27`, exit1) Main 재현. GREEN UI00+UI01 단위 53/53·typecheck/build/`git diff --check` exit0. 오류 0회.
+- **UI01 카드 대응:** filters/stale/open/unauthorized 4항목은 FN01·UI01 단위(`project-list-results.test.ts:14-31`, `project-list-snapshot.test.ts:14-18`, `FN01/project-list.test.ts:6`)로 소스 범위 확인. 진행/완료 탭·상태 필터·단계/다음 행동/담당자는 API 응답 필드 부재로 계약 변경 없이는 구현 불가(화면은 "미확인" 표시).
+- **발견:** `tests/browser/UI01/projects.spec.ts:143`은 새로고침 실패 뒤 열기 링크를 기대하나 현재 소스(`ProjectsPage.tsx:15,22`, `d4d0d5157`)는 오류 시 링크를 잠근다. 브라우저 시험 갱신 필요 — 서비스 환경에서 실행 확인 전까지 미검증.
+- **미검증:** 렌더링 대비, UI01 브라우저 spec, 다른 QA 사용자 목록 제한(실제 DB), 200%·PC·모바일. 서비스 미기동·개발 CA 만료.
+
+## 2026-11-29 Stage B / UI00 공통 입력 경계·select 초점 — 소스·합성 단위
+
+- **재개 요약:** Stage B / UI00(부분 구현 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 소스 단위 완료·Main 검수 통과. 직전 PR #160(main `74971b9c`) 병합·worktree/브랜치 정리 완료.
+- **변경:** `apps/web/src/styles/app.css` `.auth-form textarea` border `var(--line)`→`#54799e`(2.27→4.10:1), 공통 `:focus-visible` outline에 `select` 추가. `tests/unit/UI00/contrast.test.ts` 2건 추가. 영향: UI00 AuthForm/AccountSecurity, UI02 ProjectCreatePage/ProjectBaselinePanel textarea, 앱 전체 `select` 초점 표시.
+- **검증:** branch `codex/ui00-shell-controls` 기준 `74971b9c`. RED contrast 2/4 실패(`.auth-form textarea 2.27`, select focus 누락, exit1) Main 재현. GREEN UI00 단위 39/39·typecheck/build/`git diff --check` exit0. 오류 0회.
+- **미검증:** 렌더링 대비·초점 표시, UI00 브라우저 spec, 200%·PC 1920/1440·모바일, UI02 화면 육안 확인. 서비스 미기동·개발 CA 만료(PG 복구·새 CA/신뢰 결정 대기).
+- **잔여·다음:** `.project-toolbar input/select`, `.button-link` 경계(2.04~2.27:1)는 UI01 카드 범위로 다음 항목에서 처리.
+
+## 2026-11-29 Stage B / UI00 공통 도움말 경계 대비 — 소스·합성 단위
+
+- **재개 요약:** 단계 Stage B / UI00(부분 구현 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 상태 소스 단위 완료·Main 검수 통과, UI00 전체 완료 아님.
+- **변경:** `apps/web/src/styles/app.css` `.help summary` border `var(--line)`→기존 버튼 경계색 `#54799e`(2.27→4.10:1, 설계 §12.3 비텍스트 3:1). 신규 `tests/unit/UI00/contrast.test.ts`(tokens/app.css 원문 파싱, 글자 4.5:1·비텍스트 3:1).
+- **검증:** branch `codex/ui00-help-contrast` 기준 `19e043070`. RED 1/2 실패(`.help summary 2.27`, exit1)를 Main이 수정 전 상태로 재현. GREEN UI00 단위 37/37·typecheck exit0·`git diff --check` exit0. 오류 0회.
+- **미검증:** 렌더링 실제 대비·브라우저 UI00 spec·200% 확대·PC 1920/1440·모바일·실제 로그인 만료/재연결·same-origin Network. 서비스 미기동(WSL 컨테이너0, 3830/5546 미수신)·개발 CA 2026-10-23 만료로 PG 복구·새 CA/신뢰 결정 대기.
+- **잔여·다음:** `--line` 경계 입력(`.project-toolbar`, `.button-link`, `.auth-form textarea`)은 화면 카드 범위, `select:focus-visible` 누락은 브라우저 확인 후보. 다음은 환경 결정 전 가능한 소스 범위의 다음 계획 항목.
+
 ## 이전 요약·누적 이력 — 당시 기록 보존(현재 판정 아님)
 
 

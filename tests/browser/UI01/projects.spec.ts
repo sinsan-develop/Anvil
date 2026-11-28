@@ -140,6 +140,11 @@ test('프로젝트 화면 계약: 새 조회가 실패하면 앞선 목록을 �
   await expect(page.getByRole('link', { name: 'Anvil 프로젝트 열기', exact: true })).toBeVisible({ timeout: 1000 });
   await page.getByRole('button', { name: '목록 새로고침', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('오래된 자료');
-  await expect(page.getByRole('link', { name: 'Anvil 프로젝트 열기', exact: true })).toBeVisible();
+  expect(calls).toBeGreaterThanOrEqual(2);
+  // 실패 뒤 앞선 행은 남기되 낡은 행 열기·인계 이동은 잠근다(d4d0d5157, project-list-results 단위 시험과 같은 계약).
+  await expect(page.getByText('Anvil · 목록 재확인 후 열기', { exact: true })).toBeVisible();
+  await expect(page.getByText(/오래된 자료 · 현재 상태 미확인/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Anvil 프로젝트 열기', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Anvil 작업 권한 인계 화면 열기', exact: true })).toHaveCount(0);
   await expect(page.getByText('프로젝트가 없습니다', { exact: true })).toHaveCount(0);
 });
