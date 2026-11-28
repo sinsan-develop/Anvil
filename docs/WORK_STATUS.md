@@ -773,6 +773,16 @@
 최신 상세 근거: [작업 branch WORK_STATUS](https://github.com/sinsan-develop/Anvil/blob/codex/av3-normal-sdk-producer/docs/WORK_STATUS.md), [WORK_CHECK](https://github.com/sinsan-develop/Anvil/blob/codex/av3-normal-sdk-producer/docs/WORK_CHECK.md).
 <!-- CURRENT_WORK_ENTRY_END -->
 
+## 2026-11-29 기준선 단위 시험 수리·작업 브랜치 main 통합
+
+- **재개 요약:** 기존 작업 브랜치 `codex/av3-normal-sdk-producer`(main 미반영 641커밋)를 main에 통합하기 위한 시험 부채 수리. Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 상태: 수리 완료·Main 검수 통과, 결정 대기 실패 23건 명시 후 병합.
+- **발견:** main `f4ea02aa`(LF checkout) 자체도 42개 시험 파일에서 694중 258 실패였다. 이전 PR은 부분 시험만으로 병합됐다. 브랜치 `792ce8aac`는 54개 파일 912중 414 실패(직렬 재현).
+- **수리(병합 `91d87c70b` 이후 커밋 19개):** 시험·fixture를 승인 제품 변경에 맞춤(FN16 receipt `fedf6631e`, installationId `79476dfa7`, COMMIT 응답 `3bbff6ea1`, 인벤토리 조회 `81f92bf34`, UI08 hashchange, FN15 LF 고정값 `0a647daa6`, FN09 빌드 목록, UI04/UI11/FN01/FN13/FN03/IX01 기준선 목록, FN08 검수 구조 `3cffb61d7`·`9df4235f8`, FN06 host storage `2c42f84b0`). 제품 변경 1줄: `WorkspaceContextPreparation.tsx` SSR `window` 방어(`099297074` 회귀, 브라우저 동작 동일). `.gitattributes`에 `*.sh *.cs *.cjs *.sql.pending *.tsv` 등 `eol=lf`(renormalize 결과 다른 파일 변경 0).
+- **검증:** Main 재실행 54목록 977중 952 통과·25 실패, typecheck exit0, `git diff --check main...HEAD` exit0. Subagent 전체 단위 직렬 11052중 11024 통과·28 실패(2119초), build exit0. 기대값 약화·skip 0.
+- **잔여 실패 28건:** (1) IX01 subnet 고정 지문 17건 + IX01 actual-journey J3 고정값 6건 — `contracts/canonical.ts`(`703e061c2`)·통합 시험(`90b5b3c1f`) 변경으로 승인 증거 지문이 낡음, 재고정은 J3 승인 증거 정체성 변경이라 **신산님 결정 필요**. (2) FN06 provider-capture 2건 — QA root 환경변수 필요. (3) P03/web 1건 — build 산출물 선행 필요(환경). (4) UI05 pagination·UI14 backup-policy 각 1건 — 수리 전 `792ce8aac`에서도 재현되는 기존 불안정 시험(UI14 원 트리 3/3 실패, 단독 통과).
+- **오류:** Main 임시 Playwright 설정 2회·worktree 정리 잠금 2회(셸 cwd)는 각각 해소, 동일 원인 3회 미도달.
+- **미검증:** 실제 DB·브라우저·서비스, IX01 J3 실행. 다음: 병합 후 UI02 낡은 브라우저 spec(`project-create.spec.ts:106`, `project-finalize.spec.ts:18,35`) 처리.
+
 ## 2026-11-29 Stage B / UI01 새로고침 실패 브라우저 시험 계약 갱신
 
 - **재개 요약:** Stage B / UI01(작업 중 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer(시험 1파일). 직전 PR #162(main `e7ea0fc8`) 병합·정리 완료.
