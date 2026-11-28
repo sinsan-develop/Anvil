@@ -18,6 +18,14 @@
 최신 상세 근거: [작업 branch WORK_STATUS](https://github.com/sinsan-develop/Anvil/blob/codex/av3-settings-panel-keys/docs/WORK_STATUS.md), [WORK_CHECK](https://github.com/sinsan-develop/Anvil/blob/codex/av3-settings-panel-keys/docs/WORK_CHECK.md).
 <!-- CURRENT_WORK_ENTRY_END -->
 
+## 2026-11-29 Stage B / UI00 공통 도움말 경계 대비 — 소스·합성 단위
+
+- **재개 요약:** 단계 Stage B / UI00(부분 구현 유지). Main OpenCode 어울, 개발 Subagent `ses_ddcbd948` 단일 writer. 상태 소스 단위 완료·Main 검수 통과, UI00 전체 완료 아님.
+- **변경:** `apps/web/src/styles/app.css` `.help summary` border `var(--line)`→기존 버튼 경계색 `#54799e`(2.27→4.10:1, 설계 §12.3 비텍스트 3:1). 신규 `tests/unit/UI00/contrast.test.ts`(tokens/app.css 원문 파싱, 글자 4.5:1·비텍스트 3:1).
+- **검증:** branch `codex/ui00-help-contrast` 기준 `19e043070`. RED 1/2 실패(`.help summary 2.27`, exit1)를 Main이 수정 전 상태로 재현. GREEN UI00 단위 37/37·typecheck exit0·`git diff --check` exit0. 오류 0회.
+- **미검증:** 렌더링 실제 대비·브라우저 UI00 spec·200% 확대·PC 1920/1440·모바일·실제 로그인 만료/재연결·same-origin Network. 서비스 미기동(WSL 컨테이너0, 3830/5546 미수신)·개발 CA 2026-10-23 만료로 PG 복구·새 CA/신뢰 결정 대기.
+- **잔여·다음:** `--line` 경계 입력(`.project-toolbar`, `.button-link`, `.auth-form textarea`)은 화면 카드 범위, `select:focus-visible` 누락은 브라우저 확인 후보. 다음은 환경 결정 전 가능한 소스 범위의 다음 계획 항목.
+
 ## 이전 요약·누적 이력 — 당시 기록 보존(현재 판정 아님)
 
 
