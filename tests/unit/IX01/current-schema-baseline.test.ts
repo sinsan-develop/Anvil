@@ -26,6 +26,11 @@ const outsideBaseline=[
   'db/migrations/0108_approval_notification_backup_policy_origin.sql.pending',
   'db/migrations/0109_approval_notification_membership_origin.sql.pending',
   'db/migrations/0110_approval_notification_environment_origin.sql.pending',
+  // 0111~0114는 이 기준선 이후 별도 업무(479fd577f, ee5e1acf7, c1cfc96af, b2a8bfdf1)가 추가한 미적용 SQL이다.
+  'db/migrations/0111_normal_start_origin_parent.sql.pending',
+  'db/migrations/0112_normal_work_start_origin_parent.sql.pending',
+  'db/migrations/0113_normal_exchange_origin_parent.sql.pending',
+  'db/migrations/0114_transfer_manifests.sql.pending',
 ];
 const hash=(value:Uint8Array)=>createHash('sha256').update(value).digest('hex');
 const git=(args:string[],input?:string)=>execFileSync('git',args,{cwd:root,input,windowsHide:true,maxBuffer:16*1024*1024});
