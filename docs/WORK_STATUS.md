@@ -2,6 +2,13 @@
 
 <!-- CURRENT_WORK_ENTRY_START -->
 <!-- ANVIL_CURRENT_SUMMARY_V2 -->
+## R1·앱·J3 실제 검증 재개 — 2026-11-29 KST
+
+- 신산님 지시로 PR #167 `main` `0b5faa01abcb0a20117601c9a0bc01e1c22176a3`에서 `codex/anvil-r1-app-j3` 및 전용 `.worktrees/anvil-r1-app-j3`을 생성하고 원격에 게시했다. 시작 clean, 로컬/원격 ahead/behind 0/0. Main 어울, 다른 작업본 변경 없음.
+- **이번 실제 읽기 증거:** strict SSH `WSL-server`, `SINSAN`/UID 1000, Docker daemon 및 PG15 고정 이미지 일치. `/usr/bin/git` `eb54b535…`, `/usr/bin/docker` `7ed12b00…`, 고정 Node `e32e2d16…` 및 npm CLI `8e5f6f34…` SHA-256 일치; 복구 PG 사본 `running`, `network=none`. 조회 exit 0, 오류 0. 자원 생성·DB 쿼리·npm 설치 0.
+- **다음 순서:** N4는 공식 승인 서명/원장 공급 및 실제 보호 어댑터가 선행한다. 앱은 같은 보호 런처와 기존 PG 사본·신뢰 등록된 개발 CA의 loopback 연결을 검증한다. IX01은 기존 105개 역사 실행과 130개 후속 후보를 분리하며, 런타임 대조와 독립된 J3 실행 입력·정리 근거를 준비한다.
+- **미검증:** Windows R1·앱 기동/HTTPS/DB 네트워크·IX01 실제 J3. 위 런타임 관측은 기존 또는 새 실행 승인/결과가 아니다.
+
 ## 실제 검증 작업 재개 — 2026-11-29 KST
 
 - 신산님 지시로 PR #166 병합 `main` `5ec3d5226fea21fecdd7c5653ec8ef651b52ac44`에서 `codex/anvil-live-validation`과 전용 작업 트리 `D:\Project\Anvil\.worktrees\anvil-live-validation`을 시작했다. 원격 `main`과 동일·초기 clean. 기존 작업본과 데이터는 보존한다.
