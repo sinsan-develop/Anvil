@@ -2,6 +2,19 @@
 
 <!-- CURRENT_WORK_ENTRY_START -->
 <!-- ANVIL_CURRENT_SUMMARY_V2 -->
+## 실행 차단 원인 및 저장소 체크포인트 — 2026-11-29 KST
+
+- **전체 계획 미완료.** 신산님의 실행 진행 승인은 유지한다. 현재 차단은 사람의 승인 부재나 같은 명령의 일시 오류가 아니라 아래 실제 연결의 미구현이다. `codex/anvil-r1-app-j3`에 중간 체크포인트를 보존하며, 동일 실행·동일 검사를 반복하지 않는다.
+
+| 대상 | 코드에서 확인한 직접 차단 | 재개에 필요한 연결 |
+|---|---|---|
+| Stage A / P03 Windows R1 | `scripts/development-recovery-host.ps1`에서 `$registeredPartialPinAdapter`, `$registeredNativeFactory`가 모두 `$null`이라 DLL 로드 전에 `DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED`로 종료한다. `QaAdapterConnected=false`도 유지된다. 정확한 role-3 DLL의 실제 빌드·사전 메타데이터 검사는 이미 통과했다. | 독립 운영 플랫폼의 승인 검증·단회 소비와 실제 단일 case native factory를 보호 호스트에 등록한다. |
+| Stage A / P03 Anvil 앱 | `native/p03-recovery-parent/recovery-parent.cc`의 `TakeRegisteredParent()`가 항상 `false`를 반환하고, 복구 entry의 `openRegisteredRecoveryParentChannel()`은 앱 import 전에 거절한다. 복구 DB 사본의 읽기와 개발 CA 신뢰는 확인된 상태다. | 원 부모 핸들·승인 창을 신뢰된 네이티브 로더가 자식 Node에 등록하고 실제 보호 기동·종료를 확인한다. |
+| Stage B / IX01 후속 J3 | `scripts/qa-ix01-current-journey.ts`의 `openProtectedJ3PlatformSession()`이 외부 통신 없이 `IX01_J3_PROTECTED_APPROVAL_UNAVAILABLE`을 반환한다. 실제 SQL·자식 호출 전이다. 과거 105개 J3의 NETWORK 불명은 별도이며, 새 격리 재현에서는 `none` 해제 후 내부 bridge 연결 및 임시 자원 제거를 확인했다. | 운영 승인·소비 응답을 보호 플랫폼 접점에서 공급하고, 고정 130개 후보의 실제 새 격리 실행을 검증한다. 과거 슬롯은 재사용하지 않는다. |
+
+- **검증 범위:** 코드 대조 및 Git 상태만 확인했다. 유효한 기존 IX01 단위 89/89와 P03 단위 90/90·격리 빌드 근거는 유지한다. 이번 점검에서 DLL 로드, 실제 R1, 앱 기동/HTTPS 로그인, 새 J3, DB·권한 변경은 모두 0. 검토 중 작성한 가정적 플랫폼 클라이언트는 체크포인트에 반영하지 않았다.
+- **저장소:** 점검 시작 시 로컬·원격 `main` `0b5faa01`(PR #167), 작업 브랜치 `656d2b3c` 양쪽 일치·clean. 이 현황만 커밋·푸시하고, 필수 실검증이 남은 브랜치와 작업 트리는 보존한다. 다른 작업본, 오래된 worktree 등록, 공유 의존성, 보호 데이터는 변경하지 않는다.
+
 ## R1·앱·J3 실제 검증 재개 — 2026-11-29 KST
 
 - **IX01 NETWORK 실제 격리 재현 등록:** 역사 J3 결과의 고정 container/network ID 두 개를 읽기 조회해 둘 다 부재 확인. 신산님 속행 지시에 따라 WSL-server의 신규 `anvil-ix01-network-proof-20261129` 컨테이너 1개와 `anvil-ix01-network-proof-net-20261129` 내부 네트워크 1개만 사용해 `none`에서의 Docker 연결 경계를 확인한다. 고정 PG15 이미지의 `sleep`만 실행, PGDATA 경로는 tmpfs, 호스트 포트/원복구 볼륨/SQL/자격/기존 자원 접근 없음. Main 소유, 시간 한도 60초, 완료 시 정확 ID·소유 라벨로 해당 컨테이너/네트워크만 회수하고 잔여 확인. 실제 J3 실행 및 산출물 성공으로 승격하지 않는다.
