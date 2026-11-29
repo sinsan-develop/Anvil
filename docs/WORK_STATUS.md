@@ -4,6 +4,9 @@
 <!-- ANVIL_CURRENT_SUMMARY_V2 -->
 ## R1·앱·J3 실제 검증 재개 — 2026-11-29 KST
 
+- **IX01 NETWORK 실제 격리 재현 등록:** 역사 J3 결과의 고정 container/network ID 두 개를 읽기 조회해 둘 다 부재 확인. 신산님 속행 지시에 따라 WSL-server의 신규 `anvil-ix01-network-proof-20261129` 컨테이너 1개와 `anvil-ix01-network-proof-net-20261129` 내부 네트워크 1개만 사용해 `none`에서의 Docker 연결 경계를 확인한다. 고정 PG15 이미지의 `sleep`만 실행, PGDATA 경로는 tmpfs, 호스트 포트/원복구 볼륨/SQL/자격/기존 자원 접근 없음. Main 소유, 시간 한도 60초, 완료 시 정확 ID·소유 라벨로 해당 컨테이너/네트워크만 회수하고 잔여 확인. 실제 J3 실행 및 산출물 성공으로 승격하지 않는다.
+- **IX01 NETWORK 실제 격리 재현 — 확인:** WSL Docker가 최초 `none` 네트워크에 연결된 컨테이너에 내부 bridge를 직접 붙이는 요청을 거절했다. 같은 신규 컨테이너에서 `disconnect none` 뒤 연결 0개를 확인하고, 승인된 새 내부 bridge 한 개에만 연결해 정확 ID·단일 endpoint·IPv4를 확인했다. 명령 exit 0, `cleanup=both_absent`. SQL·DB·기존 자원 변경 0. 역사 J3 구현은 `none` 해제 전 직접 연결하므로 같은 실패가 재현되는 경로임을 확인했으나 역사 원장에 원 Docker 오류 원문이 없어 당시의 단일 근본 원인으로 단정하지 않는다. 후속 후보는 검증된 `PRECHECK→CREATE→CREATE_VERIFY→NONE_VERIFY→DISCONNECT→DETACHED_VERIFY→CONNECT→ATTACHED_VERIFY`를 사용하고, 불명에는 자식 실행·추가 연결이 없어야 한다. 실제 J3 자식은 미실행이다.
+
 - 신산님 지시로 PR #167 `main` `0b5faa01abcb0a20117601c9a0bc01e1c22176a3`에서 `codex/anvil-r1-app-j3` 및 전용 `.worktrees/anvil-r1-app-j3`을 생성하고 원격에 게시했다. 시작 clean, 로컬/원격 ahead/behind 0/0. Main 어울, 다른 작업본 변경 없음.
 - **이번 실제 읽기 증거:** strict SSH `WSL-server`, `SINSAN`/UID 1000, Docker daemon 및 PG15 고정 이미지 일치. `/usr/bin/git` `eb54b535…`, `/usr/bin/docker` `7ed12b00…`, 고정 Node `e32e2d16…` 및 npm CLI `8e5f6f34…` SHA-256 일치; 복구 PG 사본 `running`, `network=none`. 조회 exit 0, 오류 0. 자원 생성·DB 쿼리·npm 설치 0.
 - **다음 순서:** N4는 공식 승인 서명/원장 공급 및 실제 보호 어댑터가 선행한다. 앱은 같은 보호 런처와 기존 PG 사본·신뢰 등록된 개발 CA의 loopback 연결을 검증한다. IX01은 기존 105개 역사 실행과 130개 후속 후보를 분리하며, 런타임 대조와 독립된 J3 실행 입력·정리 근거를 준비한다.
@@ -20,6 +23,7 @@
 - **순서:** N4의 `PARTIAL_PIN_FAILURE` 격리 검증 → 복구 DB 사본 및 새 TLS로 Anvil 실제 기동과 엄격 HTTPS/앱 DB 조회 → 별도 고정 입력·격리 자원으로 IX01 J3. 각각 실제 증거와 소스·합성 결과를 구분한다.
 - **시작 관측:** 신뢰 저장소의 새 CA 1개·leaf 유효, Windows 3830/5546 리스너 0. 기존 PG15 복구 사본은 `network=none`, `anvil_v3_app`으로 `anvil_v3_development` 읽기 전용 SQL `transaction_read_only=on` 확인(exit 0). 비밀번호/터널·앱 연결은 미검증이다.
 - **첫 미충족 선행:** 실제 Windows R1 진입은 현재 PS·native 보호 차단 상태이며 공식 플랫폼 승인 검증 및 삭제·덮어쓰기에서 보호되는 단회 원장 접점이 미확정이다. 기존 PMO 요청은 대기열에 남아 있다. 실행기에서 임의 발급·메모리 시험으로 대체하지 않는다. J3 105개 역사 기록과 130개 후속 후보는 별도로 유지한다. R1·앱·J3 실제 실행 0.
+- **신산님 승인 및 반복 검증 범위:** 플랫폼 승인·소진 확인 연결 진행을 직접 승인했다. 전체 시험 시도에 추가 횟수 상한을 두지 않는 것으로 해석한다. 이미 소진한 개별 승인 재사용 방지는 승인 검증 계약의 일부로 유지하며, 새 시도는 새 승인 ID/정확한 실행 결박을 사용한다. 이전 미처리 지원 요청은 단순 재승인 요청이 아니라 실제 플랫폼 발급·보호 원장 접점 확보 요청이다. 공급자·승인 서명키·운영 원장을 임의 생성하거나 기존 보호를 우회하지 않는다.
 - **독립 소스 검증 착수:** 기존 담당 읽기 검토에서 실제 승인 접점과 보호 원장은 확인되지 않았다. 현재 loader는 고정 해시의 DLL을 먼저 로드하고 role/commit을 나중에 확인하므로, 승인 결정에 독립적인 첫 단위는 동일 원바이트의 AMD64 관리형 PE와 `Anvil.Qa.Build.V1` role-3 41바이트 검증을 로드 전에 추가하는 일이다. `development-recovery-host.ps1` 및 직접 P03 시험 두 파일만 기존 단일 담당에 배정한다. 기존 모든 실행 차단과 실제 빌드·로드·R1·앱·J3 미실행 상태를 유지한다.
 - **R1 DLL 로드 전 검산 완료:** 동일 담당이 위 두 파일만 수정하고 writer를 반환했다. SHA 검사를 통과한 동일 바이트를 PEReader로 검사하며 AMD64 관리형 DLL·유일 내장 role-3/commit 기록·섹션 범위를 대조한다. 신규 RED 2건 → GREEN, Main 독립 P03 70/70 PASS(skip 0, exit 0), diff 검사 exit 0. 파일 SHA `13E49E96…`/`360C8A3C…`. 기존 승인·native·QA 실행 차단을 유지한다. 다음 실제 단계에는 플랫폼 승인 검증·보호 원장 제공이 필요하다. 현재는 합성 PE만 확인했으며 실제 DLL 빌드·로드, Windows R1, 앱 연결·J3 미실행이다.
 - **실제 승인 응답 검증 소스 착수:** 신산님 승인 및 진행 지시. `66327103b` 기준 같은 단일 담당에게 `scripts/development-recovery-os-qa.ps1`(`3D388DD4…`) 및 직접 시험(`360C8A3C…`)만 위임한다. 기존 승인 입력에 대응하는 외부 서명 결정·단회 소진 영수증을 독립 고정 공개키로 검증하는 순수 수신 경계를 준비한다. 실행기가 임의로 발급자를 등록하거나 승인·소진 결과를 만들지 않는다. 실제 발급자·보호 원장·운영 연결·로더 실행 차단은 별도 검증 전 유지한다.
