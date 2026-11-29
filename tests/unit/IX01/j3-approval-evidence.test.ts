@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign} from 'node:crypto';
 import {test} from 'node:test';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
-import {verifyJ3ApprovalEvidence} from '../../../scripts/qa-ix01-j3-approval-evidence.ts';
+import {openJ3ApprovalSession,verifyJ3ApprovalEvidence} from '../../../scripts/qa-ix01-j3-approval-evidence.ts';
 
 function signer(){
   const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
@@ -57,4 +57,38 @@ test('J3 rejects replay across attempts, mismatched pins, altered evidence and a
   rejects(()=>verifyJ3ApprovalEvidence(binding,approval,consumption,issuer.pin,issuer.pin,now));
   rejects(()=>verifyJ3ApprovalEvidence(binding,approval,consumption,{...issuer.pin,sha256:'0'.repeat(64)},ledger.pin,now));
   rejects(()=>verifyJ3ApprovalEvidence(binding,approval,consumption,issuer.pin,ledger.pin,binding.expiresAt));
+});
+
+test('J3 session cannot consume before approval verification or retry uncertain consumption',async()=>{
+  const issuer=signer(),ledger=signer();
+  const sourceFiles=[{path:'scripts/qa-ix01-current-journey.ts',sha256:'e'.repeat(64)}];
+  const approvedBinding={...binding,sourceFilesSha256:contentHash(canonicalJson(sourceFiles))};
+  const decision=issuer.record({purpose:'IX01_J3_FOLLOWUP_APPROVAL_V1',...approvedBinding});
+  let calls=0,clock=now;
+  const platform={
+    binding:approvedBinding,decision,issuer:issuer.pin,ledger:ledger.pin,sourceFiles,
+    now:()=>clock,assertPlatformCurrent(){},
+    async consume(approvalSha256:string){
+      calls++;
+      return ledger.record({
+        purpose:'IX01_J3_FOLLOWUP_CONSUMPTION_V1',approvalId:binding.approvalId,attemptId:binding.attemptId,
+        planSha256:binding.planSha256,approvalSha256,consumedAt:1400,status:'COMMITTED',
+      });
+    },
+  };
+  assert.throws(()=>openJ3ApprovalSession({...platform,sourceFiles:[]}),/IX01_J3_APPROVAL_EVIDENCE_INVALID/);
+  assert.throws(()=>openJ3ApprovalSession({...platform,decision:{...decision,json:decision.json+' '}}),/IX01_J3_APPROVAL_EVIDENCE_INVALID/);
+  assert.equal(calls,0);
+  const committed=openJ3ApprovalSession(platform);
+  assert.throws(()=>committed.assertConsumed(),/IX01_J3_APPROVAL_EVIDENCE_INVALID/);
+  await committed.consume();
+  committed.assertConsumed();
+  await assert.rejects(committed.consume(),/IX01_J3_APPROVAL_EVIDENCE_INVALID/);
+  const uncertain=openJ3ApprovalSession({...platform,async consume(){calls++;throw Error('UNKNOWN');}});
+  await assert.rejects(uncertain.consume(),/UNKNOWN/);
+  assert.throws(()=>uncertain.assertConsumed(),/IX01_J3_APPROVAL_EVIDENCE_INVALID/);
+  await assert.rejects(uncertain.consume(),/IX01_J3_APPROVAL_EVIDENCE_INVALID/);
+  assert.equal(calls,2);
+  clock=binding.expiresAt;
+  assert.throws(()=>committed.assertConsumed(),/IX01_J3_APPROVAL_EVIDENCE_INVALID/);
 });

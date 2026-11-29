@@ -887,27 +887,25 @@ function protectedRuntime(f:RuntimeProfile,plan:RuntimePlan,planHash:string,inte
  };
 }
 
-// The provider must independently authenticate the run and bind the exact plan digest,
-// source closure and tool digests to it. consume() must durably claim that approval
-// in the protected ledger; the workspace user's receipt below is only evidence.
-interface ProtectedJ3Approval {
- readonly approvalHash:string;
- readonly gitHash:string;
- readonly dockerHash:string;
- readonly sourceFiles:RuntimePlan['sourceFiles'];
- assertCurrent():void;
- consume():void;
- assertConsumed():void;
-}
-function openProtectedJ3Approval(_approvalId:string,_planHash:string):ProtectedJ3Approval{
- return fail('IX01_J3_PROTECTED_APPROVAL_UNAVAILABLE');
+type ProtectedJ3PlatformSession=Parameters<typeof import('./qa-ix01-j3-approval-evidence.ts')['openJ3ApprovalSession']>[0];
+
+// Only an independently provisioned platform connection may supply keys and
+// receipts here. Workspace files, environment variables and CLI flags cannot.
+function openProtectedJ3PlatformSession(_approvalId:string,_planHash:string):ProtectedJ3PlatformSession{
+  return fail('IX01_J3_PROTECTED_APPROVAL_UNAVAILABLE');
 }
 
 /** Guarded execution of the fixed follow-up child. Its isolated resources are retained for separate cleanup. */
 export async function prepareProtectedJ3Runtime(planJson:string,planHash:string){
  const j3=await import('./qa-ix01-j3-followup-runtime.ts');
  const plan=j3.readJ3FollowupRuntimePlan(planJson,planHash,Date.now());
- const approval=openProtectedJ3Approval(plan.approvalId,planHash);
+ const platform=openProtectedJ3PlatformSession(plan.approvalId,planHash);
+ if(platform.binding.approvalId!==plan.approvalId||platform.binding.planSha256!==planHash||
+    platform.binding.issuedAt!==plan.issuedAt||platform.binding.expiresAt!==plan.expiresAt){
+  return fail('IX01_J3_PROTECTED_APPROVAL_INVALID');
+ }
+ const {openJ3ApprovalSession}=await import('./qa-ix01-j3-approval-evidence.ts');
+ const approval=openJ3ApprovalSession(platform);
  approval.assertCurrent();
  const profile=j3.j3FollowupRuntimeProfile;
  const {workspace,receipt,artifactRoot,container,network,database,owner,uid}=profile;
@@ -945,7 +943,7 @@ export async function prepareProtectedJ3Runtime(planJson:string,planHash:string)
   const executionLauncherSha256=contentHash(bound.file(runtimeProfile.launcher));
   ports.assertCurrent();
   stage='CLAIM';
-  approval.consume();
+   await approval.consume();
   consuming=true;
   ports.assertCurrent();
   if(await ports.claim()!=='CLAIMED')fail('IX01_J3_RECEIPT_EXISTS');

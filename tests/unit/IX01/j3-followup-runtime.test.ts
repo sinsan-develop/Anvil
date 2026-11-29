@@ -56,7 +56,7 @@ test('J3 production preparation rejects a valid packet without protected run aut
 test('J3 production child dispatch follows consumption and verified isolation, and retains resources',()=>{
   const source=readFileSync(new URL('../../../scripts/qa-ix01-current-journey.ts',import.meta.url),'utf8');
   const entry=source.slice(source.indexOf('export async function prepareProtectedJ3Runtime'),source.indexOf('export function verifyCurrentChildEnvironment'));
-  assert.match(entry,/openProtectedJ3Approval\([\s\S]*approval\.consume\(\)[\s\S]*ports\.assertCurrent\(\)[\s\S]*ports\.claim\(\)[\s\S]*schema\.status!=='VERIFIED'[\s\S]*ports\.secure\(\)[\s\S]*ports\.connect\([\s\S]*readSecuredLedger\([\s\S]*bound\.runJ3Child\([\s\S]*verifyJ3FollowupChildOutcome\([\s\S]*CHILD_PASSED_RETAINED/);
+  assert.match(entry,/openProtectedJ3PlatformSession\([\s\S]*openJ3ApprovalSession\([\s\S]*await approval\.consume\(\)[\s\S]*ports\.assertCurrent\(\)[\s\S]*ports\.claim\(\)[\s\S]*schema\.status!=='VERIFIED'[\s\S]*ports\.secure\(\)[\s\S]*ports\.connect\([\s\S]*readSecuredLedger\([\s\S]*bound\.runJ3Child\([\s\S]*verifyJ3FollowupChildOutcome\([\s\S]*CHILD_PASSED_RETAINED/);
   assert.doesNotMatch(entry,/\bcleanup\s*\(/);
   const launch=source.slice(source.indexOf('function runJ3Child('),source.indexOf('ports,tc01ChildPorts,file'));
   assert.match(launch,/packet\.argv[\s\S]*write\(handoff[\s\S]*write\(marker[\s\S]*requireChildInputs\(\)[\s\S]*spawnSync\(f\.node,[\s\S]*ANVIL_IX01_EXECUTION_PLAN_SHA256:packet\.childPlanSha256[\s\S]*requireChildInputs\(\)[\s\S]*host\.sources\(\)/);
