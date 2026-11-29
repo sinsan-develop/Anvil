@@ -118,7 +118,107 @@ export function assertRecoveryNativeExecution():never{
  // 소스 채택만 승인됐다. native/OS 검수·실제 lease/guardian 연결 승인은 아직 없다.
  throw Error('DEVELOPMENT_TLS_RECOVERY_PROTECTION_UNVERIFIED');
 }
-export async function runDevelopmentRecoveryEntry(_io?:{start:()=>Promise<void>;schedule:()=>void}):Promise<never>{
+type RecoveryOwnedApp={start():Promise<void>;close():Promise<void>};
+interface RecoveryOwnedParentChannel{
+ readonly issuedAt:number;
+ readonly expiresAt:number;
+ /** Must observe the same authenticated parent/child channel and ownership, not an argv/env claim. */
+ assertCurrent():void;
+ receiveStop(deadline:number,signal:AbortSignal):Promise<'STOP'>;
+}
+interface RecoveryOwnedAppState{attempted?:boolean;app?:RecoveryOwnedApp}
+interface RecoveryOwnedAppClock{
+ wallNow():number;
+ monotonicNow():number;
+ schedule(fire:()=>void,ms:number):()=>void;
+}
+type RecoveryOwnedAppResult='CLOSE_RETURNED_NOT_EXIT_VERIFIED'|'UNKNOWN';
+
+// Private lifecycle. The only product caller obtains its channel from the registered native boundary.
+async function runOwnedRecoveryApp(channel:RecoveryOwnedParentChannel,createApp:()=>RecoveryOwnedApp|Promise<RecoveryOwnedApp>,
+ owner:RecoveryOwnedAppState,clock:RecoveryOwnedAppClock,ready:()=>void):Promise<RecoveryOwnedAppResult>{
+ if(owner.attempted)return 'UNKNOWN';
+ owner.attempted=true;
+ const abort=new AbortController();
+ let deadline:Readonly<RecoveryDeadline>;
+ let lifetime:Readonly<RecoveryLifetime>;
+ let monoStart:number;
+ try{
+  channel.assertCurrent();
+  const wall=clock.wallNow();monoStart=clock.monotonicNow();
+  if(!Number.isSafeInteger(monoStart)||monoStart<0)return 'UNKNOWN';
+  deadline=prepareRecoveryDeadline(channel.issuedAt,channel.expiresAt,wall);
+  lifetime=prepareRecoveryLifetime(channel.issuedAt,channel.expiresAt,wall);
+ }catch{return 'UNKNOWN';}
+
+ const requireBefore=(until:number)=>{
+  channel.assertCurrent();
+  lifetime=checkRecoveryLifetime(lifetime,clock.wallNow(),clock.monotonicNow()-monoStart);
+  const budget=Math.min(until-lifetime.lastWall,until-lifetime.acquiredWall-lifetime.lastElapsedMs);
+  if(budget<=0)throw Error('DEVELOPMENT_RECOVERY_WINDOW_INVALID');
+ };
+ async function before<T>(work:Promise<T>,until:number):Promise<T>{
+  const ms=Math.min(until-clock.wallNow(),until-lifetime.acquiredWall-(clock.monotonicNow()-monoStart));
+  if(!Number.isSafeInteger(ms)||ms<=0){void work.catch(()=>{});throw Error('DEVELOPMENT_RECOVERY_WINDOW_INVALID');}
+  let cancel:(()=>void)|undefined;
+  try{
+   const timeout=new Promise<never>((_resolve,reject)=>{
+    cancel=clock.schedule(()=>reject(Error('DEVELOPMENT_RECOVERY_WINDOW_INVALID')),ms);
+   });
+   return await Promise.race([work,timeout]);
+  }finally{cancel?.();}
+ }
+
+ let stopConfirmed=false;
+ try{
+  requireBefore(deadline.closeAt);
+  owner.app=await before(Promise.resolve(createApp()),deadline.closeAt);
+  requireBefore(deadline.closeAt);
+  const starting=owner.app.start().then(()=> 'STARTED' as const);
+  // Register a rejection handler even if the channel fails synchronously before the race is armed.
+  void starting.catch(()=>{});
+  const stopped=channel.receiveStop(deadline.closeAt,abort.signal);
+  const first=await before(Promise.race([stopped,starting]),deadline.closeAt);
+  requireBefore(deadline.closeAt);
+  if(first==='STARTED'){
+   ready();
+   stopConfirmed=await before(stopped,deadline.closeAt)==='STOP';
+   requireBefore(deadline.closeAt);
+  }else{
+   stopConfirmed=first==='STOP';
+  }
+ }catch{stopConfirmed=false;}
+ finally{abort.abort();}
+
+ if(!owner.app)return 'UNKNOWN';
+ // Close only the original app. The shared runtime waits for its pending start.
+ try{
+  await before(owner.app.close(),deadline.observeUntil);
+  requireBefore(deadline.observeUntil);
+  return stopConfirmed?'CLOSE_RETURNED_NOT_EXIT_VERIFIED':'UNKNOWN';
+ }catch{return 'UNKNOWN';}
+}
+
+function openRegisteredRecoveryParentChannel():RecoveryOwnedParentChannel{
+ // A native owner must bind this transport to the original retained parent and Node process.
+ // No native registration, no authority, and no fallback transport.
  throw Error('DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED');
+}
+const recoveryAppOwner:RecoveryOwnedAppState={};
+
+export async function runDevelopmentRecoveryEntry(_io?:{start:()=>Promise<void>;schedule:()=>void}):Promise<RecoveryOwnedAppResult>{
+ const channel=openRegisteredRecoveryParentChannel();
+ const result=await runOwnedRecoveryApp(channel,async()=>{
+  const {createDevelopmentAppRuntime}=await import('../apps/server/main.ts');
+  return createDevelopmentAppRuntime();
+ },recoveryAppOwner,{
+  wallNow:()=>Date.now(),monotonicNow:()=>Math.floor(performance.now()),
+  schedule(fire,ms){const timer=setTimeout(fire,ms);return()=>clearTimeout(timer);},
+ },()=>console.log('ANVIL_DEVELOPMENT_HTTPS_READY port=3830 scope=process-only'));
+ if(result==='UNKNOWN'){
+  console.error('ANVIL_RECOVERY_RUNTIME_UNKNOWN');
+  process.exitCode=1;
+ }
+ return result;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))await runDevelopmentRecoveryEntry();

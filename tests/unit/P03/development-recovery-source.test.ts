@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {existsSync,lstatSync,mkdirSync,readFileSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
 import {execFileSync,spawn} from 'node:child_process';
 import {join} from 'node:path';
+import {stripTypeScriptTypes} from 'node:module';
 import {test} from 'node:test';
 
 function r0PowerShell(body:string){
@@ -609,6 +610,99 @@ test('복구 entry는 현재 OS 미검증 상태에서 main·timer를 실행하�
  assert.equal(called,0);
 });
 
+test('P3 owned startup/STOP uses one shared app owner and reports bounded uncertainty without retry',async()=>{
+ const entry=await import('../../../scripts/development-recovery-entry.ts');
+ const source=readFileSync('scripts/development-recovery-entry.ts','utf8');
+ const first=source.indexOf('type RecoveryOwnedApp='),last=source.indexOf('export async function runDevelopmentRecoveryEntry(');
+ assert(first>=0&&last>first,'OWNED_LIFECYCLE_SOURCE_MISSING');
+ const lifecycle=new Function('prepareRecoveryDeadline','prepareRecoveryLifetime','checkRecoveryLifetime',
+  stripTypeScriptTypes(source.slice(first,last))+'\nreturn runOwnedRecoveryApp;')(
+  entry.prepareRecoveryDeadline,entry.prepareRecoveryLifetime,entry.checkRecoveryLifetime,
+ );
+ const begin=100000;
+ const fixture=()=>{
+  let wall=begin,mono=0;
+  const events:string[]=[];
+  const timers=new Map<()=>void,number>();
+  let sendStop!:(value:'STOP')=>void;
+  const stop=new Promise<'STOP'>(resolve=>{sendStop=resolve;});
+  const app={async start(){events.push('start');},async close(){events.push('close');}};
+  const channel={issuedAt:begin,expiresAt:begin+60000,assertCurrent(){},receiveStop(){return stop;}};
+  const clock={wallNow:()=>wall,monotonicNow:()=>mono,
+   schedule(fire:()=>void,ms:number){timers.set(fire,wall+ms);return()=>{timers.delete(fire);};}};
+  const tick=(ms:number)=>{
+   wall+=ms;mono+=ms;
+   for(const [fire,at] of timers)if(at<=wall){timers.delete(fire);fire();}
+  };
+  const owner:{app?:typeof app;attempted?:boolean}={};
+  const run=()=>lifecycle(channel,()=>{events.push('construct');return app;},owner,clock,()=>events.push('ready'));
+  return {app,channel,owner,events,run,tick,sendStop,timers};
+ };
+ const turn=()=>new Promise<void>(resolve=>setImmediate(resolve));
+
+ const good=fixture(),ran=good.run();
+ await turn();
+ assert.deepEqual(good.events,['construct','start','ready']);
+ assert.equal(await good.run(),'UNKNOWN');
+ good.sendStop('STOP');good.sendStop('STOP');
+ assert.equal(await ran,'CLOSE_RETURNED_NOT_EXIT_VERIFIED');
+ assert.equal(good.owner.app,good.app);
+ assert.deepEqual(good.events,['construct','start','ready','close']);
+ assert.equal(good.timers.size,0);
+
+ const expired=fixture();
+ expired.tick(30000);
+ assert.equal(await expired.run(),'UNKNOWN');
+ assert.deepEqual(expired.events,[]);
+ const denied=fixture();
+ denied.channel.assertCurrent=()=>{throw Error('PRIVATE');};
+ assert.equal(await denied.run(),'UNKNOWN');
+ assert.deepEqual(denied.events,[]);
+
+ const startup=fixture();
+ startup.app.start=async()=>{startup.events.push('start');throw Error('PRIVATE');};
+ assert.equal(await startup.run(),'UNKNOWN');
+ assert.equal(startup.owner.app,startup.app);
+ assert.deepEqual(startup.events,['construct','start','close']);
+
+ const pending=fixture();
+ let settleStart!:()=>void;
+ const startSettled=new Promise<void>(resolve=>{settleStart=resolve;});
+ pending.app.start=()=>{pending.events.push('start');return startSettled;};
+ pending.app.close=async()=>{pending.events.push('close');await startSettled;};
+ const duringStart=pending.run();
+ await turn();pending.sendStop('STOP');await turn();
+ assert.deepEqual(pending.events,['construct','start','close']);
+ settleStart();
+ assert.equal(await duringStart,'CLOSE_RETURNED_NOT_EXIT_VERIFIED');
+ assert.deepEqual(pending.events,['construct','start','close']);
+
+ const lost=fixture(),late=lost.run();
+ await turn();
+ lost.tick(30000);
+ assert.equal(await late,'UNKNOWN');
+ assert.deepEqual(lost.events,['construct','start','ready','close']);
+
+ const close=fixture();
+ close.app.close=async()=>{close.events.push('close');throw Error('PRIVATE');};
+ const closing=close.run();
+ await turn();close.sendStop('STOP');
+ assert.equal(await closing,'UNKNOWN');
+ assert.equal(close.owner.app,close.app);
+ assert.equal(await close.run(),'UNKNOWN');
+ assert.deepEqual(close.events,['construct','start','ready','close']);
+ assert.equal(close.timers.size,0);
+
+ const pendingClose=fixture();
+ pendingClose.app.close=()=>{pendingClose.events.push('close');return new Promise(()=>{});};
+ const unconfirmed=pendingClose.run();
+ await turn();pendingClose.sendStop('STOP');await turn();
+ pendingClose.tick(45000);
+ assert.equal(await unconfirmed,'UNKNOWN');
+ assert.equal(pendingClose.owner.app,pendingClose.app);
+ assert.equal(pendingClose.timers.size,0);
+});
+
 test('P3 shared app runtime is inert until started, closes its original owner once, and keeps unconfirmed close',async t=>{
  const effects:string[]=[];
  let failListen=false,failClose=false,holdListen:Promise<void>|undefined;
@@ -956,8 +1050,9 @@ test('C# source: P3 startup pins only the approved Node 24.22.1 bytes before Cre
  assert.match(runtime,/sha\.ComputeHash\(file\)[^\n]*==hash\);\s*Require\(Same\(before,Read\(at,path,false\)\)\);/);
  assert.doesNotMatch(runtime,/9a4eb5f1c29c6a2e93852ead46b999e284a6a5ca8bab4d4e241d587d025a52de/);
  const entry=readFileSync('scripts/development-recovery-entry.ts','utf8');
- assert.match(entry,/runDevelopmentRecoveryEntry[^\n]*Promise<never>\{\s*throw Error\('DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED'\);/);
- assert.doesNotMatch(entry,/\bimport\s*\([^)]*main\.ts|\bfrom\s*['"][^'"]*main\.ts/);
+ assert.match(entry,/function openRegisteredRecoveryParentChannel\(\)[^{]*\{\s*(?:\/\/[^\n]+\s*)+throw Error\('DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED'\);/);
+ assert.match(entry,/const channel=openRegisteredRecoveryParentChannel\(\);\s*const result=await runOwnedRecoveryApp\(channel,async\(\)=>\{\s*const \{createDevelopmentAppRuntime\}=await import\('\.\.\/apps\/server\/main\.ts'\);/);
+ assert.doesNotMatch(entry,/\bfrom\s*['"][^'"]*main\.ts/);
 });
 
 test('C# source: P3 probe reads a bounded CA from the retained pin only while the original Node remains live',()=>{
