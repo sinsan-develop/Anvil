@@ -7,6 +7,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 // 개발 복구 전용 SOURCE 후보. Main/호스트 등록/컴파일/OS 실행 승인은 없다.
@@ -120,11 +121,15 @@ internal static class DevelopmentRecoveryPathGuard {
   }finally{if(result!=null)result.Dispose();if(security!=IntPtr.Zero)Marshal.FreeHGlobal(security);if(unicode!=IntPtr.Zero)Marshal.FreeHGlobal(unicode);Marshal.FreeHGlobal(chars);}
  }
  internal sealed class PathLease:IDisposable {
+  // Strong root in this loaded assembly, even when a constructor throws before returning.
+  // Only the original owner thread can clear the slot after confirmed cleanup.
+  static PathLease activeLease;
   readonly List<Pin> pins=new List<Pin>();readonly SecurityIdentifier user;readonly DateTime from,until,acquired;readonly TimeSpan remainingAtAcquire;readonly Stopwatch clock=Stopwatch.StartNew();
   readonly string phase;
   readonly Dictionary<string,Pin> pathIndex=new Dictionary<string,Pin>(StringComparer.OrdinalIgnoreCase);
   readonly int ownerThread=Environment.CurrentManagedThreadId;
   readonly Dictionary<string,string> pinnedSources=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+  OwnedRuntime runtime;
   DateTime lastWall;TimeSpan lastElapsed;bool disposed,closeUnconfirmed,resourceFaulted,tlsCreated,manifestSealed,manifestFaulted;long bytes;int files;Pin parent;
   internal PathLease(string mode,DateTime issuedAt,DateTime expiresAt){
    Require(ProductionAdapterConnected); // 실제 adapter 등록·플랫폼별 실행 선행은 이번 source-only 범위 밖이다.
@@ -132,6 +137,7 @@ internal static class DevelopmentRecoveryPathGuard {
    from=issuedAt;until=expiresAt;acquired=DateTime.UtcNow;lastWall=acquired;remainingAtAcquire=until-acquired;clock.Restart();
    Require(from.Kind==DateTimeKind.Utc&&until.Kind==DateTimeKind.Utc&&until>from&&(until-from).TotalMinutes<=(phase=="P2"?10:30)&&acquired>=from&&acquired<until);
    using(var identity=WindowsIdentity.GetCurrent())user=identity.User;Require(user!=null);
+   Require(Interlocked.CompareExchange(ref activeLease,this,null)==null);
    try{
     Fresh();
     KernelHandle anchor=CreateFileW(@"\\?\D:\",ReadControl|ReadAttributes|Synchronize|0x20,ShareRead|ShareWrite,IntPtr.Zero,3,BackupSemantics|OpenReparse,IntPtr.Zero);
@@ -139,7 +145,7 @@ internal static class DevelopmentRecoveryPathGuard {
     RequireNtfs(anchor);
     foreach(string name in new[]{"Project","Anvil",".av3-data"})parent=Child(parent,name,true);
     Require(parent.Before.Path==DataRoot);Security(parent.Handle,user,true);Check();
-   }catch{Dispose();throw;}
+   }catch{resourceFaulted=true;throw;}
   }
   Pin Retain(KernelHandle handle,string expected,bool directory){
    // 먼저 원 handle을 소유 목록에 넣는다. 기한/identity 검사 실패도 원 handle을 버리지 않는다.
@@ -199,6 +205,12 @@ internal static class DevelopmentRecoveryPathGuard {
    }catch{manifestFaulted=true;resourceFaulted=true;throw;}
   }
   internal void RequirePinnedManifest(){Check();Require(phase=="P3"&&manifestSealed&&!manifestFaulted&&pinnedSources.Count==files&&files>0);}
+  internal void AttachRuntime(OwnedRuntime owner){
+   Require(owner!=null);
+   RequirePinnedManifest();
+   Require(runtime==null);
+   runtime=owner;
+  }
   internal SafeFileHandle[] DuplicateSelectedPins(){
    Check();var copies=new List<SafeFileHandle>();
    try{foreach(var pin in pins){SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),pin.Handle,GetCurrentProcess(),out copy,0,true,2));copies.Add(copy);}return copies.ToArray();}
@@ -207,9 +219,17 @@ internal static class DevelopmentRecoveryPathGuard {
   internal SecurityIdentifier Owner{get{return user;}}
   public void Dispose(){
    Require(Environment.CurrentManagedThreadId==ownerThread);
-   if(disposed){if(closeUnconfirmed)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");return;}disposed=true;bool unknown=false;
-   for(int i=pins.Count-1;i>=0;i--){var h=pins[i].Handle;h.Dispose();if(!h.IsInvalid&&(!h.CloseAttempted||!h.CloseSucceeded))unknown=true;}
-   closeUnconfirmed=unknown;if(!unknown){pins.Clear();pathIndex.Clear();}if(unknown)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");
+   if(runtime!=null&&!runtime.PathPinsMayBeReleased)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_RUNTIME_CLOSE_UNCONFIRMED");
+   if(disposed){if(closeUnconfirmed)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");return;}
+   disposed=true;
+   closeUnconfirmed=true;
+   for(int i=pins.Count-1;i>=0;i--){
+    var h=pins[i].Handle;h.Dispose();
+    if(!h.IsInvalid&&(!h.CloseAttempted||!h.CloseSucceeded))throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");
+   }
+   pins.Clear();pathIndex.Clear();
+   Require(Interlocked.CompareExchange(ref activeLease,null,this)==this);
+   closeUnconfirmed=false;
   }
  }
  internal sealed class ManifestEntry {
@@ -1038,7 +1058,7 @@ internal static class DevelopmentRecoveryPathGuard {
    string state="ORIGINAL_LAUNCHER_TRUST_NOT_CONNECTED";
    internal QaPendingStandaloneReport(QaStandalonePinRun source,string id,string observerSlot,string launcherTicks){
     Require(source!=null&&System.Text.RegularExpressions.Regex.IsMatch(id??"",@"\A[a-f0-9]{32}\z")&&System.Text.RegularExpressions.Regex.IsMatch(observerSlot??"",@"\A[a-f0-9]{16}\z"));
-    ulong slot;long ticks;
+    ulong slot;long ticks=0;
     Require(ulong.TryParse(observerSlot,System.Globalization.NumberStyles.AllowHexSpecifier,System.Globalization.CultureInfo.InvariantCulture,out slot)&&slot!=0&&
      long.TryParse(launcherTicks,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out ticks)&&ticks>0&&launcherTicks==ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));QaReportProtocol.Slot(slot);QaReportProtocol.FileTimeValue(ticks);
     originalRun=source;reportId=id;client=new QaReportClient(source,id,slot,ticks); // ctor는 metadata만 보관하며 handle 채택은 handshake 뒤다.
@@ -1217,12 +1237,24 @@ internal static class DevelopmentRecoveryPathGuard {
   readonly PathLease paths;readonly KernelHandle job;readonly List<ProcessInformation> children=new List<ProcessInformation>();
   readonly HashSet<string> roles=new HashSet<string>(StringComparer.Ordinal);
   readonly int ownerThread=Environment.CurrentManagedThreadId;
-  readonly List<KernelHandle> imagePins=new List<KernelHandle>();bool disposed,cleanupUnknown,terminationRequested,faulted;int started;
+  readonly List<KernelHandle> imagePins=new List<KernelHandle>();bool disposed,terminationRequested,faulted;int started;
+  NativeProcessInformation unconfirmedStart;
+  bool startUnconfirmed;
+  internal bool PathPinsMayBeReleased{get;private set;}
   internal OwnedRuntime(PathLease lease){
-   Require(ProductionAdapterConnected);Require(lease!=null);paths=lease;paths.RequirePinnedManifest();
-   job=CreateJobObjectW(IntPtr.Zero,null);Require(job!=null&&!job.IsInvalid);
-   try{uint flags;Require(GetHandleInformation(job,out flags)&&flags==0);var limits=new ExtendedLimits{Basic=new BasicLimits{Flags=0x2000|0x8,ActiveProcesses=2}};uint size=(uint)Marshal.SizeOf(typeof(ExtendedLimits));Require(SetInformationJobObject(job,9,ref limits,size));IntPtr buffer=Marshal.AllocHGlobal((int)size);try{uint returned;Require(QueryInformationJobObject(job,9,buffer,size,out returned)&&returned==size);var actual=(ExtendedLimits)Marshal.PtrToStructure(buffer,typeof(ExtendedLimits));Require(actual.Basic.Flags==(0x2000|0x8)&&actual.Basic.ActiveProcesses==2);}finally{Marshal.FreeHGlobal(buffer);}Require(ActiveCount()==0);}
-   catch{job.Dispose();if(!job.IsInvalid&&!job.CloseSucceeded)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");throw;}
+   Require(ProductionAdapterConnected);Require(lease!=null);paths=lease;paths.AttachRuntime(this);
+   try{
+    job=CreateJobObjectW(IntPtr.Zero,null);Require(job!=null&&!job.IsInvalid);
+    uint flags;Require(GetHandleInformation(job,out flags)&&flags==0);var limits=new ExtendedLimits{Basic=new BasicLimits{Flags=0x2000|0x8,ActiveProcesses=2}};uint size=(uint)Marshal.SizeOf(typeof(ExtendedLimits));Require(SetInformationJobObject(job,9,ref limits,size));IntPtr buffer=Marshal.AllocHGlobal((int)size);try{uint returned;Require(QueryInformationJobObject(job,9,buffer,size,out returned)&&returned==size);var actual=(ExtendedLimits)Marshal.PtrToStructure(buffer,typeof(ExtendedLimits));Require(actual.Basic.Flags==(0x2000|0x8)&&actual.Basic.ActiveProcesses==2);}finally{Marshal.FreeHGlobal(buffer);}Require(ActiveCount()==0);
+   }catch{
+    // No child can have started here. A missing native return is still unconfirmed.
+    if(job!=null&&!job.IsInvalid){
+     job.Dispose();
+     if(!job.CloseSucceeded)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");
+    }
+    PathPinsMayBeReleased=job!=null;
+    throw;
+   }
   }
   int ActiveCount(){
    IntPtr data=Marshal.AllocHGlobal(8+IntPtr.Size*2);
@@ -1244,6 +1276,7 @@ internal static class DevelopmentRecoveryPathGuard {
    using(copy)using(var file=new FileStream(copy,FileAccess.Read))using(var sha=SHA256.Create())Require(BitConverter.ToString(sha.ComputeHash(file)).Replace("-","").ToLowerInvariant()==hash);
   }
   internal void StartFixed(string role){
+   Require(Environment.CurrentManagedThreadId==ownerThread);
    try{StartFixedCore(role);}catch{faulted=true;throw;}
   }
   void StartFixedCore(string role){
@@ -1267,11 +1300,18 @@ internal static class DevelopmentRecoveryPathGuard {
     Require(UpdateProcThreadAttribute(list,0,new UIntPtr(0x20002),handleValue,new UIntPtr(checked((uint)(count*IntPtr.Size))),IntPtr.Zero,IntPtr.Zero));
     Check();var startup=new StartupEx{Startup=new StartupInfo{Size=(uint)Marshal.SizeOf(typeof(StartupEx))},Attributes=list};
     // CREATE_SUSPENDED + EXTENDED_STARTUPINFO_PRESENT + CREATE_NO_WINDOW. Job은 생성 시 결박한다.
-    NativeProcessInformation raw;
-    Require(CreateProcessW(image,new StringBuilder("\""+image+"\" "+arguments),IntPtr.Zero,IntPtr.Zero,true,0x4|0x80000|0x8000000,IntPtr.Zero,DataRoot+@"\n4-recovery-01\artifacts",ref startup,out raw));
-    created=new ProcessInformation{Process=new KernelHandle(raw.Process),Thread=new KernelHandle(raw.Thread),Pid=raw.Pid};
+    startUnconfirmed=true;
+    bool spawned=CreateProcessW(image,new StringBuilder("\""+image+"\" "+arguments),IntPtr.Zero,IntPtr.Zero,true,0x4|0x80000|0x8000000,IntPtr.Zero,DataRoot+@"\n4-recovery-01\artifacts",ref startup,out unconfirmedStart);
+    if(!spawned){
+     // Nonzero failure outputs are retained as facts, never adopted as owned handles.
+     startUnconfirmed=unconfirmedStart.Process!=IntPtr.Zero||unconfirmedStart.Thread!=IntPtr.Zero||unconfirmedStart.Pid!=0||unconfirmedStart.Tid!=0;
+     throw Denied();
+    }
+    created=new ProcessInformation{Process=new KernelHandle(unconfirmedStart.Process),Thread=new KernelHandle(unconfirmedStart.Thread),Pid=unconfirmedStart.Pid};
     children.Add(created);retained=true;started++;roles.Add(role); // 이후 검사 실패도 원 handle 소유권을 잃지 않는다.
-    Require(!created.Process.IsInvalid&&!created.Thread.IsInvalid);
+    Require(!created.Process.IsInvalid&&!created.Thread.IsInvalid&&created.Pid>0);
+    unconfirmedStart=new NativeProcessInformation();
+    startUnconfirmed=false;
     bool member;Require(IsProcessInJob(created.Process,job,out member)&&member&&GetProcessId(created.Process)==created.Pid);
     var actual=new StringBuilder(8192);uint capacity=8192;Require(QueryFullProcessImageNameW(created.Process,0,actual,ref capacity)&&String.Equals(actual.ToString(),image,StringComparison.OrdinalIgnoreCase));
     CheckOwner(created.Process,paths.Owner);FileTime begun,ended,kernel,user;Require(GetProcessTimes(created.Process,out begun,out ended,out kernel,out user)&&begun.Ticks>0);
@@ -1284,7 +1324,9 @@ internal static class DevelopmentRecoveryPathGuard {
    }
   }
   internal bool ObserveExit(){
-   Require(!disposed&&Environment.CurrentManagedThreadId==ownerThread);bool exited=true;foreach(var child in children)exited&=WaitForSingleObject(child.Process,0)==0;
+   Require(!disposed&&Environment.CurrentManagedThreadId==ownerThread);
+   if(startUnconfirmed)return false;
+   bool exited=true;foreach(var child in children)exited&=WaitForSingleObject(child.Process,0)==0;
    return exited&&ActiveCount()==0;
   }
   internal bool RequestOwnedForceAndObserve(){
@@ -1299,13 +1341,66 @@ internal static class DevelopmentRecoveryPathGuard {
   }
   public void Dispose(){
    Require(Environment.CurrentManagedThreadId==ownerThread);
-   if(disposed){if(cleanupUnknown)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");return;}
-   if(!ObserveExit())throw new InvalidOperationException("DEVELOPMENT_RECOVERY_TERMINATION_UNCONFIRMED");
-   disposed=true;bool unknown=false;
-   foreach(var child in children){child.Thread.Dispose();child.Process.Dispose();unknown|=!child.Thread.CloseSucceeded||!child.Process.CloseSucceeded;}
-   for(int i=imagePins.Count-1;i>=0;i--){imagePins[i].Dispose();unknown|=!imagePins[i].CloseSucceeded;}
-   job.Dispose();unknown|=!job.CloseSucceeded;
-   cleanupUnknown=unknown;if(unknown)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");
+   if(!disposed){
+    if(!ObserveExit())throw new InvalidOperationException("DEVELOPMENT_RECOVERY_TERMINATION_UNCONFIRMED");
+    disposed=true;
+    bool unknown=false;
+    foreach(var child in children){child.Thread.Dispose();child.Process.Dispose();unknown|=!child.Thread.CloseSucceeded||!child.Process.CloseSucceeded;}
+    for(int i=imagePins.Count-1;i>=0;i--){imagePins[i].Dispose();unknown|=!imagePins[i].CloseSucceeded;}
+    job.Dispose();unknown|=!job.CloseSucceeded;
+    PathPinsMayBeReleased=!unknown;
+   }
+   if(!PathPinsMayBeReleased)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");
+   paths.Dispose();
+  }
+ }
+
+ // P3 caller boundary for a future verified, long-lived host on this thread.
+ // The host owns admission and shutdown requests; this object accepts neither as authority.
+ internal sealed class ProductionHostRun {
+  readonly int ownerThread=Environment.CurrentManagedThreadId;
+  PathLease paths;
+  OwnedRuntime runtime;
+  bool acquireAttempted,startFaulted,cleanupRequested,closeAttempted,released;
+
+  internal void Acquire(DateTime issuedAt,DateTime expiresAt,string commit,IList<ManifestEntry> manifest,string manifestHash){
+   Require(ProductionAdapterConnected);
+   RequireOwnerThread();
+   Require(!acquireAttempted);
+   acquireAttempted=true;
+   paths=new PathLease("P3",issuedAt,expiresAt);
+   paths.PinDeclaredManifest(commit,manifest,manifestHash);
+   runtime=new OwnedRuntime(paths);
+  }
+
+  internal void StartFixed(string role){
+   RequireOwnerThread();
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested);
+   try{runtime.StartFixed(role);}catch{startFaulted=true;throw;}
+  }
+
+  internal string TryReleaseAfterExit(){
+   RequireOwnerThread();
+   Require(acquireAttempted);
+   cleanupRequested=true;
+   if(released)return "RELEASED";
+   // A failed constructor can leave the original objects rooted by PathLease.
+   // A missing return is not evidence that there is nothing left to close.
+   if(runtime==null)return "ACQUISITION_UNCONFIRMED";
+   if(closeAttempted)return "CLOSE_UNCONFIRMED";
+   try{if(!runtime.ObserveExit())return "EXIT_UNCONFIRMED";}
+   catch{return "EXIT_UNCONFIRMED";}
+   closeAttempted=true;
+   try{runtime.Dispose();}
+   catch{return "CLOSE_UNCONFIRMED";}
+   runtime=null;
+   paths=null;
+   released=true;
+   return "RELEASED";
+  }
+
+  void RequireOwnerThread(){
+   Require(Environment.CurrentManagedThreadId==ownerThread);
   }
  }
  [StructLayout(LayoutKind.Sequential)]struct QaSecurityAttributes {internal uint Size;internal IntPtr Descriptor;internal int Inherit;}
@@ -1677,7 +1772,7 @@ internal static class DevelopmentRecoveryPathGuard {
   }
   void RecordOriginalExitCodes(){
    Require(Environment.CurrentManagedThreadId==ownerThread&&children.Count>0&&children.Count<=2);
-   for(int i=0;i<children.Count;i++){uint code;Require(WaitForSingleObject(children[i].Process,0)==0&&GetExitCodeProcess(children[i].Process,out code));string observed=code.ToString("x8",System.Globalization.CultureInfo.InvariantCulture);Require(originalExitCodes[i]=="NOT_OBSERVED"||originalExitCodes[i]==observed);originalExitCodes[i]=observed;}
+   for(int i=0;i<children.Count;i++){uint code=0;Require(WaitForSingleObject(children[i].Process,0)==0&&GetExitCodeProcess(children[i].Process,out code));string observed=code.ToString("x8",System.Globalization.CultureInfo.InvariantCulture);Require(originalExitCodes[i]=="NOT_OBSERVED"||originalExitCodes[i]==observed);originalExitCodes[i]=observed;}
   }
   internal string[] StopSnapshot(){Require(Environment.CurrentManagedThreadId==ownerThread);return new[]{stopStatus,jobFallbackRequested?"JOB_FALLBACK_REQUESTED":"FALLBACK_NOT_REQUESTED",originalExitCodes[0],originalExitCodes[1]};}
   internal string PollOwnedQa(){
