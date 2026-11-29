@@ -782,10 +782,34 @@ test('C# source: the production host boundary acquires the original pair once an
  const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
  const host=source.slice(source.indexOf('internal sealed class ProductionHostRun'),source.indexOf('struct QaSecurityAttributes'));
  assert.match(host,/readonly int ownerThread=Environment\.CurrentManagedThreadId;/);
- assert.match(host,/internal void Acquire\([^\n]+\)\{\s*Require\(ProductionAdapterConnected\);\s*RequireOwnerThread\(\);\s*Require\(!acquireAttempted\);\s*acquireAttempted=true;\s*paths=new PathLease\("P3",issuedAt,expiresAt\);\s*paths\.PinDeclaredManifest\(commit,manifest,manifestHash\);\s*runtime=new OwnedRuntime\(paths\);/);
+ assert.match(host,/internal void Acquire\([^\n]+\)\{\s*Require\(ProductionAdapterConnected\);\s*RequireOwnerThread\(\);\s*Require\(!acquireAttempted\);\s*acquireAttempted=true;\s*paths=new PathLease\("P3",issuedAt,expiresAt\);\s*paths\.PinDeclaredManifest\(commit,manifest,manifestHash\);\s*paths\.PinProtectedReferences\(protectedReferences\);\s*runtime=new OwnedRuntime\(paths\);/);
  assert.match(host,/void RequireOwnerThread\(\)\{\s*Require\(Environment\.CurrentManagedThreadId==ownerThread\);\s*\}/);
  assert.match(source,/static readonly bool ProductionAdapterConnected=false;/);
  assert.match(source,/static readonly bool QaAdapterConnected=false;/);
+});
+
+test('C# source: P3 acquisition requires the exact separate protected references before Job creation',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const host=source.slice(source.indexOf('internal sealed class ProductionHostRun'),source.indexOf('struct QaSecurityAttributes'));
+ const lease=source.slice(source.indexOf('internal sealed class PathLease'),source.indexOf('internal sealed class ManifestEntry'));
+ assert.match(host,/paths\.PinDeclaredManifest\(commit,manifest,manifestHash\);\s*paths\.PinProtectedReferences\(protectedReferences\);\s*runtime=new OwnedRuntime\(paths\);/);
+ assert.match(source,/string\[\] requiredPaths=\{"auth\.json","db-app\.json","dev-tls-20261129\/server\.key\.pem","dev-tls-20261129\/server\.cert\.pem","dev-tls-20261129\/ca\.cer"\};/);
+ assert.match(lease,/Require\(input!=null&&input\.Count==requiredPaths\.Length\);/);
+ assert.match(lease,/Require\(entry!=null&&Array\.IndexOf\(requiredPaths,entry\.Path\)>=0&&!expected\.ContainsKey\(entry\.Path\)&&entry\.Size>0[^\n]*\);/);
+ assert.match(lease,/foreach\(string path in requiredPaths\)[\s\S]*Require\(reference\.Before\.Size==entry\.Size\);\s*VerifyPinnedHash\(reference,entry\.Hash\);[\s\S]*protectedReferencesSealed=true;/);
+ assert.match(lease,/internal void RequirePinnedManifest\(\)\{Check\(\);Require\(phase=="P3"&&manifestSealed&&protectedReferencesSealed/);
+ assert.match(source,/internal OwnedRuntime\(PathLease lease\)\{\s*Require\(ProductionAdapterConnected\);Require\(lease!=null\);paths=lease;paths\.AttachRuntime\(this\);\s*try\{\s*job=CreateJobObjectW/);
+});
+
+test('C# source: P3 references reuse retained pins and keep their handles out of existing child inheritance',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const lease=source.slice(source.indexOf('internal sealed class PathLease'),source.indexOf('internal sealed class ManifestEntry'));
+ assert.match(lease,/var reference=Child\(directory,segments\[segments\.Length-1\],false\);\s*RetainProtectedReference\(reference\);/);
+ assert.match(lease,/void RetainProtectedReference\(Pin pin\)\{\s*protectedReferencePins\.Add\(pin\);\s*Security\(pin\.Handle,user,false\);\s*Fresh\(\);\s*\}/);
+ assert.match(lease,/foreach\(var pin in pins\)\{Fresh\(\);Require\(Same\(pin\.Before,Read\(pin\.Handle,pin\.Before\.Path,pin\.Before\.Directory\)\)\);if\(protectedReferencePins\.Contains\(pin\)\)Security\(pin\.Handle,user,false\);Fresh\(\);\}/);
+ assert.match(lease,/foreach\(var pin in pins\)\{if\(protectedReferencePins\.Contains\(pin\)\)continue;SafeFileHandle copy;/);
+ assert.match(lease,/protectedReferencesSealed=true;\s*\}catch\{resourceFaulted=true;throw;\}/);
+ assert.match(source,/leaf!="auth\.json"&&leaf!="db-app\.json"&&leaf!="bootstrap\.json"/);
 });
 
 test('C# source: the host retains the original pair after partial start, unconfirmed exit, or failed close',()=>{

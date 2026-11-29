@@ -129,8 +129,9 @@ internal static class DevelopmentRecoveryPathGuard {
   readonly Dictionary<string,Pin> pathIndex=new Dictionary<string,Pin>(StringComparer.OrdinalIgnoreCase);
   readonly int ownerThread=Environment.CurrentManagedThreadId;
   readonly Dictionary<string,string> pinnedSources=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+  readonly HashSet<Pin> protectedReferencePins=new HashSet<Pin>();
   OwnedRuntime runtime;
-  DateTime lastWall;TimeSpan lastElapsed;bool disposed,closeUnconfirmed,resourceFaulted,tlsCreated,manifestSealed,manifestFaulted;long bytes;int files;Pin parent;
+  DateTime lastWall;TimeSpan lastElapsed;bool disposed,closeUnconfirmed,resourceFaulted,tlsCreated,manifestSealed,manifestFaulted,protectedReferencesSealed;long bytes;int files;Pin parent;
   internal PathLease(string mode,DateTime issuedAt,DateTime expiresAt){
    Require(ProductionAdapterConnected); // 실제 adapter 등록·플랫폼별 실행 선행은 이번 source-only 범위 밖이다.
    Require(mode=="P2"||mode=="P3");phase=mode;
@@ -165,7 +166,7 @@ internal static class DevelopmentRecoveryPathGuard {
   }
   internal void AssertCurrentWindow(){Fresh();}
   internal void Check(){
-   Fresh();foreach(var pin in pins){Fresh();Require(Same(pin.Before,Read(pin.Handle,pin.Before.Path,pin.Before.Directory)));Fresh();}
+   Fresh();foreach(var pin in pins){Fresh();Require(Same(pin.Before,Read(pin.Handle,pin.Before.Path,pin.Before.Directory)));if(protectedReferencePins.Contains(pin))Security(pin.Handle,user,false);Fresh();}
    Security(parent.Handle,user,true);Fresh();
   }
   internal void CreateTlsChild(){
@@ -181,11 +182,15 @@ internal static class DevelopmentRecoveryPathGuard {
    foreach(string name in new[]{"n4-recovery-01","artifacts"}){at=Child(at,name,true);Security(at.Handle,user,false);}
    for(int i=0;i<segments.Length;i++){at=Child(at,segments[i],i<segments.Length-1);Security(at.Handle,user,false);}
    Require(at.Before.Size==declaredSize);bytes=checked(bytes+at.Before.Size);Require(bytes<=MaxInventoryBytes);
-   SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),at.Handle,GetCurrentProcess(),out copy,0,false,2));
+   VerifyPinnedHash(at,expectedHash);
+   Check();pinnedSources.Add(relativePath,expectedHash);
+  }
+  void VerifyPinnedHash(Pin pin,string expectedHash){
+   Fresh();SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),pin.Handle,GetCurrentProcess(),out copy,0,false,2));
    using(copy)using(var stream=new FileStream(copy,FileAccess.Read))using(var hash=SHA256.Create()){
     string actual=BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","").ToLowerInvariant();Require(actual==expectedHash);
    }
-   Check();pinnedSources.Add(relativePath,expectedHash);
+   Fresh();
   }
   internal void PinDeclaredManifest(string commit,IList<ManifestEntry> input,string expectedManifestHash){
    Check();Require(phase=="P3"&&!manifestFaulted&&!manifestSealed&&files==0&&input!=null&&input.Count>0&&input.Count<=MaxPinnedFiles&&System.Text.RegularExpressions.Regex.IsMatch(commit??"",@"\A[a-f0-9]{40}\z")&&System.Text.RegularExpressions.Regex.IsMatch(expectedManifestHash??"",@"\A[a-f0-9]{64}\z"));
@@ -204,7 +209,41 @@ internal static class DevelopmentRecoveryPathGuard {
     Require(pinnedSources.Count==rows.Count&&files==rows.Count&&bytes==total);Check();manifestSealed=true;
    }catch{manifestFaulted=true;resourceFaulted=true;throw;}
   }
-  internal void RequirePinnedManifest(){Check();Require(phase=="P3"&&manifestSealed&&!manifestFaulted&&pinnedSources.Count==files&&files>0);}
+  void RetainProtectedReference(Pin pin){
+   protectedReferencePins.Add(pin);
+   Security(pin.Handle,user,false);
+   Fresh();
+  }
+  internal void PinProtectedReferences(IList<ProtectedReference> input){
+   Check();Require(phase=="P3"&&manifestSealed&&!protectedReferencesSealed&&protectedReferencePins.Count==0);
+   // The independent admission binding supplies private expected sizes and digests; these never enter the source manifest.
+   string[] requiredPaths={"auth.json","db-app.json","dev-tls-20261129/server.key.pem","dev-tls-20261129/server.cert.pem","dev-tls-20261129/ca.cer"};
+   try{
+    Require(input!=null&&input.Count==requiredPaths.Length);
+    var expected=new Dictionary<string,ProtectedReference>(StringComparer.Ordinal);
+    long total=0;
+    foreach(var entry in input){
+     Require(entry!=null&&Array.IndexOf(requiredPaths,entry.Path)>=0&&!expected.ContainsKey(entry.Path)&&entry.Size>0&&entry.Size<=MaxInventoryBytes&&System.Text.RegularExpressions.Regex.IsMatch(entry.Hash??"",@"\A[a-f0-9]{64}\z"));
+     total=checked(total+entry.Size);Require(total<=MaxInventoryBytes);
+     expected.Add(entry.Path,entry);
+    }
+    Require(expected.Count==requiredPaths.Length);
+    foreach(string path in requiredPaths){
+     Check();
+     var entry=expected[path];
+     string[] segments=path.Split('/');
+     Pin directory=parent;
+     if(segments.Length==2){directory=Child(parent,segments[0],true);RetainProtectedReference(directory);}
+     var reference=Child(directory,segments[segments.Length-1],false);
+     RetainProtectedReference(reference);
+     Require(reference.Before.Size==entry.Size);
+     VerifyPinnedHash(reference,entry.Hash);
+    }
+    Check();
+    protectedReferencesSealed=true;
+   }catch{resourceFaulted=true;throw;}
+  }
+  internal void RequirePinnedManifest(){Check();Require(phase=="P3"&&manifestSealed&&protectedReferencesSealed&&!manifestFaulted&&pinnedSources.Count==files&&files>0);}
   internal void AttachRuntime(OwnedRuntime owner){
    Require(owner!=null);
    RequirePinnedManifest();
@@ -213,7 +252,8 @@ internal static class DevelopmentRecoveryPathGuard {
   }
   internal SafeFileHandle[] DuplicateSelectedPins(){
    Check();var copies=new List<SafeFileHandle>();
-   try{foreach(var pin in pins){SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),pin.Handle,GetCurrentProcess(),out copy,0,true,2));copies.Add(copy);}return copies.ToArray();}
+   // The existing child list is source-only. Protected reference delivery needs its own approved role binding.
+   try{foreach(var pin in pins){if(protectedReferencePins.Contains(pin))continue;SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),pin.Handle,GetCurrentProcess(),out copy,0,true,2));copies.Add(copy);}return copies.ToArray();}
    catch{foreach(var copy in copies)copy.Dispose();throw;}
   }
   internal SecurityIdentifier Owner{get{return user;}}
@@ -227,10 +267,15 @@ internal static class DevelopmentRecoveryPathGuard {
     var h=pins[i].Handle;h.Dispose();
     if(!h.IsInvalid&&(!h.CloseAttempted||!h.CloseSucceeded))throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");
    }
+   protectedReferencePins.Clear();
    pins.Clear();pathIndex.Clear();
    Require(Interlocked.CompareExchange(ref activeLease,null,this)==this);
    closeUnconfirmed=false;
   }
+ }
+ internal sealed class ProtectedReference {
+  internal readonly string Path,Hash;internal readonly long Size;
+  internal ProtectedReference(string path,string hash,long size){Path=path;Hash=hash;Size=size;}
  }
  internal sealed class ManifestEntry {
   internal readonly string Path,Hash;internal readonly long Size;
@@ -1363,13 +1408,14 @@ internal static class DevelopmentRecoveryPathGuard {
   OwnedRuntime runtime;
   bool acquireAttempted,startFaulted,cleanupRequested,closeAttempted,released;
 
-  internal void Acquire(DateTime issuedAt,DateTime expiresAt,string commit,IList<ManifestEntry> manifest,string manifestHash){
+  internal void Acquire(DateTime issuedAt,DateTime expiresAt,string commit,IList<ManifestEntry> manifest,string manifestHash,IList<ProtectedReference> protectedReferences){
    Require(ProductionAdapterConnected);
    RequireOwnerThread();
    Require(!acquireAttempted);
    acquireAttempted=true;
    paths=new PathLease("P3",issuedAt,expiresAt);
    paths.PinDeclaredManifest(commit,manifest,manifestHash);
+   paths.PinProtectedReferences(protectedReferences);
    runtime=new OwnedRuntime(paths);
   }
 
