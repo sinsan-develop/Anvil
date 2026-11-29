@@ -609,6 +609,109 @@ test('복구 entry는 현재 OS 미검증 상태에서 main·timer를 실행하�
  assert.equal(called,0);
 });
 
+test('P3 shared app runtime is inert until started, closes its original owner once, and keeps unconfirmed close',async t=>{
+ const effects:string[]=[];
+ let failListen=false,failClose=false,holdListen:Promise<void>|undefined;
+ const webRoot=new URL('../../../apps/web/dist/index.html',import.meta.url).href;
+ const appPath=new URL('../../../apps/server/app.ts',import.meta.url).href;
+ const mainPath=new URL('../../../apps/server/main.ts',import.meta.url).href;
+ const env={
+  ANVIL_TLS_KEY:'fixture-key',ANVIL_TLS_CERT:'fixture-cert',ANVIL_DB_CONFIG:'fixture-db',ANVIL_AUTH_CONFIG:'fixture-auth',
+  ANVIL_HOST:'127.0.0.1',ANVIL_PORT:'3830',
+ };
+ const files=new Map<string,string>([
+  ['fixture-key','fixture'],['fixture-cert','fixture'],[webRoot,'fixture'],
+  ['fixture-db',JSON.stringify({host:'127.0.0.1',port:5546,database:'anvil_v3_development',user:'anvil_v3_app',
+   password:'a'.repeat(64),application_name:'anvil-v3-development',connectionTimeoutMillis:5000})],
+  ['fixture-auth',JSON.stringify({kind:'ANVIL_AUTH_KEY_V1',installationId:'00000000-0000-4000-8000-000000000001',
+   fingerprintKey:'b'.repeat(64),origin:'https://localhost:3830'})],
+ ]);
+ t.mock.module('node:fs/promises',{exports:{async readFile(path:string|URL,encoding?:string){
+  effects.push('read');
+  const value=files.get(String(path));
+  if(value===undefined)throw Error('UNEXPECTED_READ');
+  return encoding?value:Buffer.from(value);
+ }}});
+ t.mock.module('pg',{exports:{Pool:class {
+  constructor(){effects.push('pool');}
+  on(){}
+  async end(){effects.push('pool.end');}
+ }}});
+ t.mock.module(appPath,{exports:{buildApp(_options:unknown,_root:unknown,access:{origin:string}){
+  assert.equal(access.origin,'https://localhost:3830');
+  effects.push('app');let hook:(()=>Promise<void>)|undefined;
+  return {
+   addHook(_name:string,work:()=>Promise<void>){hook=work;},
+   async listen(options:unknown){assert.deepEqual(options,{host:'127.0.0.1',port:3830});effects.push('listen');await holdListen;if(failListen)throw Error('PRIVATE_LISTEN');},
+   async close(){effects.push('app.close');if(failClose)throw Error('PRIVATE_CLOSE');await hook?.();},
+  };
+ }}});
+ const {createDevelopmentAppRuntime,runDevelopmentServer}=await import(mainPath);
+ assert.equal(effects.length,0);
+ const recovery=await import('../../../scripts/development-recovery-entry.ts');
+ await assert.rejects(recovery.runDevelopmentRecoveryEntry({start:()=>createDevelopmentAppRuntime(env).start(),schedule:()=>{effects.push('timer');}}),/DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED/);
+ assert.equal(effects.length,0);
+
+ const owned=createDevelopmentAppRuntime(env);
+ assert.equal(effects.length,0);
+ const unopened=createDevelopmentAppRuntime(env);
+ await unopened.close();
+ await assert.rejects(unopened.start(),/DEVELOPMENT_RUNTIME_ALREADY_CLOSED/);
+ assert.equal(effects.length,0);
+ let releaseListen!:()=>void;
+ holdListen=new Promise<void>(resolve=>{releaseListen=resolve;});
+ const started=owned.start();
+ assert.equal(owned.start(),started);
+ const closed=owned.close();
+ assert.equal(owned.close(),closed);
+ assert(!effects.includes('app.close'));
+ releaseListen();
+ await Promise.all([started,closed]);
+ assert.deepEqual(effects.slice(-5),['pool','app','listen','app.close','pool.end']);
+ assert.equal(effects.filter(x=>x==='listen').length,1);
+ holdListen=undefined;
+
+ const uncertain=createDevelopmentAppRuntime(env);
+ failListen=true;failClose=true;
+ await assert.rejects(uncertain.start(),/PRIVATE_LISTEN/);
+ const attemptedClose=uncertain.close();
+ await assert.rejects(attemptedClose,/PRIVATE_CLOSE/);
+ assert.equal(uncertain.close(),attemptedClose);
+ await assert.rejects(uncertain.start(),/PRIVATE_LISTEN/);
+ assert.equal(effects.filter(x=>x==='app.close').length,2);
+
+ // Exercise the actual normal-entry wrapper, with signals and log output intercepted.
+ failListen=false;failClose=false;
+ const signals=new Map<string,()=>Promise<void>>();
+ const once=process.once.bind(process),remove=process.removeListener.bind(process);
+ t.mock.method(process,'once',(event:string,listener:()=>Promise<void>)=>{
+  if(event==='SIGINT'||event==='SIGTERM'){signals.set(event,listener);return process;}
+  return once(event,listener);
+ });
+ t.mock.method(process,'removeListener',(event:string,listener:()=>Promise<void>)=>{
+  if(signals.get(event)===listener){signals.delete(event);return process;}
+  return remove(event,listener);
+ });
+ const messages:string[]=[];
+ t.mock.method(console,'log',(value:string)=>messages.push(value));
+ t.mock.method(console,'error',(value:string)=>messages.push(value));
+ await runDevelopmentServer(env);
+ assert.deepEqual(messages,['ANVIL_DEVELOPMENT_HTTPS_READY port=3830 scope=process-only']);
+ assert.deepEqual([...signals.keys()],['SIGINT','SIGTERM']);
+ await signals.get('SIGTERM')!();
+ assert.equal(signals.size,0);
+ assert.deepEqual(effects.slice(-2),['app.close','pool.end']);
+ const previousExit=process.exitCode;
+ try{
+  failListen=true;
+  await runDevelopmentServer(env);
+  assert.match(messages.at(-1)!,/^ANVIL_START_FAILED:/);
+  assert(!messages.some(line=>line.includes('PRIVATE_LISTEN')));
+  assert.equal(process.exitCode,1);
+ }finally{process.exitCode=previousExit;}
+ assert.match(readFileSync(new URL(mainPath),'utf8'),/if\s*\(import\.meta\.main\)\s*await runDevelopmentServer\(\);/);
+});
+
 test('종료 계획은 30분 한 창과 만료 전 정상 종료·15초 관측을 결박한다',async()=>{
  const path='../../../scripts/development-recovery-entry.ts';
  assert.ok(existsSync(new URL(path,import.meta.url)),'기한 계산 소스 부재');

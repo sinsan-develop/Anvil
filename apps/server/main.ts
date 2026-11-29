@@ -7,26 +7,81 @@ import { AccessRepository } from './modules/access/repository.ts';
 import { validateAuthConfig } from './modules/access/config.ts';
 import type { AccessRoutesOptions } from './modules/access/routes.ts';
 
-let pool: Pool | undefined;
-try {
-  const config = readConfig(process.env);
-  const [key, cert] = await Promise.all([readFile(config.tlsKey), readFile(config.tlsCert)]);
-  const dbConfig = validateDevelopmentDbConfig(JSON.parse(await readFile(config.dbConfig, 'utf8')), 'app');
-  await readFile(new URL('../web/dist/index.html', import.meta.url));
-  let access: AccessRoutesOptions | undefined;
-  if (process.env.ANVIL_AUTH_CONFIG) {
-    const auth = validateAuthConfig(JSON.parse(await readFile(process.env.ANVIL_AUTH_CONFIG, 'utf8')));
-    pool = new Pool(dbConfig);
-    pool.on('error', () => console.error('ANVIL_DATABASE_CONNECTION_UNAVAILABLE'));
-    access = { repository: new AccessRepository(pool, auth), origin: auth.origin, artifactRoot: process.env.ANVIL_ARTIFACT_ROOT, exportRoot: process.env.ANVIL_EXPORT_ROOT };
+/** The invoking entry owns admission. Constructing this runtime does not read files or start the app. */
+export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env) {
+  let pool: Pool | undefined;
+  let app: ReturnType<typeof buildApp> | undefined;
+  let poolOwnedByApp = false;
+  let starting: Promise<void> | undefined;
+  let closing: Promise<void> | undefined;
+
+  async function boot() {
+    const config = readConfig(env);
+    const [key, cert] = await Promise.all([readFile(config.tlsKey), readFile(config.tlsCert)]);
+    const dbConfig = validateDevelopmentDbConfig(JSON.parse(await readFile(config.dbConfig, 'utf8')), 'app');
+    await readFile(new URL('../web/dist/index.html', import.meta.url));
+    let access: AccessRoutesOptions | undefined;
+    if (env.ANVIL_AUTH_CONFIG) {
+      const auth = validateAuthConfig(JSON.parse(await readFile(env.ANVIL_AUTH_CONFIG, 'utf8')));
+      pool = new Pool(dbConfig);
+      pool.on('error', () => console.error('ANVIL_DATABASE_CONNECTION_UNAVAILABLE'));
+      access = { repository: new AccessRepository(pool, auth), origin: auth.origin, artifactRoot: env.ANVIL_ARTIFACT_ROOT, exportRoot: env.ANVIL_EXPORT_ROOT };
+    }
+    app = buildApp({ https: { key, cert } }, new URL('../web/dist/', import.meta.url), access);
+    app.addHook('onClose', async () => { await pool?.end(); });
+    poolOwnedByApp = true;
+    await app.listen({ host: config.host, port: config.port });
   }
-  const app = buildApp({ https: { key, cert } }, new URL('../web/dist/', import.meta.url), access);
-  app.addHook('onClose', async () => { await pool?.end(); });
-  await app.listen({ host: config.host, port: config.port });
-  console.log('ANVIL_DEVELOPMENT_HTTPS_READY port=3830 scope=process-only');
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void app.close(); });
-} catch {
-  await pool?.end().catch(() => {});
-  console.error('ANVIL_START_FAILED: 보호 참조·인증서·포트·build를 확인하세요');
-  process.exitCode = 1;
+
+  async function closeOwned() {
+    await starting?.catch(() => {});
+    try {
+      await app?.close();
+    } finally {
+      if (!poolOwnedByApp) await pool?.end();
+    }
+  }
+
+  return Object.freeze({
+    start() {
+      if (!starting && closing) return Promise.reject(Error('DEVELOPMENT_RUNTIME_ALREADY_CLOSED'));
+      starting ??= boot();
+      return starting;
+    },
+    close() {
+      // A rejected close stays with the original runtime. Never retry or create a replacement.
+      closing ??= closeOwned();
+      return closing;
+    },
+  });
 }
+
+export async function runDevelopmentServer(env: NodeJS.ProcessEnv = process.env) {
+  const runtime = createDevelopmentAppRuntime(env);
+  try {
+    await runtime.start();
+  } catch {
+    await runtime.close().catch(() => {});
+    console.error('ANVIL_START_FAILED: 보호 참조·인증서·포트·build를 확인하세요');
+    process.exitCode = 1;
+    return;
+  }
+  console.log('ANVIL_DEVELOPMENT_HTTPS_READY port=3830 scope=process-only');
+  const signals = ['SIGINT', 'SIGTERM'] as const;
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    try {
+      await runtime.close();
+    } catch {
+      console.error('ANVIL_SHUTDOWN_UNCONFIRMED');
+      process.exitCode = 1;
+    } finally {
+      for (const signal of signals) process.removeListener(signal, stop);
+    }
+  };
+  for (const signal of signals) process.once(signal, stop);
+}
+
+if (import.meta.main) await runDevelopmentServer();
