@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
 import {readCurrentSchemaManifest} from '../../integration/IX01/current-schema-baseline.ts';
-import {classifyJ3FollowupDiagnostic,verifyJ3FollowupCandidate,verifyJ3FollowupDynamicInputs,verifyJ3FollowupLockPolicy} from '../../../scripts/qa-ix01-j3-followup-candidate.ts';
+import {classifyJ3FollowupDiagnostic,prepareJ3FollowupChildCandidate,verifyJ3FollowupCandidate,verifyJ3FollowupDynamicInputs,verifyJ3FollowupLockPolicy} from '../../../scripts/qa-ix01-j3-followup-candidate.ts';
 
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 const head='e87811c9f5e5d6a12effeaa0c863e8c20485eb48';
@@ -36,6 +37,58 @@ const changed=(bytes:Uint8Array)=>{
   copy[0]=copy[0]!^1;
   return copy;
 };
+
+const scope={
+  sourceHead:head,childPath,cwd:'/synthetic-ix01-j3-followup',uid:1000,host:'172.20.0.2',
+  database:'anvil_v3_ix01_j3_followup_synthetic',artifactRoot:'/tmp/anvil-v3-ix01-j3-followup-synthetic/artifacts',
+  issuedAt:'2026-11-29T00:00:00.000Z',expiresAt:'2026-11-29T00:01:30.000Z',
+};
+const now=Date.parse(scope.issuedAt);
+
+test('J3 handoff serializes the exact child plan and owner marker from the ordered Git inputs',()=>{
+  const draft=prepareJ3FollowupChildCandidate(scope,direct,historical,sql,now);
+  const owner={
+    schemaVersion:1,purpose:'IX01_ACTUAL_JOURNEY_OWNER',sourceHead:head,artifactRoot:scope.artifactRoot,
+    uid:scope.uid,issuedAt:scope.issuedAt,expiresAt:scope.expiresAt,
+  };
+  const migrations=readCurrentSchemaManifest(historical).map(({id,path,sha256})=>({id,path,checksum:sha256}));
+  const {childPath:_,...childScope}=scope;
+  const plan={
+    schemaVersion:1,purpose:'IX01_ACTUAL_JOURNEY_EXECUTION_PLAN',...childScope,
+    sourceFiles:direct.map(({path,bytes})=>({path,sha256:contentHash(bytes)})),migrations,
+    migrationPlanHash:contentHash(canonicalJson(migrations)),
+    ownerMarker:{path:scope.artifactRoot+'/owner.json',sha256:contentHash(canonicalJson(owner))},
+  };
+  assert.equal(Object.keys(plan).length,14);
+  assert.equal(Object.keys(owner).length,7);
+  assert.deepEqual(draft,{
+    kind:'J3_FOLLOWUP_CHILD_SERIALIZATION_ONLY',childPath,
+    planJson:canonicalJson(plan),planSha256:contentHash(canonicalJson(plan)),
+    ownerMarkerJson:canonicalJson(owner),ownerMarkerSha256:contentHash(canonicalJson(owner)),
+    executionAuthorized:false,installationVerified:false,roleRevocationVerified:false,networkIsolationVerified:false,
+  });
+});
+
+test('J3 handoff rejects cross-profile scope, invalid window and unverified inputs before serialization',()=>{
+  for(const other of [
+    {...scope,childPath:tc01Path},{...scope,sourceHead:'9e4f142a1fa09afdc51bc806c3968d44ecd40579'},
+    {...scope,cwd:'/home/daon/anvil-ix01-journey-20261104-j3-qa'},
+    {...scope,artifactRoot:'/tmp/anvil-v3-ix01-current-tc01-20261108-a14/artifacts'},
+    {...scope,database:'anvil_v3_ix01_20261104_j3_a1'},{...scope,host:'127.0.0.1'},
+    {...scope,host:'172.20.999.2'},{...scope,uid:1001},{...scope,expiresAt:'2026-11-29T00:01:30.001Z'},
+    {...scope,executionAuthorized:true},Object.fromEntries(Object.entries(scope).filter(([key])=>key!=='host')),
+  ]){
+    assert.throws(()=>prepareJ3FollowupChildCandidate(other,direct,historical,sql,now),/J3_FOLLOWUP_CHILD_SCOPE_INVALID/);
+  }
+  assert.throws(()=>prepareJ3FollowupChildCandidate(scope,direct,historical,sql,Date.parse(scope.expiresAt)),/J3_FOLLOWUP_CHILD_SCOPE_INVALID/);
+  for(const files of [direct.slice(1),[{path:childPath,bytes:oldChild},...direct.slice(1)], [child,child,...direct.slice(2)]]){
+    assert.throws(()=>prepareJ3FollowupChildCandidate(scope,files,historical,sql,now),/J3_FOLLOWUP_SOURCE_INVALID/);
+  }
+  for(const files of [sql.slice(0,105),[sql[1]!,sql[0]!,...sql.slice(2)],[sql[0]!,...sql.slice(0,-1)],
+    sql.map((row,i)=>i===129?{...row,bytes:changed(row.bytes)}:row)]){
+    assert.throws(()=>prepareJ3FollowupChildCandidate(scope,direct,historical,files,now),/IX01_CURRENT_SQL_BASELINE_INVALID/);
+  }
+});
 
 test('reviewed Git bytes and ordered 130-source baseline bind a source-only candidate',()=>{
   const candidate=verifyJ3FollowupCandidate(direct,historical,sql);

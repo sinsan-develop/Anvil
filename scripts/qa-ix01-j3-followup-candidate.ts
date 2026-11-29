@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {types} from 'node:util';
-import {parseWireJson} from '../contracts/canonical.ts';
+import {canonicalJson,parseWireJson} from '../contracts/canonical.ts';
 import {verifyCurrentSchemaSources} from '../tests/integration/IX01/current-schema-baseline.ts';
 // The TC01 CLI is gated by import.meta.main. Only its pure R9 text extraction is used here.
 import {currentLegacyModuleSource} from './qa-ix01-current-journey.ts';
@@ -70,8 +70,7 @@ export function verifyJ3FollowupDynamicInputs(input:{readonly legacy:SourceBlob;
   });
 }
 
-/** Checks the six reviewed Git blobs and original migration bytes, not dependency closure or installation. */
-export function verifyJ3FollowupCandidate(directSources:readonly SourceBlob[],historicalTsv:unknown,orderedSql:unknown){
+function verifiedJ3FollowupSources(directSources:readonly SourceBlob[],historicalTsv:unknown,orderedSql:unknown){
   if(!Array.isArray(directSources)||directSources.length!==reviewedSources.length)throw Error('J3_FOLLOWUP_SOURCE_INVALID');
   // Each position admits exactly one distinct literal path.
   for(const [index,expected] of reviewedSources.entries())checkedSource(directSources[index],expected);
@@ -81,6 +80,12 @@ export function verifyJ3FollowupCandidate(directSources:readonly SourceBlob[],hi
   if(migrations.length!==130||migrationBytes!==4004568||migrationPathOrderSha256!==migrationPathOrder){
     throw Error('J3_FOLLOWUP_MIGRATION_ORDER_INVALID');
   }
+  return {migrations,migrationBytes,migrationPathOrderSha256};
+}
+
+/** Checks the six reviewed Git blobs and original migration bytes, not dependency closure or installation. */
+export function verifyJ3FollowupCandidate(directSources:readonly SourceBlob[],historicalTsv:unknown,orderedSql:unknown){
+  const {migrations,migrationBytes,migrationPathOrderSha256}=verifiedJ3FollowupSources(directSources,historicalTsv,orderedSql);
   return Object.freeze({
     sourceHead,childPath,childSha256,directSourceCount:reviewedSources.length,migrationCount:migrations.length,
     migrationBytes,migrationPathOrderSha256,scope:'REVIEWED_SOURCE_BYTES_ONLY' as const,
@@ -89,6 +94,49 @@ export function verifyJ3FollowupCandidate(directSources:readonly SourceBlob[],hi
 }
 
 const fixtureChild=`file:///synthetic-ix01-j3-followup/${childPath}`;
+const syntheticCwd='/synthetic-ix01-j3-followup';
+const syntheticDatabase='anvil_v3_ix01_j3_followup_synthetic';
+const syntheticArtifact='/tmp/anvil-v3-ix01-j3-followup-synthetic/artifacts';
+const childScopeKeys=['sourceHead','childPath','cwd','uid','host','database','artifactRoot','issuedAt','expiresAt'] as const;
+
+/** Serializes the J3 child contract in a synthetic namespace. Creates no owner marker, process or authority. */
+export function prepareJ3FollowupChildCandidate(scope:unknown,directSources:readonly SourceBlob[],historicalTsv:unknown,orderedSql:unknown,observedAt:number){
+  const invalid='J3_FOLLOWUP_CHILD_SCOPE_INVALID';
+  if(!jsonObject(scope)||types.isProxy(scope)||Reflect.ownKeys(scope).length!==childScopeKeys.length)throw Error(invalid);
+  const values=Object.fromEntries(childScopeKeys.map(key=>{
+    const field=Object.getOwnPropertyDescriptor(scope,key);
+    if(!field?.enumerable||!Object.hasOwn(field,'value'))throw Error(invalid);
+    return [key,field.value];
+  }));
+  const {host,issuedAt,expiresAt}=values;
+  if(values.sourceHead!==sourceHead||values.childPath!==childPath||values.cwd!==syntheticCwd||values.uid!==1000||
+    values.database!==syntheticDatabase||values.artifactRoot!==syntheticArtifact||
+    typeof host!=='string'||!/^172\.(1[6-9]|2[0-9]|3[01])\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})$/.test(host)||
+    host.split('.').some(octet=>Number(octet)>255)||typeof issuedAt!=='string'||typeof expiresAt!=='string')throw Error(invalid);
+  const issued=Date.parse(issuedAt),expires=Date.parse(expiresAt);
+  if(!Number.isFinite(issued)||!Number.isFinite(expires)||new Date(issued).toISOString()!==issuedAt||
+    new Date(expires).toISOString()!==expiresAt||!Number.isSafeInteger(observedAt)||observedAt<issued||
+    observedAt>=expires||expires-issued>90000)throw Error(invalid);
+
+  const verified=verifiedJ3FollowupSources(directSources,historicalTsv,orderedSql);
+  const migrations=verified.migrations.map(({id,path,sha256:checksum})=>({id,path,checksum}));
+  const sourceFiles=reviewedSources.map(([path,,sha256])=>({path,sha256}));
+  const ownerMarkerJson=canonicalJson({
+    schemaVersion:1,purpose:'IX01_ACTUAL_JOURNEY_OWNER',sourceHead,artifactRoot:syntheticArtifact,uid:1000,issuedAt,expiresAt,
+  });
+  const ownerMarkerSha256=sha256(ownerMarkerJson);
+  const planJson=canonicalJson({
+    schemaVersion:1,purpose:'IX01_ACTUAL_JOURNEY_EXECUTION_PLAN',sourceHead,cwd:syntheticCwd,uid:1000,host,
+    database:syntheticDatabase,artifactRoot:syntheticArtifact,issuedAt,expiresAt,sourceFiles,migrations,
+    migrationPlanHash:sha256(canonicalJson(migrations)),
+    ownerMarker:{path:syntheticArtifact+'/owner.json',sha256:ownerMarkerSha256},
+  });
+  return Object.freeze({
+    kind:'J3_FOLLOWUP_CHILD_SERIALIZATION_ONLY' as const,childPath,planJson,planSha256:sha256(planJson),ownerMarkerJson,ownerMarkerSha256,
+    executionAuthorized:false as const,installationVerified:false as const,roleRevocationVerified:false as const,networkIsolationVerified:false as const,
+  });
+}
+
 const failureTotals=['1..1','# tests 1','# suites 0','# pass 0','# fail 1','# cancelled 0','# skipped 0','# todo 0'];
 const errorCodes=new Set(['ERR_ASSERTION','23505','23503','23502','23514','42501','42601','42883','42P01','42703','22P02','40001','40P01','57014']);
 type Capture={readonly status?:unknown;readonly signal?:unknown;readonly code?:unknown;readonly stdout?:unknown;readonly stderr?:unknown};
