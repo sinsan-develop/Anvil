@@ -18,6 +18,12 @@ type ReviewedSources=Readonly<{
   sql:Parameters<typeof verifyJ3FollowupCandidate>[2];
   dynamic:Parameters<typeof verifyJ3FollowupDynamicInputs>[0];
 }>;
+export const j3ReviewedPaths=Object.freeze([
+  'tests/integration/IX01/methodology-design-plan-knowledge-source.test.ts',
+  'apps/web/src/features/design-trace/stage-document-draft.ts','contracts/references.ts',
+  'tests/integration/IX01/current-schema-baseline.ts','tests/integration/IX01/current-schema-installation.ts',
+  'scripts/qa-ix01-current-journey.ts',
+]);
 function exact(value:unknown,keys:readonly string[]):value is Record<string,unknown>{
   return value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 }
@@ -32,9 +38,8 @@ function ipv4(value:unknown):value is string{
     value.split('.').every(octet=>Number(octet)<=255);
 }
 
-/** Real-target serialization only. No platform is registered and this function accepts no effect ports. */
-export function prepareJ3FollowupRuntimeHandoff(planJson:string,planSha256:string,observed:unknown,sources:ReviewedSources,now:number){
-  const planInvalid='J3_RUNTIME_PLAN_INVALID',evidenceInvalid='J3_RUNTIME_EVIDENCE_INVALID';
+export function readJ3FollowupRuntimePlan(planJson:string,planSha256:string,now:number){
+  const planInvalid='J3_RUNTIME_PLAN_INVALID';
   if(typeof planJson!=='string'||planJson.length>8192||Buffer.byteLength(planJson)>8192||!hex(planSha256,64)||contentHash(planJson)!==planSha256)throw Error(planInvalid);
   let plan:unknown;
   try{plan=parseWireJson(planJson);}catch{throw Error(planInvalid);}
@@ -44,6 +49,21 @@ export function prepareJ3FollowupRuntimeHandoff(planJson:string,planSha256:strin
     !hex(plan.executionHead,40)||!hex(plan.reviewedHead,40)||!time(now)||!time(plan.issuedAt)||!time(plan.expiresAt)||
     plan.issuedAt>now||now>=plan.expiresAt||plan.expiresAt-plan.issuedAt>1800000||
     canonicalJson(plan.resources)!==canonicalJson(j3FollowupRuntimeProfile))throw Error(planInvalid);
+  const {approvalId,executionHead,reviewedHead,issuedAt,expiresAt}=plan;
+  return Object.freeze({approvalId,executionHead,reviewedHead,issuedAt,expiresAt});
+}
+
+export function verifyJ3RuntimeSources(reviewedHead:string,sources:ReviewedSources){
+  const reviewed=verifyJ3FollowupCandidate(sources.direct,sources.historical,sources.sql);
+  const dynamic=verifyJ3FollowupDynamicInputs(sources.dynamic);
+  if(reviewedHead!==reviewed.sourceHead||reviewedHead!==dynamic.sourceHead)throw Error('J3_RUNTIME_PLAN_INVALID');
+  return reviewed;
+}
+
+/** Real-target serialization only. The execution launcher hash comes from a separate checkout check. */
+export function prepareJ3FollowupRuntimeHandoff(planJson:string,planSha256:string,observed:unknown,sources:ReviewedSources,now:number,executionLauncherSha256?:string){
+  const plan=readJ3FollowupRuntimePlan(planJson,planSha256,now),evidenceInvalid='J3_RUNTIME_EVIDENCE_INVALID';
+  if(executionLauncherSha256!==undefined&&!hex(executionLauncherSha256,64))throw Error('J3_RUNTIME_PLAN_INVALID');
 
   // A future protected adapter must supply these observations from one owned attempt.
   // A matching shape here is not evidence of any external effect or durable approval.
@@ -57,12 +77,12 @@ export function prepareJ3FollowupRuntimeHandoff(planJson:string,planSha256:strin
     evidence.scram!==true||evidence.rolesRevoked!==true||
     canonicalJson(evidence.endpoints)!==canonicalJson([{containerId:evidence.containerId,host:evidence.host}]))throw Error(evidenceInvalid);
 
-  const reviewed=verifyJ3FollowupCandidate(sources.direct,sources.historical,sources.sql);
-  const dynamic=verifyJ3FollowupDynamicInputs(sources.dynamic);
-  if(plan.reviewedHead!==reviewed.sourceHead||plan.reviewedHead!==dynamic.sourceHead)throw Error(planInvalid);
+  const reviewed=verifyJ3RuntimeSources(plan.reviewedHead,sources);
   verifyCurrentSchemaLedger(sources.historical,evidence.ledger);
   const migrations=readCurrentSchemaManifest(sources.historical).map(({id,path,sha256:checksum})=>({id,path,checksum}));
-  const sourceFiles=sources.direct.map(({path,bytes})=>({path,sha256:contentHash(bytes)}));
+  const sourceFiles=sources.direct.map(({path,bytes})=>({
+    path,sha256:(path==='scripts/qa-ix01-current-journey.ts'?executionLauncherSha256:undefined)??contentHash(bytes),
+  }));
   const {workspace,database,artifactRoot,uid}=j3FollowupRuntimeProfile;
   const issuedAt=new Date(now).toISOString(),expiresAt=new Date(Math.min(now+90000,evidence.expiresAt)).toISOString();
   const ownerMarkerJson=canonicalJson({

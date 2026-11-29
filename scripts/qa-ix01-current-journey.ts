@@ -42,6 +42,8 @@ export function currentLocalTimeoutOptions(timeout:number){
 type SourceFact={path:string;sha256:string};
 export interface CurrentPlan{schemaVersion:1;purpose:'IX01_CURRENT_TC01';profile:string;sourceHead:string;issuedAt:number;expiresAt:number;gitHash:string;dockerHash:string;sourceFiles:SourceFact[]}
 export interface CurrentAuthorization{readonly plan:CurrentPlan;readonly planHash:string;readonly approvalHash:string;readonly approvalId:string}
+type RuntimePlan=Readonly<Pick<CurrentPlan,'sourceHead'|'expiresAt'|'gitHash'|'dockerHash'>&{sourceFiles:readonly Readonly<SourceFact>[]}>;
+type RuntimeProfile={readonly [K in keyof typeof currentProfile]:typeof currentProfile[K] extends string?string:number};
 export interface CurrentInput{planRaw:string;planHash:string;approvalRaw:string;approvalHash:string}
 type SqlInput={id:string;path:string;bytes:Uint8Array};
 interface Prepared{historical:Uint8Array;sql:SqlInput[]}
@@ -305,14 +307,14 @@ export async function runCurrentJourney(input:CurrentInput,ports:CurrentPorts):P
  }
 }
 
-const gitEnv={
- PATH:'/opt/node-v24.22.1-linux-x64/bin:/usr/bin:/bin',LANG:'C.UTF-8',LC_ALL:'C.UTF-8',HOME:f.receipt,
+const executionEnv=(receipt:string)=>({
+ PATH:'/opt/node-v24.22.1-linux-x64/bin:/usr/bin:/bin',LANG:'C.UTF-8',LC_ALL:'C.UTF-8',HOME:receipt,
  GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_SYSTEM:'/dev/null',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_COUNT:'0',
  GIT_OPTIONAL_LOCKS:'0',GIT_NO_REPLACE_OBJECTS:'1',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0',GIT_ATTR_NOSYSTEM:'1',GIT_PAGER:'cat',
-};
+});
+const gitEnv=executionEnv(f.receipt);
 const planPath=f.receipt+'-plan.json',approvalPath=f.receipt+'-approval.json';
 const intentPath=f.receipt+'/intent.json',handoffPath=f.receipt+'/handoff.json',childResultPath=f.receipt+'/child-result.json';
-const configPath=f.receipt+'/docker-config';
 type FileFact={dev:number;ino:number;uid:number;mode:number;size:number;mtimeMs:number;ctimeMs:number};
 const unchangedFile=(a:FileFact,b:FileFact)=>a.dev===b.dev&&a.ino===b.ino&&a.uid===b.uid&&a.mode===b.mode&&a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
 function plainFile(path:string,uid:number,max:number,mode?:number):Buffer{
@@ -333,24 +335,24 @@ function syncDirectory(path:string){
  const fd=openSync(path,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
  try{fsyncSync(fd);}finally{closeSync(fd);}
 }
-function createExclusive(path:string,raw:string,check:()=>void){
+function createExclusive(path:string,raw:string,check:()=>void,uid:number=f.uid){
  check();const fd=openSync(path,'wx',0o600);
  try{writeFileSync(fd,raw,'utf8');fsyncSync(fd);}finally{closeSync(fd);}
  check();syncDirectory(path.slice(0,path.lastIndexOf('/')));
- if(plainFile(path,f.uid,65536,0o600).toString('utf8')!==raw)fail('IX01_CURRENT_DURABILITY');
+ if(plainFile(path,uid,65536,0o600).toString('utf8')!==raw)fail('IX01_CURRENT_DURABILITY');
 }
 function missing(path:string){
  try{lstatSync(path);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
  fail('IX01_CURRENT_RESOURCE_EXISTS');
 }
-function directoryPins(){
+function directoryPins(uid:number){
  const pins=new Map<string,{dev:number;ino:number;uid:number;mode:number}>();
  const pin=(path:string,privateLeaf=false)=>{
   let cursor='';
   for(const segment of path.split('/').filter(Boolean)){
    cursor+='/'+segment;const s=lstatSync(cursor);
-   if(!s.isDirectory()||!([0,f.uid] as number[]).includes(s.uid)||((s.mode&0o022)!==0&&!(cursor==='/tmp'&&s.uid===0&&(s.mode&0o7777)===0o1777))
-    ||cursor===path&&privateLeaf&&(s.uid!==f.uid||(s.mode&0o777)!==0o700))fail('IX01_CURRENT_DIRECTORY');
+   if(!s.isDirectory()||![0,uid].includes(s.uid)||((s.mode&0o022)!==0&&!(cursor==='/tmp'&&s.uid===0&&(s.mode&0o7777)===0o1777))
+    ||cursor===path&&privateLeaf&&(s.uid!==uid||(s.mode&0o777)!==0o700))fail('IX01_CURRENT_DIRECTORY');
    const prior=pins.get(cursor);
    if(prior&&(prior.dev!==s.dev||prior.ino!==s.ino||prior.uid!==s.uid||prior.mode!==s.mode))fail('IX01_CURRENT_DIRECTORY_CHANGED');
    pins.set(cursor,{dev:s.dev,ino:s.ino,uid:s.uid,mode:s.mode});
@@ -368,15 +370,16 @@ function tooling(path:string,sha:string,max=160*1024*1024,mode?:number){
  return ()=>{if(!unchangedFile(pinned,lstatSync(path)))fail('IX01_CURRENT_TOOL_CHANGED');};
 }
 const childFlags=['--test','--test-isolation=none','--test-reporter=tap'];
-function verifiedHost(auth:CurrentAuthorization,child=false){
+function verifiedHost(plan:RuntimePlan,child=false,f:RuntimeProfile=currentProfile,checkApproval=()=>{}){
  if(process.platform!=='linux'||process.getuid?.()!==f.uid||process.cwd()!==f.source||realpathSync(f.source)!==f.source||process.execPath!==f.node||!same(process.execArgv,child?childFlags:[]))fail('IX01_CURRENT_HOST');
- const checkNode=tooling(f.node,f.nodeHash,160*1024*1024,0o755),checkGit=tooling(f.git,auth.plan.gitHash);
- const pins=directoryPins();pins.pin(f.source,true);pins.pin(f.source+'/.git');pins.pin(f.receipt.slice(0,f.receipt.lastIndexOf('/')));
+ const checkNode=tooling(f.node,f.nodeHash,160*1024*1024,0o755),checkGit=tooling(f.git,plan.gitHash);
+ const pins=directoryPins(f.uid);pins.pin(f.source,true);pins.pin(f.source+'/.git');pins.pin(f.receipt.slice(0,f.receipt.lastIndexOf('/')));
  const original=Date.now(),mono=performance.now();
  let last=original;
  const time=()=>last=Math.ceil(Math.max(last,Date.now(),original+performance.now()-mono));
- const fresh=()=>{if(time()>=auth.plan.expiresAt)fail('IX01_CURRENT_DEADLINE');pins.check();checkNode();checkGit();};
- const git=(args:string[],maxBuffer=65536)=>{fresh();const out=execFileSync(f.git,['--no-pager','--no-optional-locks','--no-replace-objects','-c','core.fsmonitor=false','-c','core.hooksPath=/dev/null','-c','core.attributesFile=/dev/null','-c','core.excludesFile=/dev/null','-c','core.untrackedCache=false',...args],{cwd:f.source,env:gitEnv,encoding:'utf8',...currentLocalTimeoutOptions(Math.min(10_000,auth.plan.expiresAt-time())),maxBuffer,stdio:['ignore','pipe','pipe']});fresh();return out.trim();};
+ const fresh=()=>{checkApproval();if(time()>=plan.expiresAt)fail('IX01_CURRENT_DEADLINE');pins.check();checkNode();checkGit();};
+ const gitBytes=(args:string[],maxBuffer=65536)=>{fresh();const out=execFileSync(f.git,['--no-pager','--no-optional-locks','--no-replace-objects','-c','core.fsmonitor=false','-c','core.hooksPath=/dev/null','-c','core.attributesFile=/dev/null','-c','core.excludesFile=/dev/null','-c','core.untrackedCache=false',...args],{cwd:f.source,env:executionEnv(f.receipt),...currentLocalTimeoutOptions(Math.min(10_000,plan.expiresAt-time())),maxBuffer,stdio:['ignore','pipe','pipe']});fresh();return out;};
+ const git=(args:string[],maxBuffer?:number)=>gitBytes(args,maxBuffer).toString('utf8').trim();
  function sources(){
   fresh();
   const config=plainFile(f.source+'/.git/config',f.uid,8192).toString('utf8');
@@ -384,21 +387,21 @@ function verifiedHost(auth:CurrentAuthorization,child=false){
   for(const name of ['objects/info/alternates','info/attributes','config.worktree'])missing(f.source+'/.git/'+name);
   const tracked=git(['ls-files','-v','-z'],2*1024*1024).split('\0');
   if(tracked.pop()!==''||!tracked.length||tracked.some(row=>!row.startsWith('H '))
-   ||git(['rev-parse','HEAD'])!==auth.plan.sourceHead||git(['status','--porcelain','--untracked-files=all','--ignore-submodules=none'])!=='')fail('IX01_CURRENT_SOURCE');
-  for(const row of auth.plan.sourceFiles){
+   ||git(['rev-parse','HEAD'])!==plan.sourceHead||git(['status','--porcelain','--untracked-files=all','--ignore-submodules=none'])!=='')fail('IX01_CURRENT_SOURCE');
+  for(const row of plan.sourceFiles){
    if(contentHash(plainFile(f.source+'/'+row.path,f.uid,4*1024*1024))!==row.sha256)fail('IX01_CURRENT_SOURCE');
   }
   fresh();
  }
- return {pins,time,fresh,sources};
+ return {pins,time,fresh,sources,gitBytes};
 }
 const intentFor=(auth:CurrentAuthorization)=>canonicalJson({schemaVersion:1,purpose:'IX01_CURRENT_TC01_INTENT',profile:f.owner,approvalId:auth.approvalId,planHash:auth.planHash,approvalHash:auth.approvalHash,sourceHead:auth.plan.sourceHead});
 function fileInput(planHash:string,approvalHash:string):CurrentInput{
  if(!hex(planHash,64)||!hex(approvalHash,64)||process.platform!=='linux'||process.getuid?.()!==f.uid)fail('IX01_CURRENT_APPROVAL_REQUIRED');
  return {planHash,approvalHash,planRaw:plainFile(planPath,f.uid,32768,0o600).toString('utf8'),approvalRaw:plainFile(approvalPath,f.uid,32768,0o600).toString('utf8')};
 }
-function checkedRawFile(path:string,auth:CurrentAuthorization):Buffer{
- const fact=auth.plan.sourceFiles.find(row=>row.path===path);
+function checkedRawFile(path:string,plan:RuntimePlan,f:RuntimeProfile=currentProfile):Buffer{
+ const fact=plan.sourceFiles.find(row=>row.path===path);
  if(!fact)return fail('IX01_CURRENT_SOURCE');
  const bytes=plainFile(f.source+'/'+path,f.uid,4*1024*1024);
  if(contentHash(bytes)!==fact.sha256)fail('IX01_CURRENT_SOURCE');
@@ -482,8 +485,6 @@ export function currentCreatedUnallocatedNone(value:Record<string,unknown>):bool
   &&zeros.every(key=>endpoint[key]===0)&&nulls.every(key=>endpoint[key]===null);
 }
 const facts=(value:string):Record<string,any>=>{const obj=parseWireJson(value);if(!obj||typeof obj!=='object'||Array.isArray(obj))return fail('IX01_CURRENT_OBSERVATION');return obj as Record<string,any>;};
-const labels=(auth:CurrentAuthorization)=>({'anvil.owner':f.owner,'anvil.instance':auth.plan.sourceHead.slice(0,32),'anvil.plan':auth.planHash});
-const labelArgs=(auth:CurrentAuthorization)=>Object.entries(labels(auth)).flatMap(([k,v])=>['--label',k+'='+v]);
 const same=(a:unknown,b:unknown)=>canonicalJson(a)===canonicalJson(b);
 const containerFormat='{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},"user":{{json .Config.User}},"labels":{{json .Config.Labels}},"running":{{json .State.Running}},"host":{{json .HostConfig}},"mounts":{{json .Mounts}},"networks":{{json .NetworkSettings.Networks}},"ports":{{json .NetworkSettings.Ports}}}';
 const networkFormat='{"id":{{json .Id}},"name":{{json .Name}},"driver":{{json .Driver}},"internal":{{json .Internal}},"labels":{{json .Labels}},"containers":{{json .Containers}}}';
@@ -588,12 +589,23 @@ export function readCurrentAttachedHost(scope:CurrentAttachedScope,ports:{networ
 }
 
 function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
- const host=verifiedHost(auth),checkDocker=tooling(f.docker,auth.plan.dockerHash);
+ const runtime=protectedRuntime(currentProfile,auth.plan,auth.planHash,intentFor(auth));
+ return {...runtime.ports,...runtime.tc01ChildPorts(input)};
+}
+
+// Private: only the TC01 entry and the fixed J3 admission path select profiles.
+function protectedRuntime(f:RuntimeProfile,plan:RuntimePlan,planHash:string,intent:string,checkApproval?:()=>void){
+ const host=verifiedHost(plan,false,f,checkApproval),checkDocker=tooling(f.docker,plan.dockerHash);
+ const gitEnv=executionEnv(f.receipt),intentPath=f.receipt+'/intent.json',configPath=f.receipt+'/docker-config';
+ const file=(path:string)=>checkedRawFile(path,plan,f);
+ const write=(path:string,raw:string,check:()=>void)=>createExclusive(path,raw,check,f.uid);
+ const labels={'anvil.owner':f.owner,'anvil.instance':plan.sourceHead.slice(0,32),'anvil.plan':planHash};
+ const labelArgs=Object.entries(labels).flatMap(([k,v])=>['--label',k+'='+v]);
  const checkNpm=tooling(f.npm,f.npmHash,54,0o755),checkNpmPackage=tooling(f.npmPackage,f.npmPackageHash,6597,0o644);
  host.pins.pin('/tmp');host.pins.pin(realpathSync('/var/run'));
  const sock=realpathSync('/var/run/docker.sock'),socket=lstatSync(sock);
  if(sock!=='/run/docker.sock'&&sock!=='/var/run/docker.sock'||!socket.isSocket()||socket.uid!==0||(socket.mode&0o002)!==0)fail('IX01_CURRENT_DOCKER_SOCKET');
- let pgUntil=auth.plan.expiresAt,legacy:LegacyR9|undefined,claimed=false,containerId='',networkId='',attached=false;
+ let pgUntil=plan.expiresAt,legacy:LegacyR9|undefined,claimed=false,containerId='',networkId='',attached=false;
  let passwords:{bootstrap:string;app:string;migrator:string}|undefined;
  let expected:readonly SchemaMigrationBaseline[]=[],systemHash='';
  const installed:string[]=[];
@@ -601,9 +613,9 @@ function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
   host.fresh();checkDocker();
   if(host.time()>=pgUntil)fail('IX01_CURRENT_PG_DEADLINE');
   const live=lstatSync(sock);if(!live.isSocket()||live.dev!==socket.dev||live.ino!==socket.ino||live.uid!==socket.uid||live.mode!==socket.mode||realpathSync('/var/run/docker.sock')!==sock)fail('IX01_CURRENT_DOCKER_SOCKET');
-  if(claimed&&plainFile(intentPath,f.uid,4096,0o600).toString('utf8')!==intentFor(auth))fail('IX01_CURRENT_INTENT');
+  if(claimed&&plainFile(intentPath,f.uid,4096,0o600).toString('utf8')!==intent)fail('IX01_CURRENT_INTENT');
  };
- const duration=(cap:number)=>Math.min(cap,pgUntil-host.time(),auth.plan.expiresAt-host.time());
+ const duration=(cap:number)=>Math.min(cap,pgUntil-host.time(),plan.expiresAt-host.time());
  function run(file:string,args:string[],input?:string|Uint8Array,cap=10_000,extra?:Record<string,string>,restrictNpmCreation=false){
   assertCurrent();
   const invoke=()=>execFileSync(file,args,{cwd:f.source,env:{...gitEnv,...extra},input,encoding:'utf8',maxBuffer:65536,...currentLocalTimeoutOptions(duration(cap)),stdio:['pipe','pipe','pipe']});
@@ -621,7 +633,7 @@ function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
  const inspect=()=>{
   if(!hex(containerId,64))return fail('IX01_CURRENT_CONTAINER_ID');
   const v=facts(docker(['container','inspect','--format',containerFormat,containerId]));
-  return verifyContainerObservation(v,{containerId,containerName:f.container,image:f.image,labels:labels(auth)});
+  return verifyContainerObservation(v,{containerId,containerName:f.container,image:f.image,labels});
  };
  const noNetwork=(v:Record<string,any>)=>v.networks===null||exact(v.networks,[]);
  const none=(v:Record<string,any>)=>{
@@ -633,11 +645,11 @@ function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
  function readNetwork(){
   if(!hex(networkId,64))return fail('IX01_CURRENT_NETWORK');
   const v=facts(docker(['network','inspect','--format',networkFormat,networkId]));
-  return verifyNetworkObservation(v,{networkId,networkName:f.network,labels:labels(auth)});
+  return verifyNetworkObservation(v,{networkId,networkName:f.network,labels});
  }
  const emptyEndpoints=(v:unknown)=>v===null||exact(v,[]);
  function attachedHost(){
-  return readCurrentAttachedHost({containerId,networkId,containerName:f.container,networkName:f.network,image:f.image,labels:labels(auth)},
+  return readCurrentAttachedHost({containerId,networkId,containerName:f.container,networkName:f.network,image:f.image,labels},
    {network:()=>docker(['network','inspect','--format',networkFormat,networkId]),container:()=>docker(['container','inspect','--format',containerFormat,containerId])});
  }
  const sql=(user:string,raw:string|Uint8Array,cap=30_000,row?:SchemaMigrationBaseline)=>{
@@ -653,17 +665,19 @@ function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
   if(!hex(v.systemHash,64)||systemHash&&v.systemHash!==systemHash)fail('IX01_CURRENT_ROLE');
   systemHash=v.systemHash;return v;
  };
- return {
+ const ports:Omit<CurrentPorts,'child'|'cleanup'|'record'|'preflight'|'claim'>&{
+  preflight():ReturnType<CurrentPorts['preflight']>;
+  claim():ReturnType<CurrentPorts['claim']>;
+ }={
   now:host.time,assertCurrent,
   async preflight(){
    host.sources();
    missing(f.source+'/.npmrc');missing(f.source+'/node_modules');missing(f.artifact);
-   const historical=checkedRawFile(f.manifest,auth);
+   const historical=file(f.manifest);
    expected=readCurrentSchemaManifest(historical);
    const inputs=expected.map(row=>({id:row.id,path:row.path,bytes:plainFile(f.source+'/'+row.path,f.uid,row.bytes)}));
    verifyCurrentSchemaSources(historical,inputs);
-   const r9=auth.plan.sourceFiles.find(row=>row.path===f.legacy)!;
-   const source=currentLegacyModuleSource(checkedRawFile(f.legacy,auth),r9.sha256);
+   const source=currentLegacyModuleSource(file(f.legacy),f.legacyHash);
    legacy=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64')) as LegacyR9;
    return {historical,sql:inputs};
   },
@@ -671,7 +685,7 @@ function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
    assertCurrent();
    try{mkdirSync(f.receipt,{mode:0o700});}catch(error){if((error as NodeJS.ErrnoException).code==='EEXIST')return 'DUPLICATE';throw error;}
    host.pins.pin(f.receipt,true);assertCurrent();syncDirectory(f.receipt.slice(0,f.receipt.lastIndexOf('/')));
-   createExclusive(intentPath,intentFor(auth),assertCurrent);
+   write(intentPath,intent,assertCurrent);
    claimed=true;
    return 'CLAIMED';
   },
@@ -679,10 +693,10 @@ function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
    const opts=['--userconfig='+f.receipt+'/npm-user.conf','--globalconfig='+f.receipt+'/npm-global.conf','--cache='+f.receipt+'/npm-cache','--registry=https://registry.npmjs.org/'];
    runCurrentRuntimeSteps({
     DIRECTORIES(){for(const path of [configPath,f.receipt+'/npm-cache']){assertCurrent();mkdirSync(path,{mode:0o700});host.pins.pin(path,true);}},
-    CONFIG(){for(const path of [f.receipt+'/npm-user.conf',f.receipt+'/npm-global.conf'])createExclusive(path,'',assertCurrent);},
+     CONFIG(){for(const path of [f.receipt+'/npm-user.conf',f.receipt+'/npm-global.conf'])write(path,'',assertCurrent);},
     TOOLS(){checkNpm();checkNpmPackage();},
     LOCK(){
-   const lock=facts(checkedRawFile('package-lock.json',auth).toString('utf8'));
+    const lock=facts(file('package-lock.json').toString('utf8'));
    if(lock.lockfileVersion!==3||!lock.packages||Object.entries(lock.packages).some(([key,row]:[string,any])=>key!==''&&(!row||row.link===true||typeof row.resolved!=='string'||!row.resolved.startsWith('https://registry.npmjs.org/')||!/^sha(?:256|384|512)-[A-Za-z0-9+/=]+$/.test(row.integrity))))fail('IX01_CURRENT_NPM_LOCK');
     },
     VERSION(){if(run(f.node,[f.npm,'--version',...opts]).trim()!==f.npmVersion)fail('IX01_CURRENT_NPM_VERSION');},
@@ -703,10 +717,10 @@ function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
      ||docker(['network','ls','--filter','name=^'+f.network+'$','--format','{{.ID}}']).trim())fail('IX01_CURRENT_RESOURCE_EXISTS');
     },
     CREATE(){
-   pgUntil=Math.min(auth.plan.expiresAt,host.time()+pgBound);
+    pgUntil=Math.min(plan.expiresAt,host.time()+pgBound);
    passwords={bootstrap:randomBytes(32).toString('hex'),app:randomBytes(32).toString('hex'),migrator:randomBytes(32).toString('hex')};
    containerId=docker(['create','--pull','never','--name',f.container,'--network','none','--user','999:999','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--log-driver','none','--pids-limit','64','--memory','512m','--cpus','1',
-    ...Object.entries(tmpfs).flatMap(([k,v])=>['--tmpfs',k+':'+v]),...labelArgs(auth),'--env','POSTGRES_USER='+bootstrap,'--env','POSTGRES_DB='+f.database,'--env','POSTGRES_PASSWORD','--env','POSTGRES_HOST_AUTH_METHOD=scram-sha-256','--env','POSTGRES_INITDB_ARGS=--auth-local=trust --auth-host=scram-sha-256',f.image,'postgres','-c','listen_addresses=*','-c','log_statement=none','-c','log_min_error_statement=fatal'],undefined,10_000,{POSTGRES_PASSWORD:passwords.bootstrap}).trim();
+     ...Object.entries(tmpfs).flatMap(([k,v])=>['--tmpfs',k+':'+v]),...labelArgs,'--env','POSTGRES_USER='+bootstrap,'--env','POSTGRES_DB='+f.database,'--env','POSTGRES_PASSWORD','--env','POSTGRES_HOST_AUTH_METHOD=scram-sha-256','--env','POSTGRES_INITDB_ARGS=--auth-local=trust --auth-host=scram-sha-256',f.image,'postgres','-c','listen_addresses=*','-c','log_statement=none','-c','log_min_error_statement=fatal'],undefined,10_000,{POSTGRES_PASSWORD:passwords.bootstrap}).trim();
     },
     CREATE_INSPECT(){const created=inspect();if(created.running||!noNetwork(created)&&!none(created)&&!currentCreatedUnallocatedNone(created))fail('IX01_CURRENT_CONTAINER_OWNER');},
     START(){if(docker(['start',containerId]).trim()!==containerId)fail('IX01_CURRENT_CONTAINER_START');},
@@ -762,7 +776,7 @@ function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
    let noneId='',ip='';
    runCurrentNetworkSteps({
     PRECHECK(){if(id!==containerId)fail('IX01_CURRENT_CONTAINER_ID');onlyNone();},
-    CREATE(){networkId=docker(['network','create','--internal','--driver','bridge',...labelArgs(auth),f.network]).trim();},
+     CREATE(){networkId=docker(['network','create','--internal','--driver','bridge',...labelArgs,f.network]).trim();},
     CREATE_VERIFY(){if(networkId===containerId||!emptyEndpoints(readNetwork().containers))fail('IX01_CURRENT_NETWORK');},
     NONE_VERIFY(){
      const v=onlyNone();noneId=v.networks.none.NetworkID;
@@ -777,6 +791,10 @@ function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
    });
    return {containerId,networkId,host:ip,expiresAt:pgUntil};
   },
+ };
+ function tc01ChildPorts(input:CurrentInput):Pick<CurrentPorts,'child'|'cleanup'|'record'>{
+  const handoffPath=f.receipt+'/handoff.json',childResultPath=f.receipt+'/child-result.json';
+  return {
   async child(handoff){
    let raw='',digest='';
    let child:ReturnType<typeof spawnSync>;
@@ -818,8 +836,123 @@ function actualPorts(input:CurrentInput,auth:CurrentAuthorization):CurrentPorts{
       ||docker(['network','ls','--no-trunc','--filter','id='+networkId,'--format','{{.ID}}']).trim())fail('IX01_CURRENT_RESOURCE_REMAINS');
    // 승인·인계·결과와 격리 원문 경로는 별도 감사에 남긴다.
   },
-  async record(result){if(claimed)createExclusive(f.receipt+'/result.json',canonicalJson(result),()=>host.pins.check());},
+   async record(result){if(claimed)createExclusive(f.receipt+'/result.json',canonicalJson(result),()=>host.pins.check());},
+  };
+ }
+ return {
+  ports,tc01ChildPorts,file,verifySources:host.sources,
+  reviewedLauncher(head:string){return host.gitBytes(['cat-file','blob',`${head}:${f.launcher}`]);},
+  readSecuredLedger(hostname:string){
+   if(!attached||attachedHost()!==hostname)stoppedStep('NETWORK','ATTACHED_VERIFY_IP_MATCH');
+   roles('REVOKED');
+   const ledger=parseWireJson(sql(bootstrap,ledgerSql,10_000).trim());
+   if(attachedHost()!==hostname)stoppedStep('NETWORK','ATTACHED_VERIFY_IP_MATCH');
+   return ledger;
+  },
+  ownedCandidates(){return {containerId:hex(containerId,64)?containerId:null,networkId:hex(networkId,64)?networkId:null};},
+  recordRetained(result:unknown){if(claimed)write(f.receipt+'/result.json',canonicalJson(result),host.pins.check);},
  };
+}
+
+// The provider must independently authenticate the run and bind the exact plan digest,
+// source closure and tool digests to it. consume() must durably claim that approval
+// in the protected ledger; the workspace user's receipt below is only evidence.
+interface ProtectedJ3Approval {
+ readonly approvalHash:string;
+ readonly gitHash:string;
+ readonly dockerHash:string;
+ readonly sourceFiles:RuntimePlan['sourceFiles'];
+ assertCurrent():void;
+ consume():void;
+ assertConsumed():void;
+}
+function openProtectedJ3Approval(_approvalId:string,_planHash:string):ProtectedJ3Approval{
+ return fail('IX01_J3_PROTECTED_APPROVAL_UNAVAILABLE');
+}
+
+/** Guarded production preparation through exact container/network observation. No child launch. */
+export async function prepareProtectedJ3Runtime(planJson:string,planHash:string){
+ const j3=await import('./qa-ix01-j3-followup-runtime.ts');
+ const plan=j3.readJ3FollowupRuntimePlan(planJson,planHash,Date.now());
+ const approval=openProtectedJ3Approval(plan.approvalId,planHash);
+ approval.assertCurrent();
+ const profile=j3.j3FollowupRuntimeProfile;
+ const {workspace,receipt,artifactRoot,container,network,database,owner,uid}=profile;
+ const runtimeProfile=Object.freeze({...currentProfile,source:workspace,receipt,artifact:artifactRoot.slice(0,-'/artifacts'.length),
+  container,network,database,owner,uid,child:j3.j3ReviewedPaths[0]!});
+ const intent=canonicalJson({schemaVersion:1,purpose:'IX01_J3_FOLLOWUP_INTENT',profile:owner,
+  approvalId:plan.approvalId,approvalHash:approval.approvalHash,planHash,sourceHead:plan.executionHead});
+ const {gitHash,dockerHash}=approval;
+ const sourceFiles=Object.freeze(approval.sourceFiles.map(({path,sha256})=>{
+  if(!hex(sha256,64)||!/^[\p{L}\p{N}_./-]+$/u.test(path)||path.split('/').some(part=>!part||part.startsWith('.')))fail('IX01_J3_PROTECTED_SOURCES');
+  return Object.freeze({path,sha256});
+ }));
+ if(new Set(sourceFiles.map(row=>row.path)).size!==sourceFiles.length||!hex(gitHash,64)||!hex(dockerHash,64)||!hex(approval.approvalHash,64))fail('IX01_J3_PROTECTED_APPROVAL_INVALID');
+ const runtimePlan=Object.freeze({sourceHead:plan.executionHead,expiresAt:plan.expiresAt,gitHash,dockerHash,sourceFiles});
+ let consuming=false;
+ let runtime:ReturnType<typeof protectedRuntime>|undefined;
+ let stage:Stage='PREFLIGHT',schema:CurrentSchemaInstallationResult|null=null;
+ let ddlFailure:Readonly<CurrentDdlDiagnostic>|null=null;
+ try{
+  const bound=runtime=protectedRuntime(runtimeProfile,runtimePlan,planHash,intent,()=>{
+   approval.assertCurrent();
+   if(consuming)approval.assertConsumed();
+  });
+  const {ports}=bound;
+  const preflight=await ports.preflight();
+  const direct=j3.j3ReviewedPaths.map(path=>({path,bytes:path===runtimeProfile.launcher?
+   bound.reviewedLauncher(plan.reviewedHead):bound.file(path)}));
+  const dynamic={
+   legacy:{path:runtimeProfile.legacy,bytes:bound.file(runtimeProfile.legacy)},
+   packageJson:{path:'package.json',bytes:bound.file('package.json')},
+   lock:{path:'package-lock.json',bytes:bound.file('package-lock.json')},
+  };
+  const sources={...preflight,direct,dynamic};
+  j3.verifyJ3RuntimeSources(plan.reviewedHead,sources);
+  const executionLauncherSha256=contentHash(bound.file(runtimeProfile.launcher));
+  ports.assertCurrent();
+  stage='CLAIM';
+  approval.consume();
+  consuming=true;
+  ports.assertCurrent();
+  if(await ports.claim()!=='CLAIMED')fail('IX01_J3_RECEIPT_EXISTS');
+  stage='RUNTIME';await ports.prepareRuntime();
+  stage='START';const containerId=await ports.start();
+  stage='INSTALL';
+  schema=await installCurrentSchema(preflight.historical,preflight.sql,{
+   ...ports.schema,
+   async install(raw,row){
+    try{return await ports.schema.install(raw,row);}catch(error){
+     const failure=currentDdlFailure(error);
+     if(!failure)throw error;
+     ddlFailure=failure.diagnostic;
+     return 'DDL_REJECTED';
+    }
+   },
+  });
+  if(schema.status!=='VERIFIED')fail('IX01_CURRENT_INSTALL_STOPPED');
+  stage='SECURE';await ports.secure();
+  stage='NETWORK';
+  const isolation=await ports.connect(containerId);
+  bound.verifySources();
+  missing(runtimeProfile.artifact);
+  const {networkId}=isolation,ledger=bound.readSecuredLedger(isolation.host);
+  ports.assertCurrent();
+  const packet=j3.prepareJ3FollowupRuntimeHandoff(planJson,planHash,{
+   ...isolation,planSha256:planHash,containerName:container,networkName:network,owner,
+   internal:true,driver:'bridge',endpoints:[{containerId,host:isolation.host}],scram:true,rolesRevoked:true,ledger,
+  },sources,ports.now(),executionLauncherSha256);
+  stage='RECORD';bound.recordRetained({status:'PREPARED_RETAINED',planHash,containerId,networkId,childPlanSha256:packet.childPlanSha256});
+  return {status:'PREPARED_RETAINED' as const,packet};
+ }catch(error){
+  const code=schema?.status==='STOPPED'?schema.reason:
+   stage==='RUNTIME'||stage==='START'||stage==='NETWORK'?stepFailureCode(stage,error):'STOPPED_'+stage;
+  const result={status:stage==='PREFLIGHT'?'REJECTED' as const:'UNKNOWN' as const,stage,code,planHash,
+   ...(runtime?.ownedCandidates()??{containerId:null,networkId:null}),evidence:'RETAINED_WHEN_CREATED' as const,
+   ...(stage==='INSTALL'&&code==='DDL_REJECTED'&&ddlFailure?{ddlFailure}:{})};
+  if(stage!=='RECORD')try{runtime?.recordRetained(result);}catch{/* Retain resources even if recording is uncertain. */}
+  return result;
+ }
 }
 
 export function verifyCurrentChildEnvironment(env:NodeJS.ProcessEnv):void{
@@ -836,9 +969,9 @@ export function openCurrentChild(){
  verifyCurrentChildEnvironment(env);
  const {ANVIL_IX01_CURRENT_PLAN_SHA256:planHash,ANVIL_IX01_CURRENT_APPROVAL_SHA256:approvalHash,ANVIL_IX01_CURRENT_HANDOFF_SHA256:digest,ANVIL_IX01_CURRENT_APP_PASSWORD:appPassword,ANVIL_IX01_CURRENT_MIGRATOR_PASSWORD:migratorPassword}=env;
  if(!hex(planHash,64)||!hex(approvalHash,64)||!hex(digest,64)||!hex(appPassword,64)||!hex(migratorPassword,64)||appPassword===migratorPassword)return fail('IX01_CURRENT_CHILD_ENV');
- const input=fileInput(planHash,approvalHash),auth=readCurrentAuthorization(input,Date.now()),host=verifiedHost(auth,true);
+ const input=fileInput(planHash,approvalHash),auth=readCurrentAuthorization(input,Date.now()),host=verifiedHost(auth.plan,true);
  host.pins.pin(f.receipt,true);host.pins.pin(f.artifact,true);host.sources();
- const raw=plainFile(handoffPath,f.uid,4096,0o600).toString('utf8'),historical=checkedRawFile(f.manifest,auth),handoff=verifyCurrentHandoff(raw,digest,auth,historical,host.time());
+ const raw=plainFile(handoffPath,f.uid,4096,0o600).toString('utf8'),historical=checkedRawFile(f.manifest,auth.plan),handoff=verifyCurrentHandoff(raw,digest,auth,historical,host.time());
  const fresh=()=>{
   host.fresh();if(host.time()>=handoff.expiresAt||plainFile(intentPath,f.uid,4096,0o600).toString('utf8')!==intentFor(auth)
    ||plainFile(handoffPath,f.uid,4096,0o600).toString('utf8')!==raw||plainFile(f.artifact+'/owner.json',f.uid,4096,0o600).toString('utf8')!==raw)fail('IX01_CURRENT_CHILD_SCOPE');
@@ -848,7 +981,7 @@ export function openCurrentChild(){
  createExclusive(f.receipt+'/child-intent.json',canonicalJson({schemaVersion:1,purpose:'IX01_CURRENT_TC01_CHILD_INTENT',handoffHash:digest}),fresh);
  return {
   handoff,historical,appPassword,migratorPassword,fresh,
-  sourceBytes(path:string){fresh();return checkedRawFile(path,auth);},
+   sourceBytes(path:string){fresh();return checkedRawFile(path,auth.plan);},
   failure(stage:unknown){recordCurrentChildFailure(stage,digest,{fresh,write(raw){createExclusive(childResultPath,raw,fresh);}});},
   finish(){createExclusive(childResultPath,canonicalJson({schemaVersion:1,purpose:'IX01_CURRENT_TC01_CHILD_RESULT',handoffHash:digest,ledgerCount:130,status:'PASSED'}),fresh);},
  };

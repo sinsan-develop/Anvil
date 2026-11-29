@@ -42,6 +42,16 @@ function fixture(){
   return {plan,planJson,planSha256,evidence};
 }
 
+test('J3 production preparation rejects a valid packet without protected run authorization',async()=>{
+  const {prepareProtectedJ3Runtime}=await import('../../../scripts/qa-ix01-current-journey.ts');
+  const {plan}=fixture(),issuedAt=Date.now();
+  const current={...plan,issuedAt,expiresAt:issuedAt+1800000};
+  const planJson=canonicalJson(current),planSha256=contentHash(planJson);
+  await assert.rejects(prepareProtectedJ3Runtime(planJson,planSha256),/IX01_J3_PROTECTED_APPROVAL_UNAVAILABLE/);
+  const foreign=canonicalJson({...current,resources:{...profile,database:'anvil_v3_development'}});
+  await assert.rejects(prepareProtectedJ3Runtime(foreign,contentHash(foreign)),/J3_RUNTIME_PLAN_INVALID/);
+});
+
 test('J3 runtime serializes a real-target child packet without treating facts or approval IDs as execution authority',()=>{
   const {planJson,planSha256,evidence}=fixture();
   assert.deepEqual(j3FollowupRuntimeProfile,profile);
@@ -60,6 +70,18 @@ test('J3 runtime serializes a real-target child packet without treating facts or
   assert.equal(result.childPlanSha256,contentHash(result.childPlanJson));
   assert.deepEqual(result.argv,['--test','--test-reporter=tap',childPath]);
   assert.equal(result.executionAuthorized,false);assert.equal(result.liveVerified,false);
+});
+
+test('J3 child plan distinguishes the execution launcher from the independently reviewed blob',()=>{
+  const {planJson,planSha256,evidence}=fixture();
+  const launcher=direct.at(-1)!;
+  const executionHash=contentHash('execution launcher');
+  const packet=prepareJ3FollowupRuntimeHandoff(planJson,planSha256,evidence,{direct,historical,sql,dynamic},now,executionHash);
+  assert.deepEqual(JSON.parse(packet.childPlanJson).sourceFiles,
+    direct.map(({path,bytes})=>({path,sha256:path===launcher.path?executionHash:contentHash(bytes)})));
+  assert.throws(()=>prepareJ3FollowupRuntimeHandoff(planJson,planSha256,evidence,{
+    direct:[...direct.slice(0,-1),{...launcher,bytes:Buffer.from('execution launcher')}],historical,sql,dynamic,
+  },now,executionHash),/J3_FOLLOWUP_SOURCE_INVALID/);
 });
 
 test('J3 runtime rejects namespace collisions and unbound or uncertain ledger, roles and network facts',()=>{
