@@ -812,6 +812,37 @@ test('C# source: P3 references reuse retained pins and keep their handles out of
  assert.match(source,/leaf!="auth\.json"&&leaf!="db-app\.json"&&leaf!="bootstrap\.json"/);
 });
 
+test('C# source: P3 Node environment is made from the sealed reference pins; SSH gets no app inputs',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const lease=source.slice(source.indexOf('internal sealed class PathLease'),source.indexOf('internal sealed class ManifestEntry'));
+ assert.match(lease,/string ProtectedReferencePath\(string unixRelativePath\)[\s\S]*pathIndex\.TryGetValue\(expected,out pin\)&&protectedReferencePins\.Contains\(pin\)&&!pin\.Before\.Directory&&pin\.Before\.Path==expected[\s\S]*return pin\.Before\.Path;/);
+ const environment=lease.slice(lease.indexOf('internal byte[] BuildChildEnvironment('),lease.indexOf('internal SafeFileHandle[] DuplicateSelectedPins()'));
+ assert.match(environment,/RequirePinnedManifest\(\);\s*Require\(role=="NODE"\|\|role=="TUNNEL"\);/);
+ assert.match(environment,/new SortedDictionary<string,string>\(StringComparer\.OrdinalIgnoreCase\)/);
+ const node=environment.split('if(role=="NODE"){')[1]?.split('\n   }')[0]??'';
+ assert.deepEqual([...node.matchAll(/environment\.Add\("([^"]+)",([^\n;]+)\);/g)].map(match=>[match[1],match[2]]),[
+  ['ANVIL_AUTH_CONFIG','ProtectedReferencePath("auth.json")'],
+  ['ANVIL_DB_CONFIG','ProtectedReferencePath("db-app.json")'],
+  ['ANVIL_HOST','"127.0.0.1"'],
+  ['ANVIL_PORT','"3830"'],
+  ['ANVIL_TLS_CERT','ProtectedReferencePath("dev-tls-20261129/server.cert.pem")'],
+  ['ANVIL_TLS_KEY','ProtectedReferencePath("dev-tls-20261129/server.key.pem")'],
+ ]);
+ assert.equal((environment.match(/ANVIL_/g)??[]).length,6);
+ assert.doesNotMatch(environment,/GetEnvironmentVariable|NODE_OPTIONS|ANVIL_ORIGIN|ANVIL_ARTIFACT_ROOT|ANVIL_EXPORT_ROOT/);
+ assert.match(environment,/foreach\(var pair in environment\)block\.Append\(pair\.Key\)\.Append\('='[^;]+\.Append\('\\0'\);\s*block\.Append\('\\0'\);\s*return Encoding\.Unicode\.GetBytes\(block\.ToString\(\)\);/);
+});
+
+test('C# source: P3 CreateProcess receives a private Unicode block and frees it after the call and on failure',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const runtime=source.slice(source.indexOf('void StartFixedCore('),source.indexOf('internal bool ObserveExit()'));
+ assert.match(runtime,/byte\[\] environmentBytes=paths\.BuildChildEnvironment\(role\);/);
+ assert.match(runtime,/environment=Marshal\.AllocHGlobal\(environmentBytes\.Length\);\s*Marshal\.Copy\(environmentBytes,0,environment,environmentBytes\.Length\);/);
+ assert.match(runtime,/CreateProcessW\([^\n]+true,0x4u\|0x80000u\|0x8000000u\|0x400u,environment,/);
+ assert.match(runtime,/\}finally\{\s*if\(environment!=IntPtr\.Zero\)Marshal\.FreeHGlobal\(environment\);/);
+ assert.match(source,/static readonly bool ProductionAdapterConnected=false;/);
+});
+
 test('C# source: the host retains the original pair after partial start, unconfirmed exit, or failed close',()=>{
  const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
  const host=source.slice(source.indexOf('internal sealed class ProductionHostRun'),source.indexOf('struct QaSecurityAttributes'));

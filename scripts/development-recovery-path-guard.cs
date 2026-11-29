@@ -250,6 +250,32 @@ internal static class DevelopmentRecoveryPathGuard {
    Require(runtime==null);
    runtime=owner;
   }
+  string ProtectedReferencePath(string unixRelativePath){
+   string expected=Path.Combine(DataRoot,unixRelativePath.Replace('/','\\'));
+   Pin pin;
+   Require(pathIndex.TryGetValue(expected,out pin)&&protectedReferencePins.Contains(pin)&&!pin.Before.Directory&&pin.Before.Path==expected);
+   return pin.Before.Path;
+  }
+  internal byte[] BuildChildEnvironment(string role){
+   RequirePinnedManifest();
+   Require(role=="NODE"||role=="TUNNEL");
+   var environment=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+   environment.Add("SystemRoot",@"C:\Windows");
+   environment.Add("WINDIR",@"C:\Windows");
+   if(role=="NODE"){
+    environment.Add("ANVIL_AUTH_CONFIG",ProtectedReferencePath("auth.json"));
+    environment.Add("ANVIL_DB_CONFIG",ProtectedReferencePath("db-app.json"));
+    environment.Add("ANVIL_HOST","127.0.0.1");
+    environment.Add("ANVIL_PORT","3830");
+    environment.Add("ANVIL_TLS_CERT",ProtectedReferencePath("dev-tls-20261129/server.cert.pem"));
+    environment.Add("ANVIL_TLS_KEY",ProtectedReferencePath("dev-tls-20261129/server.key.pem"));
+   }
+   // Win32 uses ordered UTF-16 name=value entries and a second NUL after the last entry.
+   var block=new StringBuilder();
+   foreach(var pair in environment)block.Append(pair.Key).Append('=').Append(pair.Value).Append('\0');
+   block.Append('\0');
+   return Encoding.Unicode.GetBytes(block.ToString());
+  }
   internal SafeFileHandle[] DuplicateSelectedPins(){
    Check();var copies=new List<SafeFileHandle>();
    // The existing child list is source-only. Protected reference delivery needs its own approved role binding.
@@ -1330,8 +1356,9 @@ internal static class DevelopmentRecoveryPathGuard {
    string imageHash=role=="NODE"?"9a4eb5f1c29c6a2e93852ead46b999e284a6a5ca8bab4d4e241d587d025a52de":"98d447730047f5df91373e852d057928a921c3d1e89938700ab656ba84b19dc8";
    PinImage(image,imageHash);Check();
    string arguments=role=="NODE"?"\""+DataRoot+@"\n4-recovery-01\artifacts\scripts\development-recovery-entry.ts"+"\"":"-N -L 127.0.0.1:5546:127.0.0.1:5546 -o ExitOnForwardFailure=yes -o BatchMode=yes -o ControlMaster=no -o ControlPath=none WSL-server";
+   byte[] environmentBytes=paths.BuildChildEnvironment(role);
    SafeFileHandle[] copies=paths.DuplicateSelectedPins();var imageCopies=new List<SafeFileHandle>();
-   IntPtr list=IntPtr.Zero,jobValue=IntPtr.Zero,handleValue=IntPtr.Zero;bool initialized=false;
+   IntPtr list=IntPtr.Zero,jobValue=IntPtr.Zero,handleValue=IntPtr.Zero,environment=IntPtr.Zero;bool initialized=false;
    ProcessInformation created=null;bool retained=false;
    try{
     foreach(var pin in imagePins){SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),pin,GetCurrentProcess(),out copy,0,true,2));imageCopies.Add(copy);}
@@ -1343,10 +1370,12 @@ internal static class DevelopmentRecoveryPathGuard {
     int count=copies.Length+imageCopies.Count;handleValue=Marshal.AllocHGlobal(checked(count*IntPtr.Size));int index=0;
     foreach(var copy in copies)Marshal.WriteIntPtr(handleValue,IntPtr.Size*index++,copy.DangerousGetHandle());foreach(var copy in imageCopies)Marshal.WriteIntPtr(handleValue,IntPtr.Size*index++,copy.DangerousGetHandle());
     Require(UpdateProcThreadAttribute(list,0,new UIntPtr(0x20002),handleValue,new UIntPtr(checked((uint)(count*IntPtr.Size))),IntPtr.Zero,IntPtr.Zero));
+    environment=Marshal.AllocHGlobal(environmentBytes.Length);
+    Marshal.Copy(environmentBytes,0,environment,environmentBytes.Length);
     Check();var startup=new StartupEx{Startup=new StartupInfo{Size=(uint)Marshal.SizeOf(typeof(StartupEx))},Attributes=list};
-    // CREATE_SUSPENDED + EXTENDED_STARTUPINFO_PRESENT + CREATE_NO_WINDOW. Job은 생성 시 결박한다.
+    // CREATE_SUSPENDED + EXTENDED_STARTUPINFO_PRESENT + CREATE_NO_WINDOW + CREATE_UNICODE_ENVIRONMENT.
     startUnconfirmed=true;
-    bool spawned=CreateProcessW(image,new StringBuilder("\""+image+"\" "+arguments),IntPtr.Zero,IntPtr.Zero,true,0x4|0x80000|0x8000000,IntPtr.Zero,DataRoot+@"\n4-recovery-01\artifacts",ref startup,out unconfirmedStart);
+    bool spawned=CreateProcessW(image,new StringBuilder("\""+image+"\" "+arguments),IntPtr.Zero,IntPtr.Zero,true,0x4u|0x80000u|0x8000000u|0x400u,environment,DataRoot+@"\n4-recovery-01\artifacts",ref startup,out unconfirmedStart);
     if(!spawned){
      // Nonzero failure outputs are retained as facts, never adopted as owned handles.
      startUnconfirmed=unconfirmedStart.Process!=IntPtr.Zero||unconfirmedStart.Thread!=IntPtr.Zero||unconfirmedStart.Pid!=0||unconfirmedStart.Tid!=0;
@@ -1362,6 +1391,7 @@ internal static class DevelopmentRecoveryPathGuard {
     CheckOwner(created.Process,paths.Owner);FileTime begun,ended,kernel,user;Require(GetProcessTimes(created.Process,out begun,out ended,out kernel,out user)&&begun.Ticks>0);
     Check();Require(ResumeThread(created.Thread)==1);
    }finally{
+    if(environment!=IntPtr.Zero)Marshal.FreeHGlobal(environment);
     // 부분 실패의 자식은 suspended라도 Job 소유로 보존한다. 아직 정상 복귀가 입증됐다고 하지 않는다.
     if(!retained&&created!=null){if(created.Thread!=null)created.Thread.Dispose();if(created.Process!=null)created.Process.Dispose();}
     if(initialized)DeleteProcThreadAttributeList(list);if(list!=IntPtr.Zero)Marshal.FreeHGlobal(list);if(jobValue!=IntPtr.Zero)Marshal.FreeHGlobal(jobValue);if(handleValue!=IntPtr.Zero)Marshal.FreeHGlobal(handleValue);
