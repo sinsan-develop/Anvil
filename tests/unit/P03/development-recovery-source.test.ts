@@ -1,12 +1,243 @@
 import assert from 'node:assert/strict';
-import {existsSync} from 'node:fs';
-import {execFileSync} from 'node:child_process';
+import {existsSync,lstatSync,mkdirSync,readFileSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
+import {execFileSync,spawn} from 'node:child_process';
+import {join} from 'node:path';
 import {test} from 'node:test';
 
 function r0PowerShell(body:string){
  const load=`$ErrorActionPreference='Stop';$t=$null;$e=$null;$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/development-recovery-host.ps1'),[ref]$t,[ref]$e);if($e.Count){throw 'PS_PARSE_FAILED'};foreach($f in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -like '*DevelopmentRecoveryR0*'},$true)){. ([scriptblock]::Create($f.Extent.Text))};`;
  return JSON.parse(execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-Command',load+body],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}));
 }
+
+test('R1 JOB_MEMBERSHIP 최종 snapshot은 원 run·commit과 종료·회수 관측을 함께 요구한다',{skip:process.platform!=='win32'},()=>{
+ const command=`$ErrorActionPreference='Stop';$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/development-recovery-host.ps1'),[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'PS_PARSE_FAILED'}
+$fn=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Read-DevelopmentRecoveryQaJobMembershipSnapshot'},$true)
+if(!$fn){throw 'JOB_MEMBERSHIP_READER_MISSING'}
+. ([scriptblock]::Create($fn.Extent.Text))
+$run='r1-job-source';$commit='a'*40;$snapshot=[string[][]]::new(9)
+$snapshot[0]=@('JOB_MEMBERSHIP',$run,$commit,'QA_MEMBERSHIP_RECORDED_NOT_OS_VALIDATED','NOT_STARTED','NOT_OS_VALIDATED','NOT_ACCEPTANCE')
+$snapshot[1]=@();$snapshot[2]=@();$snapshot[3]=@()
+$snapshot[4]=@('QA_ORIGINAL_JOB_MEMBERSHIP_OBSERVED_NOT_OS_VALIDATED','QA_ORIGINAL_EXIT_OBSERVED_NOT_OS_VALIDATED','QA_OWN_HANDLES_CLOSED_NOT_OS_VALIDATED')
+$snapshot[5]=@('NOT_OBSERVED','CHILD_PIN_LIFETIME_NOT_VERIFIED')
+$snapshot[6]=@('JOB_TERMINATION_124_REQUESTED_ORIGINAL_EXIT_OBSERVED','JOB_FALLBACK_REQUESTED','00000000','NOT_OBSERVED')
+$snapshot[7]=@('LEGACY_FIXED_SLEEP_IMAGE_NOT_ACCEPTANCE','NOT_OBSERVED','NOT_OBSERVED','EXTERNAL_ARTIFACT_TRUST_NOT_CONNECTED')
+$snapshot[8]=@('G_NOT_CREATED','G_W_CAPTURE_NOT_CONFIRMED','JG_QUERY_COPY_CLOSE_NOT_CONFIRMED','G_BODY_SOURCE_LINKED_NOT_OS_VALIDATED','NOT_OS_VALIDATED')
+$positive=Read-DevelopmentRecoveryQaJobMembershipSnapshot $run $commit $snapshot
+$unknown=@(
+ (Read-DevelopmentRecoveryQaJobMembershipSnapshot $run $commit $null)
+ (Read-DevelopmentRecoveryQaJobMembershipSnapshot $run $commit ([object[]]$snapshot[0..7]))
+ (Read-DevelopmentRecoveryQaJobMembershipSnapshot 'r1-other' $commit $snapshot)
+ (Read-DevelopmentRecoveryQaJobMembershipSnapshot $run ('b'*40) $snapshot)
+)
+foreach($change in @(@(0,0,'CHILD_PIN_LIFETIME'),@(0,3,'QA_HOST_FLOW_UNCONFIRMED'),@(4,0,'QA_JOB_MEMBERSHIP_UNCONFIRMED'),@(4,1,'QA_EXIT_UNCONFIRMED'),@(4,2,'QA_CLOSE_UNCONFIRMED'),@(6,2,'NOT_OBSERVED'),@(6,3,'0000007c'),@(7,0,'FIXED_C_GW_IMAGE_INTEGRITY_NOT_ACCEPTANCE'),@(8,0,'ORIGINAL_G_CAPTURED_NOT_OS_VALIDATED'))){
+ $row=$change[0];$col=$change[1];$copy=$snapshot.Clone();$copy[$row]=$snapshot[$row].Clone();$copy[$row][$col]=$change[2]
+ $unknown+=Read-DevelopmentRecoveryQaJobMembershipSnapshot $run $commit $copy
+}
+$copy=$snapshot.Clone();$copy[2]=@('UNEXPECTED_FIXTURE')
+$unknown+=Read-DevelopmentRecoveryQaJobMembershipSnapshot $run $commit $copy
+@{positive=$positive;unknown=$unknown}|ConvertTo-Json -Compress`;
+ const result=JSON.parse(execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-Command',command],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}));
+ assert.equal(result.positive,'QA_JOB_MEMBERSHIP_OBSERVATION_RECORDED_NOT_OS_VALIDATED');
+ assert.deepEqual(result.unknown,Array(14).fill('QA_JOB_MEMBERSHIP_UNKNOWN'));
+});
+
+test('R1 host 소스는 최초 차단을 유지하고 JOB_MEMBERSHIP에 원 최종 Cleanup만 전달한다',()=>{
+ const source=readFileSync('scripts/development-recovery-host.ps1','utf8');
+ const host=source.slice(source.indexOf('function Invoke-DevelopmentRecoveryQaOwnedHost('));
+ assert.match(host,/\{\s*(?:#[^\n]+\s*)?throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'\s*if/);
+ assert.match(host,/try\{\$cleanup=\$ownedHost\.Cleanup\(\)\}catch[^\n]+\s*\}\s*if\(\$CaseId -ceq 'JOB_MEMBERSHIP'\)\{\s*if\(\$hostState -ceq 'QA_HOST_RETURNED_NOT_OS_VALIDATED'\)\{\s*\$hostState=Read-DevelopmentRecoveryQaJobMembershipSnapshot \$RunId \$Commit \$cleanup/);
+ assert.match(host,/ownedHost=\$ownedHost;observation=\$observation;cleanup=\$cleanup;state=\$hostState;osVerified=\$false;executionAuthorized=\$false/);
+});
+
+test('R1 PARTIAL_PIN_FAILURE 최종 snapshot은 원 핸들 회수 확인과 불명을 구분한다',{skip:process.platform!=='win32'},()=>{
+ const command=`$ErrorActionPreference='Stop';$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/development-recovery-host.ps1'),[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'PS_PARSE_FAILED'}
+$fn=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Read-DevelopmentRecoveryQaPartialPinFailureSnapshot'},$true)
+if(!$fn){throw 'PARTIAL_PIN_FAILURE_READER_MISSING'}
+. ([scriptblock]::Create($fn.Extent.Text))
+$run='r1-first-pin';$commit='a'*40;$snapshot=[string[][]]::new(9)
+$snapshot[0]=@('PARTIAL_PIN_FAILURE',$run,$commit,'QA_FAILURE_RECEIPT_RECORDED_NOT_OS_VALIDATED','NOT_STARTED','NOT_OS_VALIDATED','NOT_ACCEPTANCE')
+$snapshot[1]=@()
+$snapshot[2]=@('NOT_ATTEMPTED','HANDLES_CLOSED_FIXTURE_PRESERVED_NOT_OS_VALIDATED','NOT_APPLICABLE')
+$snapshot[3]=@('PARTIAL_PIN_FAILURE','QA_INJECTED_PARTIAL_PIN_FAILURE_NOT_OS_VALIDATED','PARTIAL_ACQUISITION_PRESERVED_UNCONFIRMED','HANDLES_CLOSED_FIXTURE_PRESERVED_NOT_OS_VALIDATED')
+$snapshot[4]=@('NOT_OBSERVED','NOT_OBSERVED','NOT_OBSERVED')
+$snapshot[5]=@('NOT_OBSERVED','CHILD_PIN_LIFETIME_NOT_VERIFIED')
+$snapshot[6]=@('STOP_NOT_REQUESTED','FALLBACK_NOT_REQUESTED','NOT_OBSERVED','NOT_OBSERVED')
+$snapshot[7]=@('FIXED_QA_IMAGES_NOT_CONNECTED','NOT_OBSERVED','NOT_OBSERVED','EXTERNAL_ARTIFACT_TRUST_NOT_CONNECTED')
+$snapshot[8]=@('G_NOT_CREATED','G_BODY_NOT_CONNECTED','NOT_OS_VALIDATED')
+$positive=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $run $commit $snapshot
+$unknown=@(
+ (Read-DevelopmentRecoveryQaPartialPinFailureSnapshot 'r1-cross-run' $commit $snapshot)
+ (Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $run ('b'*40) $snapshot)
+ (Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $run $commit $null)
+ (Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $run $commit ([string[][]]$snapshot[0..7]))
+)
+foreach($change in @(@(0,0,'CLOCK_REVERSED'),@(0,3,'QA_HOST_FLOW_UNCONFIRMED'),@(3,1,'NOT_INJECTED'),@(3,2,'ORIGINAL_HANDLES_ACQUIRED_NOT_OS_VALIDATED'),@(2,1,'OWNED_RUN_ABSENT_BY_ORIGINAL_PARENT_NOT_OS_VALIDATED'),@(4,0,'QA_ORIGINAL_JOB_MEMBERSHIP_OBSERVED_NOT_OS_VALIDATED'))){
+ $row=$change[0];$col=$change[1];$copy=$snapshot.Clone();$copy[$row]=$snapshot[$row].Clone();$copy[$row][$col]=$change[2]
+ $unknown+=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $run $commit $copy
+}
+$copy=$snapshot.Clone();$copy[2]=$snapshot[2].Clone();$copy[3]=$snapshot[3].Clone()
+$copy[2][1]='HANDLE_CLOSE_UNCONFIRMED_FIXTURE_PRESERVED';$copy[3][3]=$copy[2][1]
+$unknown+=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $run $commit $copy
+$copy=$snapshot.Clone();$copy[3]=@('PARTIAL_PIN_FAILURE')
+$unknown+=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $run $commit $copy
+$copy=$snapshot.Clone();$copy[3]=$null
+$unknown+=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $run $commit $copy
+@{positive=$positive;unknown=$unknown}|ConvertTo-Json -Compress`;
+ const result=JSON.parse(execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-Command',command],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}));
+ assert.equal(result.positive,'QA_PARTIAL_PIN_FAILURE_CLOSE_OBSERVED_NOT_OS_VALIDATED');
+ assert.deepEqual(result.unknown,Array(13).fill('QA_PARTIAL_PIN_FAILURE_UNKNOWN'));
+});
+
+test('R1 PARTIAL_PIN_FAILURE 소스는 기존 차단 뒤 원 최종 Cleanup만 검산한다',()=>{
+ const source=readFileSync('scripts/development-recovery-host.ps1','utf8');
+ const host=source.slice(source.indexOf('function Invoke-DevelopmentRecoveryQaOwnedHost('));
+ assert.match(host,/\{\s*(?:#[^\n]+\s*)?throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'\s*if/);
+ assert.match(host,/\}\s*elseif\(\$CaseId -ceq 'PARTIAL_PIN_FAILURE'\)\{\s*if\(\$hostState -ceq 'QA_HOST_RETURNED_NOT_OS_VALIDATED'\)\{\s*\$hostState=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot \$RunId \$Commit \$cleanup\s*\}else\{\$hostState='QA_PARTIAL_PIN_FAILURE_UNKNOWN'\}/);
+ assert.match(host,/ownedHost=\$ownedHost;observation=\$observation;cleanup=\$cleanup;state=\$hostState;osVerified=\$false;executionAuthorized=\$false/);
+});
+
+const r1ConsumeSetup=`$ErrorActionPreference='Stop';. ./scripts/development-recovery-os-qa.ps1
+$start=[datetimeoffset]'2026-11-29T10:00:00Z';$issued=$start.AddSeconds(-1).ToString('o');$expires=$start.AddSeconds(10).ToString('o')
+function New-Fixture([string]$run,[string]$executionId=[guid]::NewGuid().ToString('D'),[string]$decisionId=[guid]::NewGuid().ToString('D')){
+ $b=@{mode='R1';caseId='PARTIAL_PIN_FAILURE';runId=$run;commit=('a'*40);executionId=$executionId;codeSha256=('b'*64);artifactSha256=('c'*64);hostId='qa-host-1';ownerSid='S-1-5-21-1234';ownerThreadId='42';issuedAt=$issued;expiresAt=$expires}
+ $fields=@('mode','caseId','runId','commit','executionId','codeSha256','artifactSha256','hostId','ownerSid','ownerThreadId','issuedAt','expiresAt')
+ $text="ANVIL.R1.PARTIAL_PIN_FAILURE.SIMULATION.V1\`n"+(($fields|ForEach-Object{$b[$_]}) -join "\`n")
+ $digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))).ToLowerInvariant()
+ $decision=@{kind='SOURCE_SIMULATION';status='DECISION_MATCHED_SIMULATION';bindingHash=$digest;decisionId=$decisionId}
+ $ack=$decision.Clone();$ack.status='CONSUME_ACK_SIMULATION'
+ return @{binding=$b;decision=$decision;ack=$ack}
+}
+function Step($phase,$fixture,$receipt,$now=$start,$mono=100L){
+ Invoke-DevelopmentRecoveryQaPartialPinConsumptionSimulation $phase $fixture.binding $receipt $now $mono
+}
+`;
+function r1ConsumePowerShell(body:string){
+ return JSON.parse(execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-Command',r1ConsumeSetup+body],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}));
+}
+
+test('R1 단회 소비 합성: 원 예약, 중복 진입, ACK 및 재 dot-source 뒤에도 재소비 금지',{skip:process.platform!=='win32'},()=>{
+ const actual=r1ConsumePowerShell(`
+$f=New-Fixture 'r1-one'
+$first=Step BEGIN $f $f.decision
+$duplicate=Step BEGIN $f $f.decision
+$ack=Step COMPLETE $f $f.ack $start.AddMilliseconds(1) 101
+. ./scripts/development-recovery-os-qa.ps1
+$reopened=Step BEGIN $f $f.decision
+$replayed=Step COMPLETE $f $f.ack
+$alias=New-Fixture 'r1-alias' $f.binding.executionId
+$sameExecution=Step BEGIN $alias $alias.decision
+$alias=New-Fixture 'r1-alias' ([guid]::NewGuid().ToString('D')) $f.decision.decisionId
+$sameDecision=Step BEGIN $alias $alias.decision
+$f.binding.executionId='00000000-0000-4000-8000-000000000099'
+$rebound=Step BEGIN $f $f.decision
+@{first=$first;ack=$ack;blocked=@($duplicate.status,$reopened.status,$replayed.status,$sameExecution.status,$sameDecision.status,$rebound.status)}|ConvertTo-Json -Compress`);
+ assert.deepEqual(actual,{
+  first:{kind:'SOURCE_SIMULATION',status:'RESERVED_SIMULATION',osVerified:false,executionAuthorized:false},
+  ack:{kind:'SOURCE_SIMULATION',status:'CONSUME_ACK_RECORDED_SIMULATION',osVerified:false,executionAuthorized:false},
+  blocked:Array(6).fill('ALREADY_ATTEMPTED_SIMULATION'),
+ });
+});
+
+test('R1 단회 소비 합성: 교차·변조 binding이나 불명 ACK·만료·시계 역행을 거절한다',{skip:process.platform!=='win32'},()=>{
+ const actual=r1ConsumePowerShell(`
+$f=New-Fixture 'r1-cross';$invalid=@()
+foreach($key in @('caseId','runId','commit','executionId','codeSha256','artifactSha256','hostId','ownerSid','ownerThreadId','issuedAt','expiresAt')){
+ $changed=$f.binding.Clone();$changed[$key]=switch($key){
+ 'caseId'{'JOB_MEMBERSHIP'} 'runId'{'r1-other'} 'commit'{'d'*40} 'executionId'{'00000000-0000-4000-8000-000000000099'}
+ 'codeSha256'{'d'*64} 'artifactSha256'{'e'*64} 'hostId'{'qa-host-2'} 'ownerSid'{'S-1-5-21-2345'} 'ownerThreadId'{'43'}
+ 'issuedAt'{$start.AddSeconds(-2).ToString('o')} 'expiresAt'{$start.AddSeconds(9).ToString('o')}
+ }
+ $invalid+=(Step BEGIN @{binding=$changed} $f.decision).status
+}
+$invalid+=(Step BEGIN $f $null).status
+$invalid+=(Step BEGIN $f $true).status
+$invalid+=(Step BEGIN $f $f.decision $start.AddSeconds(10) 100).status
+$unknown=@();$blocked=@()
+foreach($name in @('missing','decision','binding','expiry','wall','mono','elapsed')){
+ $g=New-Fixture ('r1-'+$name);$d=$g.decision;$ack=$g.ack;$wall=$start;$mono=100L
+ (Step BEGIN $g $d).status|Out-Null
+ switch($name){
+ 'missing'{$ack=$null} 'decision'{$ack.decisionId='00000000-0000-4000-8000-000000000099'}
+ 'binding'{$g.binding.ownerThreadId='43'} 'expiry'{$wall=$start.AddSeconds(10)}
+ 'wall'{$wall=$start.AddMilliseconds(-1)} 'mono'{$mono=99} 'elapsed'{$mono=10100}
+ }
+ $unknown+=(Step COMPLETE $g $ack $wall $mono).status
+ $blocked+=(Step COMPLETE $g $g.ack).status
+ $blocked+=(Step BEGIN $g $d).status
+}
+@{invalid=$invalid;unknown=$unknown;blocked=$blocked}|ConvertTo-Json -Compress`);
+ assert.deepEqual(actual,{invalid:Array(14).fill('REJECTED_SIMULATION'),unknown:Array(7).fill('CONSUME_UNCONFIRMED_SIMULATION'),blocked:Array(14).fill('ALREADY_ATTEMPTED_SIMULATION')});
+});
+
+function r1FileWorker(run:string,decisionId:string){
+ const script=r1ConsumeSetup+`
+$f=New-Fixture '${run}' ([guid]::NewGuid().ToString('D')) '${decisionId}'
+[Console]::WriteLine('READY');[Console]::Out.Flush()
+if([Console]::ReadLine() -cne 'GO'){exit 2}
+Invoke-DevelopmentRecoveryQaPartialPinFileConsumptionSimulation $f.binding $f.decision $start 100 | ConvertTo-Json -Compress`;
+ const child=spawn('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{windowsHide:true,timeout:15000});
+ let stdout='',stderr='',signalReady!:()=>void;
+ const ready=new Promise<void>(resolve=>{signalReady=resolve;});
+ child.stdout.setEncoding('utf8').on('data',chunk=>{stdout+=chunk;if(/^READY\r?\n/.test(stdout))signalReady();});
+ child.stderr.setEncoding('utf8').on('data',chunk=>{stderr+=chunk;});
+ child.stdin.on('error',()=>{}); // Process exit is reported by done, not EPIPE.
+ const done=new Promise<{code:number|null;stderr:string;stdout:string}>(resolve=>{
+  child.on('error',error=>{stderr+=String(error);});
+  child.once('close',code=>resolve({code,stderr,stdout}));
+ });
+ return {ready:Promise.race([ready,done.then(value=>{throw Error(`worker exited before release: ${JSON.stringify(value)}`);})]),
+  release:()=>child.stdin.end('GO\n'),stopWaiting:()=>child.stdin.end(),done};
+}
+
+test('R1 Temp 원장: 결정 ID 하나는 다른 run의 두 PowerShell 프로세스 사이에서도 한 번만 기록된다',{skip:process.platform!=='win32'},async()=>{
+ const root=join(process.env.LOCALAPPDATA!,'Temp','opencode','anvil-n4-r1-consume-20261129-94d6c1');
+ const decision='00000000-0000-4000-8000-000000000081',broken='00000000-0000-4000-8000-000000000082';
+ const path=join(root,decision+'.consumed.simulation'),brokenPath=join(root,broken+'.consumed.simulation');
+ assert(!existsSync(root));
+ const unavailable=r1ConsumePowerShell(`
+$f=New-Fixture 'r1-no-root'
+$first=Invoke-DevelopmentRecoveryQaPartialPinFileConsumptionSimulation $f.binding $f.decision $start 100
+$again=Invoke-DevelopmentRecoveryQaPartialPinFileConsumptionSimulation $f.binding $f.decision $start 100
+@($first.status,$again.status)|ConvertTo-Json -Compress`);
+ assert.deepEqual(unavailable,['FILE_CONSUME_UNCONFIRMED_SIMULATION','ALREADY_ATTEMPTED_SIMULATION']);
+ assert(!existsSync(root));
+ mkdirSync(root); // Non-recursive and exclusive: never adopt an existing directory.
+ const workers:ReturnType<typeof r1FileWorker>[]=[];
+ const start=(run:string,id:string)=>{const worker=r1FileWorker(run,id);workers.push(worker);return worker;};
+ const result=async(worker:ReturnType<typeof r1FileWorker>)=>{
+  const received=await worker.done;
+  assert.equal(received.code,0,received.stderr);
+  const value=JSON.parse(received.stdout.replace(/^READY\r?\n/,''));
+  assert.equal(value.osVerified,false);assert.equal(value.executionAuthorized,false);
+  return value.status;
+ };
+ try{
+  const first=start('r1-file-first',decision),second=start('r1-file-second',decision);
+  await Promise.all([first.ready,second.ready]);
+  first.release();second.release();
+  assert.deepEqual((await Promise.all([result(first),result(second)])).sort(),['DECISION_SLOT_OCCUPIED_SIMULATION','FILE_CONSUME_RECORDED_SIMULATION']);
+  const saved=readFileSync(path,'utf8');
+  assert.match(saved,new RegExp(`^ANVIL\\.R1\\.CONSUMED\\.SIMULATION\\.V1\\n${decision}\\n[a-f0-9]{64}\\n$`));
+  const retry=start('r1-file-restart',decision);await retry.ready;retry.release();
+  assert.equal(await result(retry),'DECISION_SLOT_OCCUPIED_SIMULATION');assert.equal(readFileSync(path,'utf8'),saved);
+
+  writeFileSync(brokenPath,'interrupted\n',{flag:'wx'});
+  const corrupt=start('r1-file-corrupt',broken);await corrupt.ready;corrupt.release();
+  assert.equal(await result(corrupt),'DECISION_SLOT_OCCUPIED_SIMULATION');
+  assert.equal(readFileSync(brokenPath,'utf8'),'interrupted\n');
+ }finally{
+  for(const worker of workers)worker.stopWaiting();
+  await Promise.all(workers.map(worker=>worker.done));
+  assert(!lstatSync(root).isSymbolicLink());
+  for(const file of [path,brokenPath])if(existsSync(file)){assert(lstatSync(file).isFile());unlinkSync(file);}
+  rmdirSync(root);
+ }
+ assert(!existsSync(root));
+});
 
 test('R0 진입은 raw source나 caller 자료로 첫 I/O 전 고정 차단을 해제하지 않는다',{skip:process.platform!=='win32'},()=>{
  const actual=r0PowerShell(`$script:io=0;function Get-Item {$script:io++;throw 'IO_MUST_NOT_RUN'};$blocked=$false;try{Invoke-DevelopmentRecoveryR0CompileSource -GitSourceBytes ([byte[]]@(1,2,3))|Out-Null}catch{$blocked=$_.Exception.Message -eq 'DEVELOPMENT_RECOVERY_R0_NOT_AUTHORIZED'};@{blocked=$blocked;io=$script:io;loaded=$null -ne ('DevelopmentRecoveryQaHost' -as [type])}|ConvertTo-Json -Compress`);
@@ -310,4 +541,70 @@ test('P3 주입은 같은 commit의 필수4파일 선언을 요구하되 실제 
 test('host의 고정 binding 키 별칭도 canonical 필드로 가장하지 못한다',{skip:process.platform!=='win32'},()=>{
  const command=`$tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/development-recovery-host.ps1'),[ref]$tokens,[ref]$errors);foreach($name in @('Get-DevelopmentRecoverySourcePlan','Read-DevelopmentRecoverySourceBinding')){$f=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true);. ([scriptblock]::Create($f.Extent.Text))};$now=[datetimeoffset]'2026-10-25T00:00:00Z';$inputCopy=@{mode='P2';Commit=('a'*40);runId='source-01';issuedAt=$now.ToString('o');expiresAt=$now.AddMinutes(10).ToString('o')};$denied=$false;try{Read-DevelopmentRecoverySourceBinding $inputCopy $now|Out-Null}catch{$denied=$_.Exception.Message -eq 'DEVELOPMENT_RECOVERY_BINDING_INVALID'};@{denied=$denied}|ConvertTo-Json -Compress`;
  assert.deepEqual(JSON.parse(execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-Command',command],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']})),{denied:true});
+});
+
+test('C# 소스: PathLease 직접 해제는 인수한 runtime의 native close 확인보다 앞설 수 없다',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const lease=source.slice(source.indexOf('internal sealed class PathLease'),source.indexOf('internal sealed class ManifestEntry'));
+ assert.match(lease,/OwnedRuntime runtime;/);
+ assert.match(lease,/RequirePinnedManifest\(\);\s*Require\(runtime==null\);\s*runtime=owner;/);
+ const release=lease.slice(lease.indexOf('public void Dispose()'));
+ assert.match(release,/Require\(Environment\.CurrentManagedThreadId==ownerThread\);\s*if\(runtime!=null&&!runtime\.PathPinsMayBeReleased\)[^\n]+;\s*if\(disposed\)/);
+});
+
+test('C# 소스: runtime 부분 획득 및 종료·close 불명은 PathLease 해제 표식을 남기지 않는다',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const runtime=source.slice(source.indexOf('internal sealed class OwnedRuntime'),source.indexOf('struct QaSecurityAttributes'));
+ const acquire=runtime.slice(runtime.indexOf('internal OwnedRuntime('),runtime.indexOf('int ActiveCount()'));
+ assert.match(acquire,/Require\(ProductionAdapterConnected\);[^\n]+paths\.AttachRuntime\(this\);[\s\S]+job=CreateJobObjectW/);
+ assert.match(acquire,/if\(job!=null&&!job\.IsInvalid\)[\s\S]+job\.Dispose\(\);[\s\S]+if\(!job\.CloseSucceeded\)throw [^\n]+;\s*}\s*PathPinsMayBeReleased=job!=null;\s*throw;/);
+ assert.match(runtime,/children\.Add\(created\);[\s\S]+Require\(ResumeThread\(created\.Thread\)==1\);/);
+ assert.match(runtime,/foreach\(var child in children\)exited&=WaitForSingleObject\(child\.Process,0\)==0;\s*return exited&&ActiveCount\(\)==0;/);
+ const release=runtime.slice(runtime.indexOf('public void Dispose()'));
+ assert.match(release,/if\(!ObserveExit\(\)\)throw [^\n]+;\s*disposed=true;/);
+ assert.match(release,/unknown\|=!child\.Thread\.CloseSucceeded\|\|!child\.Process\.CloseSucceeded;[\s\S]+unknown\|=!imagePins\[i\]\.CloseSucceeded;/);
+ assert.match(release,/job\.Dispose\(\);unknown\|=!job\.CloseSucceeded;\s*PathPinsMayBeReleased=!unknown;\s*}\s*if\(!PathPinsMayBeReleased\)throw [^\n]+;\s*paths\.Dispose\(\);/);
+});
+
+test('C# 소스: 호출자에게 반환되기 전 원 lease를 고정하고 불명 획득·close에서 고정을 유지한다',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const lease=source.slice(source.indexOf('internal sealed class PathLease'),source.indexOf('internal sealed class ManifestEntry'));
+ assert.match(lease,/static PathLease activeLease;/);
+ const acquire=lease.slice(lease.indexOf('internal PathLease('),lease.indexOf('Pin Retain('));
+ assert.match(acquire,/Require\(ProductionAdapterConnected\);[\s\S]+Require\(Interlocked\.CompareExchange\(ref activeLease,this,null\)==null\);\s*try\{[\s\S]+CreateFileW/);
+ assert.match(acquire,/\}catch\{resourceFaulted=true;throw;\}/);
+ assert.doesNotMatch(acquire,/Dispose\(\)|ref activeLease,null/);
+ const release=lease.slice(lease.indexOf('public void Dispose()'));
+ assert.match(release,/Require\(Environment\.CurrentManagedThreadId==ownerThread\);[\s\S]+disposed=true;\s*closeUnconfirmed=true;[\s\S]+h\.Dispose\(\);[\s\S]+if\(!h\.IsInvalid&&\(!h\.CloseAttempted\|\|!h\.CloseSucceeded\)\)throw [^\n]+;[\s\S]+pins\.Clear\(\);pathIndex\.Clear\(\);\s*Require\(Interlocked\.CompareExchange\(ref activeLease,null,this\)==this\);\s*closeUnconfirmed=false;/);
+});
+
+test('C# 소스: 반환되지 않은 CreateProcessW 결과는 종료 관측과 pin 해제의 근거가 될 수 없다',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const runtime=source.slice(source.indexOf('internal sealed class OwnedRuntime'),source.indexOf('struct QaSecurityAttributes'));
+ assert.match(runtime,/void Check\(\)\{Require\(!disposed&&!terminationRequested&&!faulted\)/);
+ assert.match(runtime,/try\{StartFixedCore\(role\);\}catch\{faulted=true;throw;\}/);
+ assert.match(runtime,/NativeProcessInformation unconfirmedStart;/);
+ assert.match(runtime,/startUnconfirmed=true;\s*bool spawned=CreateProcessW[^\n]+out unconfirmedStart\);\s*if\(!spawned\)\{[\s\S]+startUnconfirmed=unconfirmedStart\.Process!=IntPtr\.Zero\|\|unconfirmedStart\.Thread!=IntPtr\.Zero\|\|unconfirmedStart\.Pid!=0\|\|unconfirmedStart\.Tid!=0;\s*throw Denied\(\);\s*\}[\s\S]+children\.Add\(created\);[^\n]+\s*Require\(!created\.Process\.IsInvalid&&!created\.Thread\.IsInvalid&&created\.Pid>0\);\s*unconfirmedStart=new NativeProcessInformation\(\);\s*startUnconfirmed=false;/);
+ assert.match(runtime,/internal bool ObserveExit\(\)\{[\s\S]+if\(startUnconfirmed\)return false;[\s\S]+return exited&&ActiveCount\(\)==0;/);
+});
+
+test('C# source: the production host boundary acquires the original pair once and leaves manifest validation native',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const host=source.slice(source.indexOf('internal sealed class ProductionHostRun'),source.indexOf('struct QaSecurityAttributes'));
+ assert.match(host,/readonly int ownerThread=Environment\.CurrentManagedThreadId;/);
+ assert.match(host,/internal void Acquire\([^\n]+\)\{\s*Require\(ProductionAdapterConnected\);\s*RequireOwnerThread\(\);\s*Require\(!acquireAttempted\);\s*acquireAttempted=true;\s*paths=new PathLease\("P3",issuedAt,expiresAt\);\s*paths\.PinDeclaredManifest\(commit,manifest,manifestHash\);\s*runtime=new OwnedRuntime\(paths\);/);
+ assert.match(host,/void RequireOwnerThread\(\)\{\s*Require\(Environment\.CurrentManagedThreadId==ownerThread\);\s*\}/);
+ assert.match(source,/static readonly bool ProductionAdapterConnected=false;/);
+ assert.match(source,/static readonly bool QaAdapterConnected=false;/);
+});
+
+test('C# source: the host retains the original pair after partial start, unconfirmed exit, or failed close',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const host=source.slice(source.indexOf('internal sealed class ProductionHostRun'),source.indexOf('struct QaSecurityAttributes'));
+ assert.match(host,/internal void StartFixed\(string role\)\{\s*RequireOwnerThread\(\);\s*Require\(runtime!=null&&!startFaulted&&!cleanupRequested\);\s*try\{runtime\.StartFixed\(role\);\}catch\{startFaulted=true;throw;\}/);
+ assert.match(host,/internal string TryReleaseAfterExit\(\)\{\s*RequireOwnerThread\(\);\s*Require\(acquireAttempted\);\s*cleanupRequested=true;/);
+ assert.match(host,/if\(runtime==null\)return "ACQUISITION_UNCONFIRMED";\s*if\(closeAttempted\)return "CLOSE_UNCONFIRMED";/);
+ assert.match(host,/try\{if\(!runtime\.ObserveExit\(\)\)return "EXIT_UNCONFIRMED";\}\s*catch\{return "EXIT_UNCONFIRMED";\}/);
+ assert.match(host,/closeAttempted=true;\s*try\{runtime\.Dispose\(\);\}\s*catch\{return "CLOSE_UNCONFIRMED";\}\s*runtime=null;\s*paths=null;\s*released=true;\s*return "RELEASED";/);
+ assert.doesNotMatch(host,/RequestOwnedForceAndObserve|TerminateOwnedJobCore/);
 });

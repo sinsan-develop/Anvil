@@ -510,6 +510,58 @@ function New-DevelopmentRecoveryQaStandaloneLauncherFromAssembly([string]$RunId,
   if($digest){$digest.Dispose()};if($file){$file.Dispose()};if($bytes){[Array]::Clear($bytes,0,$bytes.Length)}
  }
 }
+function Read-DevelopmentRecoveryQaJobMembershipSnapshot([string]$RunId,[string]$Commit,[object]$Snapshot) {
+ $unknown='QA_JOB_MEMBERSHIP_UNKNOWN'
+ if($RunId -cnotmatch '\Ar1-[a-z0-9][a-z0-9-]{0,47}\z' -or $Commit -cnotmatch '\A[a-f0-9]{40}\z'){return $unknown}
+ if($Snapshot -isnot [array] -or $Snapshot.Rank -ne 1 -or $Snapshot.GetLowerBound(0) -ne 0 -or $Snapshot.Length -ne 9){return $unknown}
+ $expected=[string[][]]::new(9)
+ $expected[0]=@('JOB_MEMBERSHIP',$RunId,$Commit,'QA_MEMBERSHIP_RECORDED_NOT_OS_VALIDATED','NOT_STARTED','NOT_OS_VALIDATED','NOT_ACCEPTANCE')
+ $expected[1]=@();$expected[2]=@();$expected[3]=@()
+ $expected[4]=@('QA_ORIGINAL_JOB_MEMBERSHIP_OBSERVED_NOT_OS_VALIDATED','QA_ORIGINAL_EXIT_OBSERVED_NOT_OS_VALIDATED','QA_OWN_HANDLES_CLOSED_NOT_OS_VALIDATED')
+ $expected[5]=@('NOT_OBSERVED','CHILD_PIN_LIFETIME_NOT_VERIFIED')
+ $expected[6]=@('JOB_TERMINATION_124_REQUESTED_ORIGINAL_EXIT_OBSERVED','JOB_FALLBACK_REQUESTED',$null,'NOT_OBSERVED')
+ $expected[7]=@('LEGACY_FIXED_SLEEP_IMAGE_NOT_ACCEPTANCE','NOT_OBSERVED','NOT_OBSERVED','EXTERNAL_ARTIFACT_TRUST_NOT_CONNECTED')
+ $expected[8]=@('G_NOT_CREATED','G_W_CAPTURE_NOT_CONFIRMED','JG_QUERY_COPY_CLOSE_NOT_CONFIRMED','G_BODY_SOURCE_LINKED_NOT_OS_VALIDATED','NOT_OS_VALIDATED')
+ for($row=0;$row -lt $expected.Length;$row++){
+  $actual=$Snapshot[$row]
+  if($actual -isnot [array] -or $actual.Rank -ne 1 -or $actual.GetLowerBound(0) -ne 0 -or $actual.Length -ne $expected[$row].Length){return $unknown}
+  for($column=0;$column -lt $actual.Length;$column++){
+   $field=$actual[$column]
+   if($field -isnot [string]){return $unknown}
+   if($row -eq 6 -and $column -eq 2){
+    # TerminateJobObject requested 124; the observed exit code is a separate fact.
+    if($field -cnotmatch '\A[a-f0-9]{8}\z'){return $unknown}
+   }elseif($field -cne $expected[$row][$column]){return $unknown}
+  }
+ }
+ return 'QA_JOB_MEMBERSHIP_OBSERVATION_RECORDED_NOT_OS_VALIDATED'
+}
+function Read-DevelopmentRecoveryQaPartialPinFailureSnapshot([string]$RunId,[string]$Commit,[object]$Snapshot) {
+ $unknown='QA_PARTIAL_PIN_FAILURE_UNKNOWN'
+ if($RunId -cnotmatch '\Ar1-[a-z0-9][a-z0-9-]{0,47}\z' -or $Commit -cnotmatch '\A[a-f0-9]{40}\z'){return $unknown}
+ if($Snapshot -isnot [string[][]] -or $Snapshot.Length -ne 9){return $unknown}
+ # Read-DevelopmentRecoveryQaFailureReceipt also admits unconfirmed close as a failure receipt.
+ # This host summary only records observed close when both final cleanup and failure rows agree.
+ $closed='HANDLES_CLOSED_FIXTURE_PRESERVED_NOT_OS_VALIDATED'
+ $expected=[string[][]]::new(9)
+ $expected[0]=@('PARTIAL_PIN_FAILURE',$RunId,$Commit,'QA_FAILURE_RECEIPT_RECORDED_NOT_OS_VALIDATED','NOT_STARTED','NOT_OS_VALIDATED','NOT_ACCEPTANCE')
+ $expected[1]=@()
+ $expected[2]=@('NOT_ATTEMPTED',$closed,'NOT_APPLICABLE')
+ $expected[3]=@('PARTIAL_PIN_FAILURE','QA_INJECTED_PARTIAL_PIN_FAILURE_NOT_OS_VALIDATED','PARTIAL_ACQUISITION_PRESERVED_UNCONFIRMED',$closed)
+ $expected[4]=@('NOT_OBSERVED','NOT_OBSERVED','NOT_OBSERVED')
+ $expected[5]=@('NOT_OBSERVED','CHILD_PIN_LIFETIME_NOT_VERIFIED')
+ $expected[6]=@('STOP_NOT_REQUESTED','FALLBACK_NOT_REQUESTED','NOT_OBSERVED','NOT_OBSERVED')
+ $expected[7]=@('FIXED_QA_IMAGES_NOT_CONNECTED','NOT_OBSERVED','NOT_OBSERVED','EXTERNAL_ARTIFACT_TRUST_NOT_CONNECTED')
+ $expected[8]=@('G_NOT_CREATED','G_BODY_NOT_CONNECTED','NOT_OS_VALIDATED')
+ for($row=0;$row -lt $expected.Length;$row++){
+  $actual=$Snapshot[$row]
+  if($null -eq $actual -or $actual.Length -ne $expected[$row].Length){return $unknown}
+  for($column=0;$column -lt $actual.Length;$column++){
+   if($actual[$column] -cne $expected[$row][$column]){return $unknown}
+  }
+ }
+ return 'QA_PARTIAL_PIN_FAILURE_CLOSE_OBSERVED_NOT_OS_VALIDATED'
+}
 function Invoke-DevelopmentRecoveryQaOwnedHost([string]$CaseId,[string]$RunId,[string]$Commit,[datetime]$IssuedAt,[datetime]$ExpiresAt,[string]$ExpectedAssemblySha256) {
  # 실제 assembly 출처와 실행 승인이 연결되기 전에는 타입 조회·factory 호출보다 먼저 거절한다.
  throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'
@@ -524,6 +576,15 @@ function Invoke-DevelopmentRecoveryQaOwnedHost([string]$CaseId,[string]$RunId,[s
  finally{
   # Execute의 finally와 동일 원 객체 정리다. 오류 뒤 외부 경로나 새 owner를 탐색하지 않는다.
   try{$cleanup=$ownedHost.Cleanup()}catch{$hostState='QA_HOST_CLEANUP_UNCONFIRMED'}
+ }
+ if($CaseId -ceq 'JOB_MEMBERSHIP'){
+  if($hostState -ceq 'QA_HOST_RETURNED_NOT_OS_VALIDATED'){
+   $hostState=Read-DevelopmentRecoveryQaJobMembershipSnapshot $RunId $Commit $cleanup
+  }else{$hostState='QA_JOB_MEMBERSHIP_UNKNOWN'}
+ }elseif($CaseId -ceq 'PARTIAL_PIN_FAILURE'){
+  if($hostState -ceq 'QA_HOST_RETURNED_NOT_OS_VALIDATED'){
+   $hostState=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $RunId $Commit $cleanup
+  }else{$hostState='QA_PARTIAL_PIN_FAILURE_UNKNOWN'}
  }
  # 오류/정리 불명도 원 host를 반환해 동일 원목록 참조를 잃지 않는다. 이 객체는 실행 허가가 아니다.
  return [pscustomobject]@{ownedHost=$ownedHost;observation=$observation;cleanup=$cleanup;state=$hostState;osVerified=$false;executionAuthorized=$false}

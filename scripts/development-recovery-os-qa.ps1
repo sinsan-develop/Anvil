@@ -25,6 +25,130 @@ function Read-DevelopmentRecoveryQaSourceBinding([hashtable]$Value,[datetimeoffs
  # 입력은 대상/기한 선언일 뿐 원 handle 소유권·외부 실행 승인을 증명하지 않는다.
  return @{mode='R1';commit=$Value.commit;runId=$Value.runId;issuedAt=$from.ToString('o');expiresAt=$until.ToString('o');ownership='NOT_ACQUIRED';executionAuthorized=$false}
 }
+
+function Read-DevelopmentRecoveryQaPartialPinSimulationBinding([hashtable]$Value,[datetimeoffset]$Now) {
+ $fields=@('mode','caseId','runId','commit','executionId','codeSha256','artifactSha256','hostId','ownerSid','ownerThreadId','issuedAt','expiresAt')
+ if(!$Value -or $Value.Count -ne $fields.Count -or $Now.Offset -ne [timespan]::Zero -or @($Value.Keys|Where-Object{$_ -cnotin $fields}).Count){return}
+ $snapshot=@{}
+ foreach($key in $fields){
+  $field=$Value[$key]
+  if($field -isnot [string] -or $field.Length -gt 128){return}
+  $snapshot[$key]=$field
+ }
+ if($snapshot.caseId -cne 'PARTIAL_PIN_FAILURE' -or $snapshot.executionId -cnotmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z' -or
+    $snapshot.codeSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or $snapshot.artifactSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or
+    $snapshot.hostId -cnotmatch '\A[a-z0-9][a-z0-9._-]{0,63}\z' -or $snapshot.ownerSid -cnotmatch '\AS-1-(?:0|[1-9][0-9]{0,14})(?:-(?:0|[1-9][0-9]{0,9})){1,15}\z' -or
+    $snapshot.ownerThreadId -cnotmatch '\A[1-9][0-9]{0,9}\z' -or [long]$snapshot.ownerThreadId -gt [int]::MaxValue){return}
+ try{
+  $base=Read-DevelopmentRecoveryQaSourceBinding @{
+   mode=$snapshot.mode;commit=$snapshot.commit;runId=$snapshot.runId;issuedAt=$snapshot.issuedAt;expiresAt=$snapshot.expiresAt
+  } $Now
+ }catch{return}
+ if($base.issuedAt -cne $snapshot.issuedAt -or $base.expiresAt -cne $snapshot.expiresAt -or
+    !$base.issuedAt.EndsWith('+00:00') -or !$base.expiresAt.EndsWith('+00:00')){return}
+ $text="ANVIL.R1.PARTIAL_PIN_FAILURE.SIMULATION.V1`n"+(($fields|ForEach-Object{$snapshot[$_]}) -join "`n")
+ $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))).ToLowerInvariant()
+ return @{hash=$hash;executionId=$snapshot.executionId;runId=$base.runId;expiresAt=[datetimeoffset]$base.expiresAt}
+}
+
+# In-memory exercise only. Reloading this source in the same script scope does not reset a reserved run.
+if(!(Get-Variable -Name DevelopmentRecoveryR1Simulation -Scope Script -ErrorAction Ignore)){
+ $script:DevelopmentRecoveryR1Simulation=& {
+  $state=@{sync=[object]::new();runs=@{};executions=@{};decisions=@{}}
+  {
+ param([string]$Phase,[hashtable]$Binding,[object]$Receipt,[datetimeoffset]$Now,[long]$MonotonicMs)
+ $result=@{kind='SOURCE_SIMULATION';status='REJECTED_SIMULATION';osVerified=$false;executionAuthorized=$false}
+ if($Phase -cnotin @('BEGIN','COMPLETE') -or $Binding.runId -isnot [string] -or $Binding.runId -cnotmatch '\Ar1-[a-z0-9][a-z0-9-]{0,47}\z'){return $result}
+ [Threading.Monitor]::Enter($state.sync)
+ try{
+  $run=$state.runs[$Binding.runId]
+  if($null -ne $run -and ($Phase -ceq 'BEGIN' -or $run.completed)){
+   $result.status='ALREADY_ATTEMPTED_SIMULATION';return $result
+  }
+  if($Phase -ceq 'COMPLETE'){
+   if($null -eq $run){return $result}
+   # Consume the only ACK attempt before inspecting it. Unknown never reopens the reservation.
+   $run.completed=$true
+   $result.status='CONSUME_UNCONFIRMED_SIMULATION'
+  }
+  $candidate=Read-DevelopmentRecoveryQaPartialPinSimulationBinding $Binding $Now
+  if($null -eq $candidate -or $MonotonicMs -lt 0){return $result}
+  $receiptKeys=@('kind','status','bindingHash','decisionId')
+  if($Receipt -isnot [hashtable] -or $Receipt.Count -ne $receiptKeys.Count -or @($Receipt.Keys|Where-Object{$_ -cnotin $receiptKeys}).Count){return $result}
+  foreach($key in $receiptKeys){if($Receipt[$key] -isnot [string]){return $result}}
+  $decisionId=$Receipt.decisionId
+  if($Receipt.kind -cne 'SOURCE_SIMULATION' -or $Receipt.bindingHash -cne $candidate.hash -or
+     $decisionId -cnotmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'){return $result}
+  if($Phase -ceq 'BEGIN'){
+   if($Receipt.status -cne 'DECISION_MATCHED_SIMULATION'){return $result}
+   if($state.executions.ContainsKey($candidate.executionId) -or $state.decisions.ContainsKey($decisionId)){
+    $result.status='ALREADY_ATTEMPTED_SIMULATION';return $result
+   }
+   $state.runs[$candidate.runId]=@{hash=$candidate.hash;decisionId=$decisionId;wall=$Now;mono=$MonotonicMs;remaining=($candidate.expiresAt-$Now);completed=$false}
+   $state.executions[$candidate.executionId]=$true
+   $state.decisions[$decisionId]=$true
+   $result.status='RESERVED_SIMULATION'
+  }elseif($Receipt.status -ceq 'CONSUME_ACK_SIMULATION' -and $decisionId -ceq $run.decisionId -and $candidate.hash -ceq $run.hash -and
+          $Now -ge $run.wall -and $MonotonicMs -ge $run.mono -and ($MonotonicMs-$run.mono) -lt $run.remaining.TotalMilliseconds){
+   $result.status='CONSUME_ACK_RECORDED_SIMULATION'
+  }
+  return $result
+ }finally{[Threading.Monitor]::Exit($state.sync)}
+  }.GetNewClosure()
+ }
+}
+function Invoke-DevelopmentRecoveryQaPartialPinConsumptionSimulation(
+ [string]$Phase,[hashtable]$Binding,[object]$Receipt,[datetimeoffset]$Now,[long]$MonotonicMs=-1
+) {
+ & $script:DevelopmentRecoveryR1Simulation $Phase $Binding $Receipt $Now $MonotonicMs
+}
+
+function Invoke-DevelopmentRecoveryQaPartialPinFileConsumptionSimulation(
+ [hashtable]$Binding,[object]$Receipt,[datetimeoffset]$Now,[long]$MonotonicMs=-1
+) {
+ if($Binding -isnot [hashtable] -or $Receipt -isnot [hashtable]){
+  return @{kind='SOURCE_SIMULATION';status='REJECTED_SIMULATION';osVerified=$false;executionAuthorized=$false}
+ }
+ $bindingSnapshot=$Binding.Clone()
+ $receiptSnapshot=$Receipt.Clone()
+ $result=Invoke-DevelopmentRecoveryQaPartialPinConsumptionSimulation 'BEGIN' $bindingSnapshot $receiptSnapshot $Now $MonotonicMs
+ if($result.status -cne 'RESERVED_SIMULATION'){return $result}
+ $result.status='FILE_CONSUME_UNCONFIRMED_SIMULATION'
+ # No path override or directory creation. This directory is exclusively provisioned by the test.
+ $local=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+ if($local -notmatch '\A[A-Za-z]:\\'){return $result}
+ $root=Join-Path $local 'Temp\opencode\anvil-n4-r1-consume-20261129-94d6c1'
+ try{
+  for($dir=[IO.DirectoryInfo]::new($root);$null -ne $dir;$dir=$dir.Parent){
+   $attributes=[IO.File]::GetAttributes($dir.FullName)
+   if(!($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)){return $result}
+  }
+  # The slot depends on the decision ID only. Different runs cannot select a different pathname.
+  $path=Join-Path $root ($receiptSnapshot.decisionId+'.consumed.simulation')
+  $bytes=[Text.Encoding]::ASCII.GetBytes("ANVIL.R1.CONSUMED.SIMULATION.V1`n$($receiptSnapshot.decisionId)`n$($receiptSnapshot.bindingHash)`n")
+  try{$stream=[IO.FileStream]::new($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}catch{
+   $cause=$_.Exception.GetBaseException()
+   if($cause -is [IO.IOException] -and $cause.HResult -in -2147024816,-2147024713){
+    # ERROR_FILE_EXISTS/ERROR_ALREADY_EXISTS: never read, replace, or repair the previous marker.
+    $result.status='DECISION_SLOT_OCCUPIED_SIMULATION'
+   }
+   return $result
+  }
+  try{
+   $stream.Write($bytes,0,$bytes.Length)
+   $stream.Flush($true)
+   $stream.Position=0
+   $read=[byte[]]::new($bytes.Length)
+   $stream.ReadExactly($read,0,$read.Length)
+   if($stream.ReadByte() -ne -1 -or [Convert]::ToHexString($read) -cne [Convert]::ToHexString($bytes)){return $result}
+  }finally{$stream.Dispose()}
+  $result.status='FILE_CONSUME_RECORDED_SIMULATION'
+ }catch{
+  # No second open, retry or delete on write, readback or close uncertainty.
+ }
+ return $result
+}
+
 function Read-DevelopmentRecoveryQaMutationReceipt([string]$CaseId,[object]$Value) {
  $operations=@{
   PARENT_REPLACEMENT='RENAME_AND_CREATE_NEW_PARENT';FILE_ID_CHANGED='RENAME_AND_CREATE_NEW_LEAF'
