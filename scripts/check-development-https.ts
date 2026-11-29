@@ -2,6 +2,7 @@ import { get } from 'node:https';
 import { readFileSync } from 'node:fs';
 import {createHash,X509Certificate} from 'node:crypto';
 import {types} from 'node:util';
+import type {TLSSocket} from 'node:tls';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {assertRecoveryNativeExecution} from './development-recovery-entry.ts';
@@ -33,6 +34,21 @@ export function assertDevelopmentProcessHealth(statusCode:number|undefined,body:
   const value=JSON.parse(body);
   if(value?.status!=='ok'||value?.scope!=='process')throw Error();
  }catch{throw Error('HEALTH_INVALID');}
+}
+type ProbeSocket=Pick<TLSSocket,'localAddress'|'localPort'|'remoteAddress'|'remotePort'|'remoteFamily'|'authorized'|'connecting'|'destroyed'>;
+/** Validates socket facts for the owner-thread TCP check. It does not itself identify the peer process. */
+export function readRecoveryProbeTuple(socket:ProbeSocket){
+ const {localAddress,localPort,remoteAddress,remotePort,remoteFamily,authorized,connecting,destroyed}=socket;
+ if(localAddress!=='127.0.0.1'||remoteAddress!=='127.0.0.1'||remoteFamily!=='IPv4'||remotePort!==3830||
+    authorized!==true||connecting!==false||destroyed!==false||typeof localPort!=='number'||
+    !Number.isInteger(localPort)||localPort<1||localPort>65535||localPort===remotePort)throw Error('DEVELOPMENT_RECOVERY_PROBE_TUPLE_INVALID');
+ return Object.freeze({clientAddress:localAddress,clientPort:localPort,serverAddress:remoteAddress,serverPort:remotePort});
+}
+export function assertRecoveryProbeTupleUnchanged(original:ReturnType<typeof readRecoveryProbeTuple>,socket:ProbeSocket){
+ const current=readRecoveryProbeTuple(socket);
+ if(original.clientAddress!==current.clientAddress||original.clientPort!==current.clientPort||
+    original.serverAddress!==current.serverAddress||original.serverPort!==current.serverPort)throw Error('DEVELOPMENT_RECOVERY_PROBE_TUPLE_INVALID');
+ return current;
 }
 export async function checkDevelopmentHttps(args:string[]){
 if(args.length>1||(args.length===1&&args[0]!=='--recovery-tls'))throw Error('DEVELOPMENT_HTTPS_ARGUMENT_INVALID');

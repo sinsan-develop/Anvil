@@ -46,6 +46,23 @@ test('P3 process probe builds strict localhost options only from the exact pinne
  }
 });
 
+test('P3 probe tuple rejects unestablished, late, IPv6 and changed loopback sockets',async()=>{
+ const {readRecoveryProbeTuple,assertRecoveryProbeTupleUnchanged}=await import('../../../scripts/check-development-https.ts');
+ const socket={localAddress:'127.0.0.1',localPort:49152,remoteAddress:'127.0.0.1',remotePort:3830,
+  remoteFamily:'IPv4',authorized:true,connecting:false,destroyed:false};
+ const tuple=readRecoveryProbeTuple(socket);
+ assert.deepEqual(tuple,{clientAddress:'127.0.0.1',clientPort:49152,serverAddress:'127.0.0.1',serverPort:3830});
+ assert.doesNotThrow(()=>assertRecoveryProbeTupleUnchanged(tuple,socket));
+ for(const patch of [
+  {authorized:false},{connecting:true},{destroyed:true},{remoteFamily:'IPv6',remoteAddress:'::ffff:127.0.0.1'},
+  {localAddress:'127.0.0.2'},{remoteAddress:'127.0.0.2'},{remotePort:3831},{localPort:0},{localPort:65536},{localPort:3830},{localPort:49152.5},
+ ]){
+  assert.throws(()=>readRecoveryProbeTuple({...socket,...patch}),/RECOVERY_PROBE_TUPLE_INVALID/);
+ }
+ assert.throws(()=>assertRecoveryProbeTupleUnchanged(tuple,{...socket,localPort:49153}),/RECOVERY_PROBE_TUPLE_INVALID/);
+ assert.throws(()=>assertRecoveryProbeTupleUnchanged(tuple,{...socket,destroyed:true}),/RECOVERY_PROBE_TUPLE_INVALID/);
+});
+
 test('새 TLS는 옛 Fn08/relay 예외와 결합하지 않는다',{skip:process.platform!=='win32'},()=>{
  const command=`$tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/start-development.ps1'),[ref]$tokens,[ref]$errors);if($errors.Count){throw 'SYNTAX'};$f=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-DevelopmentRuntimePath'},$true);. ([scriptblock]::Create($f.Extent.Text));$p=Get-DevelopmentRuntimePath $false $false $true;$denied=@();foreach($pair in @(@($true,$false),@($false,$true),@($true,$true))){try{Get-DevelopmentRuntimePath $pair[0] $pair[1] $true|Out-Null;$denied+=$false}catch{$denied+=($_.Exception.Message -eq 'DEVELOPMENT_RECOVERY_MODE_CONFLICT')}};@{path=$p;denied=$denied}|ConvertTo-Json -Compress`;
  const result=JSON.parse(execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-Command',command],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}));

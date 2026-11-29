@@ -1328,7 +1328,8 @@ internal static class DevelopmentRecoveryPathGuard {
  [DllImport("kernel32.dll",SetLastError=true)]static extern bool TerminateJobObject(KernelHandle job,uint exitCode);
 
  // 원 handle만 보관한다. 임의 PID 채택·기존 process 재탐색·외부 Job 입력 API는 없다.
- internal sealed class OwnedRuntime:IDisposable {
+  [DllImport("iphlpapi.dll")]static extern uint GetExtendedTcpTable(IntPtr table,ref uint size,[MarshalAs(UnmanagedType.Bool)]bool order,uint addressFamily,uint tableClass,uint reserved);
+  internal sealed class OwnedRuntime:IDisposable {
   readonly PathLease paths;readonly KernelHandle job;readonly List<ProcessInformation> children=new List<ProcessInformation>();
   readonly HashSet<string> roles=new HashSet<string>(StringComparer.Ordinal);
   readonly int ownerThread=Environment.CurrentManagedThreadId;
@@ -1435,6 +1436,36 @@ internal static class DevelopmentRecoveryPathGuard {
    Require(WaitForSingleObject(node.Process,0)==258);
    paths.Check();
   }
+  static int ReadTcpPort(IntPtr row,int offset){
+   // The DWORD holds the network-order port in its low two bytes; the remaining bytes are unused.
+   int value=Marshal.ReadInt32(row,offset);
+   return ((value&0xff)<<8)|((value>>8)&0xff);
+  }
+  internal void AssertOriginalNodeProbePeer(string clientAddress,int clientPort,string serverAddress,int serverPort){
+   Require(clientAddress=="127.0.0.1"&&serverAddress=="127.0.0.1"&&clientPort>0&&clientPort<=65535&&serverPort==3830&&clientPort!=serverPort);
+   AssertOriginalNodeForProbe();
+   var node=originalNode;
+   // AF_INET / TCP_TABLE_OWNER_PID_ALL. One size query and one read, with no retry on churn.
+   uint size=0;Require(GetExtendedTcpTable(IntPtr.Zero,ref size,false,2,5,0)==122&&size>=4&&size<=4194304);
+   uint allocated=size;
+   IntPtr table=Marshal.AllocHGlobal((int)allocated);
+   try{
+    Require(GetExtendedTcpTable(table,ref size,false,2,5,0)==0&&size>=4&&size<=allocated);
+    // MIB_TCPTABLE_OWNER_PID: DWORD count, then rows of six DWORDs.
+    int count=Marshal.ReadInt32(table);Require(count>=0&&count<=(size-4)/24);
+    const int loopback=0x0100007f;
+    int matches=0;
+    for(int i=0;i<count;i++){
+     IntPtr row=IntPtr.Add(table,4+i*24);
+     // Observe the accepted server connection, whose local/remote tuple reverses the TLS client's.
+     if(Marshal.ReadInt32(row,4)!=loopback||ReadTcpPort(row,8)!=serverPort||Marshal.ReadInt32(row,12)!=loopback||ReadTcpPort(row,16)!=clientPort)continue;
+     matches++;
+     Require(matches==1&&Marshal.ReadInt32(row,0)==5&&unchecked((uint)Marshal.ReadInt32(row,20))==node.Pid);
+    }
+    Require(matches==1);
+   }finally{Marshal.FreeHGlobal(table);}
+   AssertOriginalNodeForProbe();
+  }
   internal bool ObserveExit(){
    Require(!disposed&&Environment.CurrentManagedThreadId==ownerThread);
    if(startUnconfirmed)return false;
@@ -1499,6 +1530,11 @@ internal static class DevelopmentRecoveryPathGuard {
    byte[] bytes=paths.ReadPinnedProbeCa();
    runtime.AssertOriginalNodeForProbe();
    return bytes;
+  }
+  internal void AssertOwnedNodeProbePeer(string clientAddress,int clientPort,string serverAddress,int serverPort){
+   RequireOwnerThread();
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested);
+   runtime.AssertOriginalNodeProbePeer(clientAddress,clientPort,serverAddress,serverPort);
   }
 
   internal string TryReleaseAfterExit(){

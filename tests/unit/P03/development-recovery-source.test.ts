@@ -858,6 +858,20 @@ test('C# source: P3 probe reads a bounded CA from the retained pin only while th
  assert.match(runtime,/internal byte\[\] ReadOwnedNodeProbeCa\(\)\{\s*RequireOwnerThread\(\);\s*Require\(runtime!=null&&!startFaulted&&!cleanupRequested\);\s*runtime\.AssertOriginalNodeForProbe\(\);\s*byte\[\] bytes=paths\.ReadPinnedProbeCa\(\);\s*runtime\.AssertOriginalNodeForProbe\(\);\s*return bytes;/);
 });
 
+test('C# source: P3 checks a unique established reversed TCP tuple against the original Node around a bounded owner-table read',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const method=source.slice(source.indexOf('internal void AssertOriginalNodeProbePeer('),source.indexOf('internal bool ObserveExit()'));
+ assert.match(source,/DllImport\("iphlpapi\.dll"\)[^\n]*GetExtendedTcpTable\(/);
+ assert.match(method,/AssertOriginalNodeForProbe\(\);[\s\S]*uint size=0;Require\(GetExtendedTcpTable\(IntPtr\.Zero,ref size,false,2,5,0\)==122&&size>=4&&size<=4194304\);/);
+ assert.match(method,/GetExtendedTcpTable\(table,ref size,false,2,5,0\)==0&&size>=4&&size<=allocated/);
+ assert.match(method,/Require\(count>=0&&count<=\(size-4\)\/24\);/);
+ assert.match(method,/Marshal\.ReadInt32\(row,4\)!=loopback\|\|ReadTcpPort\(row,8\)!=serverPort\|\|Marshal\.ReadInt32\(row,12\)!=loopback\|\|ReadTcpPort\(row,16\)!=clientPort/);
+ assert.match(method,/matches\+\+;\s*Require\(matches==1&&Marshal\.ReadInt32\(row,0\)==5&&unchecked\(\(uint\)Marshal\.ReadInt32\(row,20\)\)==node\.Pid\);/);
+ assert.match(method,/Require\(matches==1\);\s*\}finally\{Marshal\.FreeHGlobal\(table\);\}\s*AssertOriginalNodeForProbe\(\);/);
+ assert.doesNotMatch(method,/OpenProcess|GetProcessById/);
+ assert.match(source,/internal void AssertOwnedNodeProbePeer\([^\n]+\)\{\s*RequireOwnerThread\(\);\s*Require\(runtime!=null&&!startFaulted&&!cleanupRequested\);\s*runtime\.AssertOriginalNodeProbePeer/);
+});
+
 test('C# source: the host retains the original pair after partial start, unconfirmed exit, or failed close',()=>{
  const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
  const host=source.slice(source.indexOf('internal sealed class ProductionHostRun'),source.indexOf('struct QaSecurityAttributes'));
