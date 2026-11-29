@@ -28,6 +28,7 @@ db/migrations/*.sql.pending text eol=lf
 *.tsv text eol=lf
 *.yml text eol=lf
 *.c text eol=lf
+*.cc text eol=lf
 *.gyp text eol=lf
 contracts/vendor/codex/0.161.0/LICENSE text eol=lf
 contracts/vendor/codex/0.161.0/NOTICE text eol=lf

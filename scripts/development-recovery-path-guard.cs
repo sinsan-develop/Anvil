@@ -1440,6 +1440,10 @@ internal static class DevelopmentRecoveryPathGuard {
   ProcessInformation originalNode;
   P3OwnedNodeChannel nodeChannel;
   bool nodeChannelAttempted,nodeStartSent,nodeStopAttempted;
+  // Child-local slot is transfer metadata for a future protected native registration.
+  IntPtr parentObserverSlot,parentObserverUnconfirmedReadback;
+  KernelHandle parentObserverReadback;
+  bool parentObserverStaged,parentObserverCloseUnconfirmed;
   internal bool NodeProbeAllowed{get{return nodeStartSent&&!nodeStopAttempted;}}
   internal bool PathPinsMayBeReleased{get;private set;}
   internal OwnedRuntime(PathLease lease){
@@ -1528,6 +1532,7 @@ internal static class DevelopmentRecoveryPathGuard {
     var actual=new StringBuilder(8192);uint capacity=8192;Require(QueryFullProcessImageNameW(created.Process,0,actual,ref capacity)&&String.Equals(actual.ToString(),image,StringComparison.OrdinalIgnoreCase));
     CheckOwner(created.Process,paths.Owner);FileTime begun,ended,kernel,user;Require(GetProcessTimes(created.Process,out begun,out ended,out kernel,out user)&&begun.Ticks>0);
     created.Created=begun.Ticks;
+    if(role=="NODE")StageOriginalParentObserver(created);
     Check();Require(ResumeThread(created.Thread)==1);
     if(role=="NODE")originalNode=created;
    }finally{
@@ -1537,6 +1542,47 @@ internal static class DevelopmentRecoveryPathGuard {
     if(initialized)DeleteProcThreadAttributeList(list);if(list!=IntPtr.Zero)Marshal.FreeHGlobal(list);if(jobValue!=IntPtr.Zero)Marshal.FreeHGlobal(jobValue);if(handleValue!=IntPtr.Zero)Marshal.FreeHGlobal(handleValue);
     foreach(var copy in copies)copy.Dispose();foreach(var copy in imageCopies)copy.Dispose();
    }
+  }
+  [DllImport("kernel32.dll",EntryPoint="DuplicateHandle",SetLastError=true)]
+  static extern bool DuplicateP3ParentIntoChild(IntPtr sourceProcess,IntPtr source,KernelHandle child,out IntPtr target,uint access,bool inherit,uint options);
+  void StageOriginalParentObserver(ProcessInformation node){
+   Check();Require(parentObserverSlot==IntPtr.Zero&&!parentObserverStaged&&children.Contains(node));
+   IntPtr self=GetCurrentProcess();
+   uint pid=GetCurrentProcessId();
+   FileTime begun,ended,kernel,user;
+   // The pseudo-handle is used only as the source of an explicit, minimum-rights duplicate.
+   long parentCreated;
+   using(var view=new KernelHandle(self,false)){
+    Require(pid>0);
+    Require(GetProcessTimes(view,out begun,out ended,out kernel,out user)&&begun.Ticks>0);
+    parentCreated=begun.Ticks;
+   }
+   IntPtr childSlot;
+   bool copied=DuplicateP3ParentIntoChild(self,self,node.Process,out childSlot,0x101000u,false,0);
+   parentObserverSlot=childSlot;
+   Require(copied&&childSlot.ToInt64()>0);
+
+   paths.AssertCurrentWindow();
+   parentObserverCloseUnconfirmed=true;
+   IntPtr rawCopy;
+   if(!DuplicateQaFromChild(node.Process,parentObserverSlot,self,out rawCopy,0,false,2)||rawCopy.ToInt64()<=0){
+    parentObserverUnconfirmedReadback=rawCopy;
+    parentObserverCloseUnconfirmed=parentObserverUnconfirmedReadback!=IntPtr.Zero;
+    throw Denied();
+   }
+   parentObserverReadback=new KernelHandle(rawCopy);
+   uint flags;FileTime observed;
+   Require(GetHandleInformation(parentObserverReadback,out flags)&&flags==0&&GetProcessId(parentObserverReadback)==pid);
+   QaExactProcessAccess(parentObserverReadback,0x101000u);
+   Require(GetProcessTimes(parentObserverReadback,out observed,out ended,out kernel,out user)&&observed.Ticks==parentCreated&&
+    WaitForSingleObject(parentObserverReadback,0)==258);
+   CheckOwner(parentObserverReadback,paths.Owner);
+   paths.AssertCurrentWindow();
+   parentObserverReadback.Dispose();
+   Require(parentObserverReadback.CloseAttempted&&parentObserverReadback.CloseSucceeded);
+   parentObserverCloseUnconfirmed=false;
+   Check();
+   parentObserverStaged=true;
   }
   internal void AssertOriginalNodeForProbe(){
    Check();
@@ -1554,7 +1600,7 @@ internal static class DevelopmentRecoveryPathGuard {
    AssertOriginalNodeForProbe();
   }
   internal void ConnectOriginalNodeChannel(){
-   AssertOriginalNodeForProbe();Require(nodeChannel!=null&&!nodeChannelAttempted);nodeChannelAttempted=true;
+   AssertOriginalNodeForProbe();Require(nodeChannel!=null&&parentObserverStaged&&!nodeChannelAttempted);nodeChannelAttempted=true;
    var invariant=System.Globalization.CultureInfo.InvariantCulture;
    nodeChannel.Connect();
    AssertOriginalNodeChannelPeer();
@@ -1624,6 +1670,7 @@ internal static class DevelopmentRecoveryPathGuard {
    if(!disposed){
     if(!ObserveExit())throw new InvalidOperationException("DEVELOPMENT_RECOVERY_TERMINATION_UNCONFIRMED");
     if(nodeChannel!=null&&!nodeChannel.CloseAfterExit())throw new InvalidOperationException("DEVELOPMENT_RECOVERY_CHANNEL_CLOSE_UNCONFIRMED");
+    if(parentObserverCloseUnconfirmed)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_PARENT_OBSERVER_CLOSE_UNCONFIRMED");
     disposed=true;
     bool unknown=false;
     foreach(var child in children){child.Thread.Dispose();child.Process.Dispose();unknown|=!child.Thread.CloseSucceeded||!child.Process.CloseSucceeded;}
