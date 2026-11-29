@@ -9,6 +9,55 @@ function r0PowerShell(body:string){
  return JSON.parse(execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-Command',load+body],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}));
 }
 
+test('R1 role-3 metadata parser accepts only the exact embedded resource in a managed AMD64 DLL',{skip:process.platform!=='win32'},()=>{
+ const command=`$ErrorActionPreference='Stop';$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/development-recovery-host.ps1'),[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'PS_PARSE_FAILED'}
+$fn=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Assert-DevelopmentRecoveryQaRole3Metadata'},$true)
+if(!$fn){throw 'ROLE3_READER_MISSING'}
+. ([scriptblock]::Create($fn.Extent.Text))
+$commit='a'*40
+function New-Image([int]$Role=3,[string]$Revision=$commit,[int]$DeclaredLength=41,[int]$Rows=1,[switch]$Linked,[uint32]$Offset=0,[switch]$X86,[switch]$ShortBody){
+ $m=[Reflection.Metadata.Ecma335.MetadataBuilder]::new();$name=$m.GetOrAddString('memory-fixture')
+ $nilString=[Reflection.Metadata.StringHandle]::new();$nilGuid=[Reflection.Metadata.GuidHandle]::new();$nilBlob=[Reflection.Metadata.BlobHandle]::new()
+ $null=$m.AddModule(0,$name,$m.GetOrAddGuid([guid]::NewGuid()),$nilGuid,$nilGuid)
+ $null=$m.AddAssembly($name,[version]'1.0.0.0',$nilString,$nilBlob,0,0)
+ $implementation=[Reflection.Metadata.EntityHandle]::new()
+ if($Linked){
+  $null=$m.AddAssemblyFile($m.GetOrAddString('never-read.bin'),$nilBlob,$false)
+  $implementation=[Reflection.Metadata.Ecma335.MetadataTokens]::EntityHandle(0x26000001)
+ }
+ for($i=0;$i -lt $Rows;$i++){
+  $null=$m.AddManifestResource([Reflection.ManifestResourceAttributes]::Private,$m.GetOrAddString('Anvil.Qa.Build.V1'),$implementation,$Offset)
+ }
+ $resources=[Reflection.Metadata.BlobBuilder]::new()
+ $resources.WriteInt32($DeclaredLength);$resources.WriteByte([byte]$Role)
+ if(!$ShortBody){$resources.WriteBytes([Text.Encoding]::ASCII.GetBytes($Revision))}
+ $machine=if($X86){[Reflection.PortableExecutable.Machine]::I386}else{[Reflection.PortableExecutable.Machine]::Amd64}
+ $header=[Reflection.PortableExecutable.PEHeaderBuilder]::new($machine)
+ $builder=[Reflection.PortableExecutable.ManagedPEBuilder]::new($header,[Reflection.Metadata.Ecma335.MetadataRootBuilder]::new($m),[Reflection.Metadata.BlobBuilder]::new(),$null,$resources)
+ $out=[Reflection.Metadata.BlobBuilder]::new();$null=$builder.Serialize($out);return ,$out.ToArray()
+}
+$good=New-Image
+$valid=$true;try{Assert-DevelopmentRecoveryQaRole3Metadata $good $commit}catch{$valid=$false}
+$stream=[IO.MemoryStream]::new($good,$false);$pe=[Reflection.PortableExecutable.PEReader]::new($stream)
+try{$cor=$pe.PEHeaders.CorHeaderStartOffset;$coff=$pe.PEHeaders.CoffHeaderStartOffset}finally{$pe.Dispose();$stream.Dispose()}
+$outside=$good.Clone();[BitConverter]::GetBytes([int]0x7fff0000).CopyTo($outside,$cor+28)
+$exe=$good.Clone();$exe[$coff+19]=[byte]($exe[$coff+19] -band 0xdf)
+$broken=@((New-Image -Role 1),(New-Image -Role 2),(New-Image -Revision ('b'*40)),(New-Image -Revision ('A'*40)),(New-Image -DeclaredLength 42),(New-Image -ShortBody),(New-Image -Rows 0),(New-Image -Rows 2),(New-Image -Linked),(New-Image -Offset 2048),(New-Image -X86),$outside,$exe,([byte[]]::new(4194305)),([byte[]]@(1,2,3)))
+$denied=@(foreach($bytes in $broken){try{Assert-DevelopmentRecoveryQaRole3Metadata $bytes $commit;$false}catch{$_.Exception.Message -ceq 'DEVELOPMENT_RECOVERY_QA_ASSEMBLY_INVALID'}})
+@{valid=$valid;denied=$denied}|ConvertTo-Json -Compress`;
+ const received=JSON.parse(execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-Command',command],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}));
+ assert.deepEqual(received,{valid:true,denied:Array(15).fill(true)});
+});
+
+test('R1 role-3 loader checks the same digest-verified bytes before loading, behind the original guard',()=>{
+ const src=readFileSync('scripts/development-recovery-host.ps1','utf8');
+ const loader=src.slice(src.indexOf('function New-DevelopmentRecoveryQaHostFromAssembly('),src.indexOf('function New-DevelopmentRecoveryQaStandaloneLauncherFromAssembly('));
+ assert.match(loader,/\{\s*#[^\n]+\s*throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'/);
+ assert.match(loader,/if\(\$actual -cne \$ExpectedAssemblySha256\)[^\n]+\s*if\(\$CaseId -ceq 'PARTIAL_PIN_FAILURE'\)\{Assert-DevelopmentRecoveryQaRole3Metadata \$bytes \$Commit\}\s*#[^\n]+\s*\$assembly=\[Reflection\.Assembly\]::Load\(\$bytes\)/);
+});
+
 test('R1 JOB_MEMBERSHIP 최종 snapshot은 원 run·commit과 종료·회수 관측을 함께 요구한다',{skip:process.platform!=='win32'},()=>{
  const command=`$ErrorActionPreference='Stop';$tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/development-recovery-host.ps1'),[ref]$tokens,[ref]$errors)
