@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-const gitBlobPaths=['scripts/qa-ix01-actual-journey.sh','scripts/qa-ix01-schema-closure.sh','docs/04_test_reports/AV3/IX01/ACTUAL_JOURNEY_SQL_ALLOWLIST_20261104.tsv'] as const;
+const historicalJ3='9e4f142a1fa09afdc51bc806c3968d44ecd40579';
+const childPath='tests/integration/IX01/methodology-design-plan-knowledge-source.test.ts';
+const ledgerHelperPath='tests/integration/IX01/journey-ledger-projection.ts';
+const gitBlobPaths=['scripts/qa-ix01-actual-journey.sh','scripts/qa-ix01-schema-closure.sh','docs/04_test_reports/AV3/IX01/ACTUAL_JOURNEY_SQL_ALLOWLIST_20261104.tsv',childPath,ledgerHelperPath] as const;
 type GitBlobPath=typeof gitBlobPaths[number];
-function readGitBlob(path:GitBlobPath){
+function readGitBlob(path:GitBlobPath,revision:'HEAD'|typeof historicalJ3='HEAD'){
  assert(gitBlobPaths.includes(path));
- return execFileSync('git',['cat-file','blob','HEAD:'+path],{cwd:process.cwd(),stdio:['ignore','pipe','pipe']});
+ return execFileSync('git',['cat-file','blob',revision+':'+path],{
+  cwd:process.cwd(),stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1'},
+ });
 }
 async function importGitBlobModule(path:GitBlobPath,begin:string,end:string){
  const source=readGitBlob(path).toString('utf8'),parts=source.split(begin+'\n');
@@ -94,7 +98,7 @@ test('actual finalServer 포트 자체는 postgres PID1만으로 roles 준비를
 });
 
 
-const diagnosticSource=await readFile(new URL('../../../tests/integration/IX01/methodology-design-plan-knowledge-source.test.ts',import.meta.url),'utf8');
+const diagnosticSource=readGitBlob(childPath,historicalJ3).toString('utf8');
 function failedTap(code='ERR_ASSERTION',line=173,column=3){return 'TAP version 13\nnot ok 1 - 고정 여정\n  ---\n  error: PRIVATE_BODY_TOKEN_DSN\n  code: '+JSON.stringify(code)+'\n  stack: |-\n    TestContext.<anonymous> (file://'+c.fixed.source+'/'+c.fixed.test+':'+line+':'+column+')\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 0\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1\n';}
 test('고정시험 hash bounds와 캡처TAP만으로 안전정수·허용code 힌트를 만든다',()=>{
  const bounds=c.buildChildSourceBounds(diagnosticSource),tap=failedTap();const hint=c.parseChildDiagnostic({status:1,stdout:tap,stderr:''},bounds);assert.deepEqual(hint,{line:173,column:3,code:'ERR_ASSERTION'});assert(!JSON.stringify(hint).includes('PRIVATE'));assert(!JSON.stringify(hint).includes(c.fixed.test));assert.equal(c.parseChild({status:1,stdout:tap,stderr:''},bounds).code,'TEST_NONZERO');assert.deepEqual(c.parseChild({status:1,stdout:tap,stderr:''},bounds).hint,hint);assert.throws(()=>c.buildChildSourceBounds(diagnosticSource+'\n'));assert.equal(c.parseChildDiagnostic({status:1,stdout:tap},structuredClone(bounds)),null);assert.equal(c.parseChildDiagnostic({status:1,stdout:tap},new Proxy(bounds,{get(){throw Error('GETTER');}})),null);
@@ -170,11 +174,18 @@ test('최종원장 actual포트 거절뒤 controller는 감사기록외 효과0�
 });
 
 
-const ledgerHelperPath='tests/integration/IX01/journey-ledger-projection.ts';
-const ledgerHelperBytes=await readFile(new URL('../../../tests/integration/IX01/journey-ledger-projection.ts',import.meta.url));
+const ledgerHelperBytes=readGitBlob(ledgerHelperPath,historicalJ3);
 test('새integration 원문hash/35067 bounds만 허용하고 구35006 원문은 거절한다',()=>{
  assert.equal(Buffer.byteLength(diagnosticSource),35067);assert.equal(c.fixed.testHash,'31ef540312f4741253205ade066d634942659ee40d47a56646a00d6f50e638f4');assert.equal(c.buildChildSourceBounds(diagnosticSource).sourceHash,c.fixed.testHash);
  const old=diagnosticSource.replace("import {assertJourneyLedgerProjection} from './journey-ledger-projection.ts';\n",'').replace("assertJourneyLedgerProjection((await admin.query('SELECT id,checksum FROM anvil.schema_migrations ORDER BY id')).rows,binding.migrations.map(({id,checksum})=>({id,checksum})));","same((await admin.query('SELECT id,checksum FROM anvil.schema_migrations ORDER BY id')).rows,binding.migrations.map(({id,checksum})=>({id,checksum})).toSorted((a,b)=>a.id.localeCompare(b.id)));");assert.equal(Buffer.byteLength(old),35006);assert.equal(sha(old),'87b70eebefe3d18ecb203a35956d3bf9f25063e8555de281e0537cced866f25e');assert.throws(()=>c.buildChildSourceBounds(old));
+});
+test('역사 J3는 현재 HEAD의 후속 자식 원문을 받아들이지 않는다',()=>{
+ const bytes=readGitBlob(childPath);
+ const sha256=sha(bytes);
+ assert.equal(bytes.length,39589);
+ assert.equal(sha256,'fe44cd02b2225c524c2abe16a906171d972d79b25964610105a2a9a6905132d4');
+ assert.equal(c.fixed.test,childPath);
+ assert.throws(()=>c.verifyJourneySourceFile({path:childPath,sha256},bytes),{message:'SOURCE'});
 });
 test('실제preflight source loop는 helper누락/호출자hash와함께오염을 거절한다',async()=>{
  assert(c.requiredSources.includes(ledgerHelperPath));assert.equal(ledgerHelperBytes.length,1018);assert.equal(sha(ledgerHelperBytes),'24ba5578602e9b2826ecaab0f8cf28bd76f8e9ca4df9b1945861dc018209e5ef');

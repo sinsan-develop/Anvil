@@ -2,6 +2,19 @@
 
 <!-- CURRENT_WORK_ENTRY_START -->
 <!-- ANVIL_CURRENT_SUMMARY_V2 -->
+## 실제 검증 작업 재개 — 2026-11-29 KST
+
+- 신산님 지시로 PR #166 병합 `main` `5ec3d5226fea21fecdd7c5653ec8ef651b52ac44`에서 `codex/anvil-live-validation`과 전용 작업 트리 `D:\Project\Anvil\.worktrees\anvil-live-validation`을 시작했다. 원격 `main`과 동일·초기 clean. 기존 작업본과 데이터는 보존한다.
+- **순서:** N4의 `PARTIAL_PIN_FAILURE` 격리 검증 → 복구 DB 사본 및 새 TLS로 Anvil 실제 기동과 엄격 HTTPS/앱 DB 조회 → 별도 고정 입력·격리 자원으로 IX01 J3. 각각 실제 증거와 소스·합성 결과를 구분한다.
+- **시작 관측:** 신뢰 저장소의 새 CA 1개·leaf 유효, Windows 3830/5546 리스너 0. 기존 PG15 복구 사본은 `network=none`, `anvil_v3_app`으로 `anvil_v3_development` 읽기 전용 SQL `transaction_read_only=on` 확인(exit 0). 비밀번호/터널·앱 연결은 미검증이다.
+- **첫 미충족 선행:** 실제 Windows R1 진입은 현재 PS·native 보호 차단 상태이며 공식 플랫폼 승인 검증 및 삭제·덮어쓰기에서 보호되는 단회 원장 접점이 미확정이다. 기존 PMO 요청은 대기열에 남아 있다. 실행기에서 임의 발급·메모리 시험으로 대체하지 않는다. J3 105개 역사 기록과 130개 후속 후보는 별도로 유지한다. R1·앱·J3 실제 실행 0.
+- **독립 소스 검증 착수:** 기존 담당 읽기 검토에서 실제 승인 접점과 보호 원장은 확인되지 않았다. 현재 loader는 고정 해시의 DLL을 먼저 로드하고 role/commit을 나중에 확인하므로, 승인 결정에 독립적인 첫 단위는 동일 원바이트의 AMD64 관리형 PE와 `Anvil.Qa.Build.V1` role-3 41바이트 검증을 로드 전에 추가하는 일이다. `development-recovery-host.ps1` 및 직접 P03 시험 두 파일만 기존 단일 담당에 배정한다. 기존 모든 실행 차단과 실제 빌드·로드·R1·앱·J3 미실행 상태를 유지한다.
+- **R1 DLL 로드 전 검산 완료:** 동일 담당이 위 두 파일만 수정하고 writer를 반환했다. SHA 검사를 통과한 동일 바이트를 PEReader로 검사하며 AMD64 관리형 DLL·유일 내장 role-3/commit 기록·섹션 범위를 대조한다. 신규 RED 2건 → GREEN, Main 독립 P03 70/70 PASS(skip 0, exit 0), diff 검사 exit 0. 파일 SHA `13E49E96…`/`360C8A3C…`. 기존 승인·native·QA 실행 차단을 유지한다. 다음 실제 단계에는 플랫폼 승인 검증·보호 원장 제공이 필요하다. 현재는 합성 PE만 확인했으며 실제 DLL 빌드·로드, Windows R1, 앱 연결·J3 미실행이다.
+- **실제 승인 응답 검증 소스 착수:** 신산님 승인 및 진행 지시. `66327103b` 기준 같은 단일 담당에게 `scripts/development-recovery-os-qa.ps1`(`3D388DD4…`) 및 직접 시험(`360C8A3C…`)만 위임한다. 기존 승인 입력에 대응하는 외부 서명 결정·단회 소진 영수증을 독립 고정 공개키로 검증하는 순수 수신 경계를 준비한다. 실행기가 임의로 발급자를 등록하거나 승인·소진 결과를 만들지 않는다. 실제 발급자·보호 원장·운영 연결·로더 실행 차단은 별도 검증 전 유지한다.
+- **서명된 승인·소비 검증 소스 완료:** 담당 writer 반환. `development-recovery-os-qa.ps1`·직접 시험 2파일(SHA `B3BDD865…`, `087A174E…`). 서로 다른 고정 공개키로 P-256 서명을 검증하고 결정 ID·원 승인 바이트·호스트/실행 대상·시간·attempt가 일치하며 원장 응답이 `COMMITTED`인 경우만 검산 결과를 반환한다. RED 함수 부재 → 합성 양성 1·음성 24; Main 독립 P03 71/71, 타입·diff exit 0. 실제 공개키 공급자·신뢰 문맥·프로세스 간 원장 제공 및 loader는 연결되지 않았다. `executionAuthorized=false`, 기존 보호 게이트, Windows R1·앱·J3 미실행을 유지한다.
+- **IX01 독립 회귀 수리 착수:** 로컬/원격 동기화 기준 `11ee70569`, 시작 clean. N4 플랫폼 지원 요청은 대기열 미처리로 확인했다. 기존 105개 J3 컨트롤러의 단위 시험이 역사 지문 대신 현재 작업본의 달라진 여정 시험을 읽어 실패하는 6건을 동일 단일 담당에 배정한다. `tests/unit/IX01/actual-journey-controller.test.ts`만 허용한다. 역사 원바이트를 고정 Git blob에서 읽고, 현재 바이트의 교차 거절을 별도로 확인한다. 기존 실행기·승인·후속 후보와 실제 J3를 변경하거나 실행하지 않는다.
+- **IX01 역사 fixture 회귀 수리:** 동일 단일 담당이 한 시험 파일만 변경하고 writer 반환. 기존 컨트롤러의 단위 fixture를 역사 Git `9e4f142a`에 고정했으며 해당 커밋은 main의 조상이다. 담당 RED 6건→GREEN 38/38, 후속 후보 7/7. 실제 J3·SQL·DB 미실행. 신산님의 로컬·원격 항상 동기화 및 매일 최소 1회 병합 지시를 `AGENTS.md`에 반영했다. 승인·실검증이 남은 R1·앱·J3는 이 기록으로 완료되지 않는다.
+
 ## 현재 작업 요약 — 2026-11-29 KST
 
 - **전체 계획 미완료.** 원격 `development/main` 기준 `e87811c9`(PR #165). 11월 29일 작업은 `codex/ui02-baseline-spec`에 검증 근거와 함께 중간 체크포인트로 보존한다. 다음 항목은 전체 계획 완료나 main 병합을 뜻하지 않는다.

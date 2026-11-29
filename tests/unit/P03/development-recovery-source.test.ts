@@ -9,6 +9,55 @@ function r0PowerShell(body:string){
  return JSON.parse(execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-Command',load+body],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}));
 }
 
+test('R1 role-3 metadata parser accepts only the exact embedded resource in a managed AMD64 DLL',{skip:process.platform!=='win32'},()=>{
+ const command=`$ErrorActionPreference='Stop';$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/development-recovery-host.ps1'),[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'PS_PARSE_FAILED'}
+$fn=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Assert-DevelopmentRecoveryQaRole3Metadata'},$true)
+if(!$fn){throw 'ROLE3_READER_MISSING'}
+. ([scriptblock]::Create($fn.Extent.Text))
+$commit='a'*40
+function New-Image([int]$Role=3,[string]$Revision=$commit,[int]$DeclaredLength=41,[int]$Rows=1,[switch]$Linked,[uint32]$Offset=0,[switch]$X86,[switch]$ShortBody){
+ $m=[Reflection.Metadata.Ecma335.MetadataBuilder]::new();$name=$m.GetOrAddString('memory-fixture')
+ $nilString=[Reflection.Metadata.StringHandle]::new();$nilGuid=[Reflection.Metadata.GuidHandle]::new();$nilBlob=[Reflection.Metadata.BlobHandle]::new()
+ $null=$m.AddModule(0,$name,$m.GetOrAddGuid([guid]::NewGuid()),$nilGuid,$nilGuid)
+ $null=$m.AddAssembly($name,[version]'1.0.0.0',$nilString,$nilBlob,0,0)
+ $implementation=[Reflection.Metadata.EntityHandle]::new()
+ if($Linked){
+  $null=$m.AddAssemblyFile($m.GetOrAddString('never-read.bin'),$nilBlob,$false)
+  $implementation=[Reflection.Metadata.Ecma335.MetadataTokens]::EntityHandle(0x26000001)
+ }
+ for($i=0;$i -lt $Rows;$i++){
+  $null=$m.AddManifestResource([Reflection.ManifestResourceAttributes]::Private,$m.GetOrAddString('Anvil.Qa.Build.V1'),$implementation,$Offset)
+ }
+ $resources=[Reflection.Metadata.BlobBuilder]::new()
+ $resources.WriteInt32($DeclaredLength);$resources.WriteByte([byte]$Role)
+ if(!$ShortBody){$resources.WriteBytes([Text.Encoding]::ASCII.GetBytes($Revision))}
+ $machine=if($X86){[Reflection.PortableExecutable.Machine]::I386}else{[Reflection.PortableExecutable.Machine]::Amd64}
+ $header=[Reflection.PortableExecutable.PEHeaderBuilder]::new($machine)
+ $builder=[Reflection.PortableExecutable.ManagedPEBuilder]::new($header,[Reflection.Metadata.Ecma335.MetadataRootBuilder]::new($m),[Reflection.Metadata.BlobBuilder]::new(),$null,$resources)
+ $out=[Reflection.Metadata.BlobBuilder]::new();$null=$builder.Serialize($out);return ,$out.ToArray()
+}
+$good=New-Image
+$valid=$true;try{Assert-DevelopmentRecoveryQaRole3Metadata $good $commit}catch{$valid=$false}
+$stream=[IO.MemoryStream]::new($good,$false);$pe=[Reflection.PortableExecutable.PEReader]::new($stream)
+try{$cor=$pe.PEHeaders.CorHeaderStartOffset;$coff=$pe.PEHeaders.CoffHeaderStartOffset}finally{$pe.Dispose();$stream.Dispose()}
+$outside=$good.Clone();[BitConverter]::GetBytes([int]0x7fff0000).CopyTo($outside,$cor+28)
+$exe=$good.Clone();$exe[$coff+19]=[byte]($exe[$coff+19] -band 0xdf)
+$broken=@((New-Image -Role 1),(New-Image -Role 2),(New-Image -Revision ('b'*40)),(New-Image -Revision ('A'*40)),(New-Image -DeclaredLength 42),(New-Image -ShortBody),(New-Image -Rows 0),(New-Image -Rows 2),(New-Image -Linked),(New-Image -Offset 2048),(New-Image -X86),$outside,$exe,([byte[]]::new(4194305)),([byte[]]@(1,2,3)))
+$denied=@(foreach($bytes in $broken){try{Assert-DevelopmentRecoveryQaRole3Metadata $bytes $commit;$false}catch{$_.Exception.Message -ceq 'DEVELOPMENT_RECOVERY_QA_ASSEMBLY_INVALID'}})
+@{valid=$valid;denied=$denied}|ConvertTo-Json -Compress`;
+ const received=JSON.parse(execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-Command',command],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}));
+ assert.deepEqual(received,{valid:true,denied:Array(15).fill(true)});
+});
+
+test('R1 role-3 loader checks the same digest-verified bytes before loading, behind the original guard',()=>{
+ const src=readFileSync('scripts/development-recovery-host.ps1','utf8');
+ const loader=src.slice(src.indexOf('function New-DevelopmentRecoveryQaHostFromAssembly('),src.indexOf('function New-DevelopmentRecoveryQaStandaloneLauncherFromAssembly('));
+ assert.match(loader,/\{\s*#[^\n]+\s*throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'/);
+ assert.match(loader,/if\(\$actual -cne \$ExpectedAssemblySha256\)[^\n]+\s*if\(\$CaseId -ceq 'PARTIAL_PIN_FAILURE'\)\{Assert-DevelopmentRecoveryQaRole3Metadata \$bytes \$Commit\}\s*#[^\n]+\s*\$assembly=\[Reflection\.Assembly\]::Load\(\$bytes\)/);
+});
+
 test('R1 JOB_MEMBERSHIP 최종 snapshot은 원 run·commit과 종료·회수 관측을 함께 요구한다',{skip:process.platform!=='win32'},()=>{
  const command=`$ErrorActionPreference='Stop';$tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/development-recovery-host.ps1'),[ref]$tokens,[ref]$errors)
@@ -171,6 +220,57 @@ foreach($name in @('missing','decision','binding','expiry','wall','mono','elapse
 }
 @{invalid=$invalid;unknown=$unknown;blocked=$blocked}|ConvertTo-Json -Compress`);
  assert.deepEqual(actual,{invalid:Array(14).fill('REJECTED_SIMULATION'),unknown:Array(7).fill('CONSUME_UNCONFIRMED_SIMULATION'),blocked:Array(14).fill('ALREADY_ATTEMPTED_SIMULATION')});
+});
+
+test('R1 signed admission checks separate P-256 signers, canonical scope, and a committed consumption response',{skip:process.platform!=='win32'},()=>{
+ const actual=r1ConsumePowerShell(`
+$f=New-Fixture 'r1-signed'
+$attempt='00000000-0000-4000-8000-000000000091'
+$other='00000000-0000-4000-8000-000000000092'
+$fields=@('mode','caseId','runId','commit','executionId','codeSha256','artifactSha256','hostId','ownerSid','ownerThreadId','issuedAt','expiresAt')
+function Bytes($text){return ,([Text.Encoding]::ASCII.GetBytes($text))}
+function Digest([byte[]]$bytes){[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()}
+function Sign($key,[byte[]]$bytes){return ,($key.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation))}
+function Record($fields){return ,(Bytes ($fields -join "\`n"))}
+$bindingHash=Digest (Record (@('ANVIL.R1.PARTIAL_PIN_FAILURE.BINDING.V1')+@($fields|ForEach-Object{$f.binding[$_]})))
+$curve=[Security.Cryptography.ECCurve+NamedCurves]::nistP256
+$issuer=[Security.Cryptography.ECDsa]::Create($curve);$ledger=[Security.Cryptography.ECDsa]::Create($curve)
+try{
+ $issuerSpki=$issuer.ExportSubjectPublicKeyInfo();$ledgerSpki=$ledger.ExportSubjectPublicKeyInfo()
+ $issuerPin=Digest $issuerSpki;$ledgerPin=Digest $ledgerSpki
+ $decision=$f.decision.decisionId;$approved=$start.AddMilliseconds(-500).ToString('o');$consumed=$start.ToString('o')
+ $approvalFields=@('ANVIL.R1.PARTIAL_PIN_FAILURE.APPROVAL.V1',$decision,$bindingHash,$attempt,$approved)
+ $approval=Record $approvalFields;$approvalSig=Sign $issuer $approval
+ $receiptFields=@('ANVIL.R1.PARTIAL_PIN_FAILURE.CONSUMPTION.V1',$decision,$bindingHash,(Digest $approval),$attempt,$consumed,'COMMITTED')
+ $receipt=Record $receiptFields;$receiptSig=Sign $ledger $receipt
+ function Check($b=$f.binding,$a=$approval,$as=$approvalSig,$r=$receipt,$rs=$receiptSig,$when=$start,[string]$pin=$issuerPin,$expectedAttempt=$attempt){
+  Test-DevelopmentRecoveryQaPartialPinSignedAdmission $b $expectedAttempt $when $a $as $r $rs $issuerSpki $pin $ledgerSpki $ledgerPin
+ }
+ $valid=Check
+ $changed=$approval.Clone();$changed[1]=[byte]($changed[1] -bxor 1)
+ $wrongCase=$f.binding.Clone();$wrongCase.caseId='JOB_MEMBERSHIP'
+ $wrongArtifact=$f.binding.Clone();$wrongArtifact.artifactSha256='d'*64
+ $wrongHost=$f.binding.Clone();$wrongHost.hostId='qa-host-2'
+ $invalid=@((Check -as (Sign $ledger $approval)),(Check -rs (Sign $issuer $receipt)),(Check -a $changed),(Check -b $wrongCase),(Check -b $wrongArtifact),
+            (Check -b $wrongHost),(Check -r $null),(Check -when $start.AddSeconds(10)),(Check -pin ('0'*64)),(Check -expectedAttempt $other),
+            (Check -as ([byte[]]::new(65))),(Check -r ([byte[]]::new(513))))
+ foreach($change in @(@(0,'ANVIL.R1.PARTIAL_PIN_FAILURE.APPROVAL.V1'),@(1,$other),@(2,('0'*64)),@(3,('0'*64)),@(4,$other),
+                     @(5,$start.AddMilliseconds(-501).ToString('o')),@(5,$start.AddMilliseconds(1).ToString('o')),@(6,'UNKNOWN'),@(6,"COMMITTED\`n"))){
+  $row=$receiptFields.Clone();$row[$change[0]]=$change[1];$raw=Record $row
+  $invalid+=Check -r $raw -rs (Sign $ledger $raw)
+ }
+ $row=$approvalFields.Clone();$row[0]='ANVIL.R1.PARTIAL_PIN_FAILURE.CONSUMPTION.V1';$raw=Record $row
+ $linked=$receiptFields.Clone();$linked[3]=Digest $raw;$linkedRaw=Record $linked
+ $invalid+=Check -a $raw -as (Sign $issuer $raw) -r $linkedRaw -rs (Sign $ledger $linkedRaw)
+ $invalid+=Test-DevelopmentRecoveryQaPartialPinSignedAdmission $f.binding $attempt $start $approval $approvalSig $receipt (Sign $issuer $receipt) $issuerSpki $issuerPin $issuerSpki $issuerPin
+ $trailing=[byte[]]($issuerSpki+[byte]0)
+ $invalid+=Test-DevelopmentRecoveryQaPartialPinSignedAdmission $f.binding $attempt $start $approval $approvalSig $receipt $receiptSig $trailing (Digest $trailing) $ledgerSpki $ledgerPin
+ @{valid=$valid;invalid=$invalid}|ConvertTo-Json -Compress
+}finally{$issuer.Dispose();$ledger.Dispose()}
+`);
+ const noEffects={kind:'SIGNED_ADMISSION_SOURCE_ONLY',osVerified:false,executionAuthorized:false};
+ assert.deepEqual(actual.valid,{...noEffects,status:'SIGNED_PAIR_MATCHED_SOURCE_ONLY'});
+ assert.deepEqual(actual.invalid,Array.from({length:24},()=>({...noEffects,status:'SIGNED_ADMISSION_REJECTED'})));
 });
 
 function r1FileWorker(run:string,decisionId:string){

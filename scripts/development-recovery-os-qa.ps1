@@ -26,7 +26,7 @@ function Read-DevelopmentRecoveryQaSourceBinding([hashtable]$Value,[datetimeoffs
  return @{mode='R1';commit=$Value.commit;runId=$Value.runId;issuedAt=$from.ToString('o');expiresAt=$until.ToString('o');ownership='NOT_ACQUIRED';executionAuthorized=$false}
 }
 
-function Read-DevelopmentRecoveryQaPartialPinSimulationBinding([hashtable]$Value,[datetimeoffset]$Now) {
+function Read-DevelopmentRecoveryQaPartialPinBindingFields([hashtable]$Value,[datetimeoffset]$Now) {
  $fields=@('mode','caseId','runId','commit','executionId','codeSha256','artifactSha256','hostId','ownerSid','ownerThreadId','issuedAt','expiresAt')
  if(!$Value -or $Value.Count -ne $fields.Count -or $Now.Offset -ne [timespan]::Zero -or @($Value.Keys|Where-Object{$_ -cnotin $fields}).Count){return}
  $snapshot=@{}
@@ -46,9 +46,72 @@ function Read-DevelopmentRecoveryQaPartialPinSimulationBinding([hashtable]$Value
  }catch{return}
  if($base.issuedAt -cne $snapshot.issuedAt -or $base.expiresAt -cne $snapshot.expiresAt -or
     !$base.issuedAt.EndsWith('+00:00') -or !$base.expiresAt.EndsWith('+00:00')){return}
- $text="ANVIL.R1.PARTIAL_PIN_FAILURE.SIMULATION.V1`n"+(($fields|ForEach-Object{$snapshot[$_]}) -join "`n")
+ return @{fields=(($fields|ForEach-Object{$snapshot[$_]}) -join "`n");executionId=$snapshot.executionId;runId=$base.runId
+          issuedAt=[datetimeoffset]$base.issuedAt;expiresAt=[datetimeoffset]$base.expiresAt}
+}
+function Read-DevelopmentRecoveryQaPartialPinSimulationBinding([hashtable]$Value,[datetimeoffset]$Now) {
+ $binding=Read-DevelopmentRecoveryQaPartialPinBindingFields $Value $Now
+ if($null -eq $binding){return}
+ $text="ANVIL.R1.PARTIAL_PIN_FAILURE.SIMULATION.V1`n"+$binding.fields
  $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))).ToLowerInvariant()
- return @{hash=$hash;executionId=$snapshot.executionId;runId=$base.runId;expiresAt=[datetimeoffset]$base.expiresAt}
+ return @{hash=$hash;executionId=$binding.executionId;runId=$binding.runId;expiresAt=$binding.expiresAt}
+}
+
+function Test-DevelopmentRecoveryQaPinnedP256Signature([byte[]]$Bytes,[byte[]]$Signature,[byte[]]$Spki,[string]$Pin) {
+ if($Spki.Length -ne 91 -or $Signature.Length -ne 64 -or $Pin -cnotmatch '\A[a-f0-9]{64}\z'){return $false}
+ # Canonical DER SPKI: id-ecPublicKey, prime256v1, uncompressed point. No alternate encoding or trailing data.
+ if([Convert]::ToHexString($Spki,0,27) -cne '3059301306072A8648CE3D020106082A8648CE3D03010703420004' -or
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Spki)).ToLowerInvariant() -cne $Pin){return $false}
+ $point=[Security.Cryptography.ECPoint]::new()
+ $point.X=[byte[]]$Spki[27..58];$point.Y=[byte[]]$Spki[59..90]
+ $parameters=[Security.Cryptography.ECParameters]::new()
+ $parameters.Curve=[Security.Cryptography.ECCurve+NamedCurves]::nistP256
+ $parameters.Q=$point
+ $key=[Security.Cryptography.ECDsa]::Create($parameters)
+ try{return $key.VerifyData($Bytes,$Signature,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation)}
+ finally{$key.Dispose()}
+}
+
+# Pure byte verification only. Pins and the expected attempt must eventually come from a separate trusted platform boundary.
+# No loader calls this function and a matching signature pair cannot grant authority.
+function Test-DevelopmentRecoveryQaPartialPinSignedAdmission(
+ [hashtable]$Binding,[string]$ExpectedAttempt,[datetimeoffset]$Now,
+ [byte[]]$Approval,[byte[]]$ApprovalSignature,[byte[]]$Consumption,[byte[]]$ConsumptionSignature,
+ [byte[]]$IssuerSpki,[string]$IssuerPin,[byte[]]$LedgerSpki,[string]$LedgerPin
+) {
+ $result=@{kind='SIGNED_ADMISSION_SOURCE_ONLY';status='SIGNED_ADMISSION_REJECTED';osVerified=$false;executionAuthorized=$false}
+ $idPattern='\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
+ if($ExpectedAttempt -cnotmatch $idPattern -or $IssuerPin -ceq $LedgerPin -or
+    !$Approval -or $Approval.Length -gt 512 -or !$Consumption -or $Consumption.Length -gt 512 -or
+    $ApprovalSignature.Length -ne 64 -or $ConsumptionSignature.Length -ne 64 -or $IssuerSpki.Length -ne 91 -or $LedgerSpki.Length -ne 91){return $result}
+ try{
+  $bindingFacts=Read-DevelopmentRecoveryQaPartialPinBindingFields $Binding $Now
+  if($null -eq $bindingFacts){return $result}
+  $approvalBytes=[byte[]]$Approval.Clone();$consumeBytes=[byte[]]$Consumption.Clone()
+  $ascii=[Text.Encoding]::ASCII
+  $bindingText="ANVIL.R1.PARTIAL_PIN_FAILURE.BINDING.V1`n"+$bindingFacts.fields
+  $bindingHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($ascii.GetBytes($bindingText))).ToLowerInvariant()
+  $approvalHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($approvalBytes)).ToLowerInvariant()
+  $a=$ascii.GetString($approvalBytes).Split("`n")
+  $c=$ascii.GetString($consumeBytes).Split("`n")
+  if($a.Length -ne 5 -or $c.Length -ne 7 -or $a[0] -cne 'ANVIL.R1.PARTIAL_PIN_FAILURE.APPROVAL.V1' -or
+     $c[0] -cne 'ANVIL.R1.PARTIAL_PIN_FAILURE.CONSUMPTION.V1' -or $a[1] -cnotmatch $idPattern -or $c[1] -cne $a[1] -or
+     $a[2] -cne $bindingHash -or $c[2] -cne $bindingHash -or $c[3] -cne $approvalHash -or
+     $a[3] -cne $ExpectedAttempt -or $c[4] -cne $ExpectedAttempt -or $c[6] -cne 'COMMITTED'){return $result}
+  $culture=[cultureinfo]::InvariantCulture;$style=[Globalization.DateTimeStyles]::None
+  $approved=[datetimeoffset]::MinValue;$consumed=[datetimeoffset]::MinValue
+  if(![datetimeoffset]::TryParseExact($a[4],'o',$culture,$style,[ref]$approved) -or
+     ![datetimeoffset]::TryParseExact($c[5],'o',$culture,$style,[ref]$consumed) -or
+     $a[4] -cne $approved.ToUniversalTime().ToString('o',$culture) -or $c[5] -cne $consumed.ToUniversalTime().ToString('o',$culture) -or
+     $approved -lt $bindingFacts.issuedAt -or $consumed -lt $approved -or $consumed -gt $Now){return $result}
+  # Exact field checks above admit only canonical ASCII, including UTC +00:00 and no final LF.
+  if(!(Test-DevelopmentRecoveryQaPinnedP256Signature $approvalBytes ($ApprovalSignature.Clone()) ($IssuerSpki.Clone()) $IssuerPin) -or
+     !(Test-DevelopmentRecoveryQaPinnedP256Signature $consumeBytes ($ConsumptionSignature.Clone()) ($LedgerSpki.Clone()) $LedgerPin)){return $result}
+  $result.status='SIGNED_PAIR_MATCHED_SOURCE_ONLY'
+ }catch{
+  # Malformed or unsupported evidence retains the same fixed rejection.
+ }
+ return $result
 }
 
 # In-memory exercise only. Reloading this source in the same script scope does not reset a reserved run.

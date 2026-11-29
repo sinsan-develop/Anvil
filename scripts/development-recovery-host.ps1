@@ -436,6 +436,49 @@ function Read-DevelopmentRecoverySourceBinding([hashtable]$Value,[datetimeoffset
  $p.commit=$Value.commit;$p.runId=$Value.runId;$p.issuedAt=$issued.ToString('o');$p.expiresAt=$until.ToString('o')
  return $p
 }
+function Assert-DevelopmentRecoveryQaRole3Metadata([byte[]]$Bytes,[string]$Commit) {
+ $invalid='DEVELOPMENT_RECOVERY_QA_ASSEMBLY_INVALID'
+ if($null -eq $Bytes -or $Bytes.Length -eq 0 -or $Bytes.Length -gt 4194304 -or $Commit -cnotmatch '\A[a-f0-9]{40}\z'){throw $invalid}
+ $stream=[IO.MemoryStream]::new($Bytes,$false)
+ $pe=$null
+ try{
+  $pe=[Reflection.PortableExecutable.PEReader]::new($stream)
+  $headers=$pe.PEHeaders
+  $cor=$headers.CorHeader
+  if(!$pe.HasMetadata -or !$headers.IsDll -or $headers.CoffHeader.Machine -ne [Reflection.PortableExecutable.Machine]::Amd64 -or
+     $headers.PEHeader.Magic -ne [Reflection.PortableExecutable.PEMagic]::PE32Plus -or
+     !($cor.Flags -band [Reflection.PortableExecutable.CorFlags]::ILOnly) -or
+     ($cor.Flags -band [Reflection.PortableExecutable.CorFlags]::NativeEntryPoint) -or $cor.EntryPointTokenOrRelativeVirtualAddress -ne 0){throw $invalid}
+  $metadata=[Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe,[Reflection.Metadata.MetadataReaderOptions]::None)
+  if(!$metadata.IsAssembly){throw $invalid}
+  $match=$null
+  foreach($handle in $metadata.ManifestResources){
+   $row=$metadata.GetManifestResource($handle)
+   if(![string]::Equals($metadata.GetString($row.Name),'Anvil.Qa.Build.V1',[StringComparison]::Ordinal)){continue}
+   if($null -ne $match -or !$row.Implementation.IsNil){throw $invalid}
+   $match=$row
+  }
+  if($null -eq $match){throw $invalid}
+
+  # Validate the entire CLR resource directory and the row's length-prefixed payload against the same raw section.
+  $directory=$cor.ResourcesDirectory
+  $rva=$directory.RelativeVirtualAddress
+  if($rva -le 0 -or $directory.Size -lt 45){throw $invalid}
+  $sectionIndex=$headers.GetContainingSectionIndex($rva)
+  if($sectionIndex -lt 0){throw $invalid}
+  $section=$headers.SectionHeaders[$sectionIndex]
+  $relative=[long]$rva-$section.VirtualAddress
+  $rawStart=[long]$section.PointerToRawData+$relative
+  if($relative -lt 0 -or $section.PointerToRawData -le 0 -or $relative+$directory.Size -gt $section.VirtualSize -or
+     $relative+$directory.Size -gt $section.SizeOfRawData -or $rawStart+$directory.Size -gt $Bytes.Length -or
+     $match.Offset -lt 0 -or $match.Offset -gt $directory.Size-45){throw $invalid}
+  $record=[int]($rawStart+$match.Offset)
+  if([BitConverter]::ToUInt32($Bytes,$record) -ne 41 -or $Bytes[$record+4] -ne 3){throw $invalid}
+  $actualCommit=[Convert]::ToHexString($Bytes,$record+5,40)
+  if($actualCommit -cne [Convert]::ToHexString([Text.Encoding]::ASCII.GetBytes($Commit))){throw $invalid}
+ }catch{throw $invalid}
+ finally{if($pe){$pe.Dispose()};$stream.Dispose()}
+}
 function New-DevelopmentRecoveryQaHostFromAssembly([string]$CaseId,[string]$RunId,[string]$Commit,[datetime]$IssuedAt,[datetime]$ExpiresAt,[string]$ExpectedAssemblySha256) {
  # digest는 외부 exact 실행 결정의 대조값일 뿐 허가가 아니다. 실제 등록 전 I/O보다 먼저 거절한다.
  throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'
@@ -455,6 +498,7 @@ function New-DevelopmentRecoveryQaHostFromAssembly([string]$CaseId,[string]$RunI
   $digest=[Security.Cryptography.SHA256]::Create()
   $actual=[BitConverter]::ToString($digest.ComputeHash($bytes)).Replace('-','')
   if($actual -cne $ExpectedAssemblySha256){throw 'DEVELOPMENT_RECOVERY_QA_ASSEMBLY_INVALID'}
+  if($CaseId -ceq 'PARTIAL_PIN_FAILURE'){Assert-DevelopmentRecoveryQaRole3Metadata $bytes $Commit}
   # hash한 동일 메모리 바이트만 로드한다. 파일명을 다시 열어 LoadFrom하지 않는다.
   $assembly=[Reflection.Assembly]::Load($bytes)
   $type=$assembly.GetType('DevelopmentRecoveryQaHost',$true,$false)
