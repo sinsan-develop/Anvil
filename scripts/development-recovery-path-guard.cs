@@ -166,6 +166,12 @@ internal static class DevelopmentRecoveryPathGuard {
    lastWall=now;lastElapsed=elapsed;
   }
   internal void AssertCurrentWindow(){Fresh();}
+  internal DateTime ChannelIssued{get{return from;}}
+  internal DateTime ChannelUntil{get{return until;}}
+  internal int ChannelRemainingMilliseconds(DateTime deadline){
+   Fresh();
+   return (int)Math.Max(0,Math.Min((deadline-lastWall).TotalMilliseconds,(remainingAtAcquire-lastElapsed).TotalMilliseconds));
+  }
   internal void Check(){
    Fresh();foreach(var pin in pins){Fresh();Require(Same(pin.Before,Read(pin.Handle,pin.Before.Path,pin.Before.Directory)));if(protectedReferencePins.Contains(pin))Security(pin.Handle,user,false);Fresh();}
    Security(parent.Handle,user,true);Fresh();
@@ -1329,6 +1335,101 @@ internal static class DevelopmentRecoveryPathGuard {
 
  // 원 handle만 보관한다. 임의 PID 채택·기존 process 재탐색·외부 Job 입력 API는 없다.
   [DllImport("iphlpapi.dll")]static extern uint GetExtendedTcpTable(IntPtr table,ref uint size,[MarshalAs(UnmanagedType.Bool)]bool order,uint addressFamily,uint tableClass,uint reserved);
+  // Parent end only. The fixed local name is a rendezvous, never an admission claim.
+  sealed class P3OwnedNodeChannel {
+   readonly PathLease paths;
+   readonly int ownerThread=Environment.CurrentManagedThreadId;
+   const int FrameBytes=256;
+   KernelHandle pipe,signal;
+   IntPtr data,overlapped;
+   bool pending,failed,closeAttempted,closed;
+   internal P3OwnedNodeChannel(PathLease owned){paths=owned;}
+   internal KernelHandle Pipe{get{return pipe;}}
+   void Current(){Require(Environment.CurrentManagedThreadId==ownerThread&&!closeAttempted&&!failed);paths.AssertCurrentWindow();}
+   internal void Open(){
+    Current();Require(pipe==null);
+    byte[] descriptor=NewDirectoryDescriptor(paths.Owner);
+    IntPtr security=Marshal.AllocHGlobal(descriptor.Length);
+    try{
+     Marshal.Copy(descriptor,0,security,descriptor.Length);
+     var attributes=new QaSecurityAttributes{Size=(uint)Marshal.SizeOf(typeof(QaSecurityAttributes)),Descriptor=security,Inherit=0};
+     Current();
+     pipe=CreateNamedPipeW(@"\\.\pipe\anvil-v3-p3-owned-node",0x3u|0x40000000u|0x80000u,0x4u|0x2u|0x8u,1,256,256,0,ref attributes);
+     uint flags;Require(pipe!=null&&!pipe.IsInvalid&&GetFileType(pipe)==3&&GetHandleInformation(pipe,out flags)&&flags==0);
+     Current();
+    }catch{failed=true;throw;}finally{Marshal.FreeHGlobal(security);}
+   }
+   void ReleaseCompletedIo(){
+    Require(!pending);
+    if(signal!=null){
+     signal.Dispose();Require(signal.IsInvalid||signal.CloseAttempted&&signal.CloseSucceeded);signal=null;
+    }
+    if(data!=IntPtr.Zero){Marshal.FreeHGlobal(data);data=IntPtr.Zero;}
+    if(overlapped!=IntPtr.Zero){Marshal.FreeHGlobal(overlapped);overlapped=IntPtr.Zero;}
+   }
+   static bool TerminalError(int error){return error==995||error==109||error==232||error==234;}
+   byte[] Transfer(int operation,byte[] outgoing,DateTime deadline){
+    Current();Require(pipe!=null&&!pending&&overlapped==IntPtr.Zero&&signal==null&&data==IntPtr.Zero);
+    var clock=Stopwatch.StartNew();
+    try{
+     Require(paths.ChannelRemainingMilliseconds(deadline)>0);
+     signal=CreateEventW(IntPtr.Zero,true,false,null);uint flags;
+     Require(signal!=null&&!signal.IsInvalid&&GetHandleInformation(signal,out flags)&&flags==0);
+     overlapped=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(QaOverlapped)));
+     Marshal.StructureToPtr(new QaOverlapped{Event=signal.DangerousGetHandle()},overlapped,false);
+     if(operation!=0){data=Marshal.AllocHGlobal(FrameBytes);if(outgoing!=null)Marshal.Copy(outgoing,0,data,outgoing.Length);}
+     Current();Require(paths.ChannelRemainingMilliseconds(deadline)>0);
+     uint count=0;pending=true;
+     bool ok=operation==0?ConnectNamedPipe(pipe,overlapped):operation==1?ReadQaPipe(pipe,data,FrameBytes,out count,overlapped):WriteQaPipe(pipe,data,(uint)outgoing.Length,out count,overlapped);
+     int error=ok?0:Marshal.GetLastWin32Error();
+     if(!ok&&operation==0&&error==535)ok=true; // A peer connected before ConnectNamedPipe.
+     if(ok||error!=997)pending=false;
+     while(pending){
+      Current();
+      long remaining=Math.Min(5000-clock.ElapsedMilliseconds,paths.ChannelRemainingMilliseconds(deadline));
+      Require(remaining>0);
+      uint wait=WaitForSingleObject(signal,(uint)Math.Min(25,remaining));Require(wait==0||wait==258);
+      ok=GetOverlappedResult(pipe,overlapped,out count,false);error=ok?0:Marshal.GetLastWin32Error();
+      if(ok||TerminalError(error))pending=false;else Require(error==996);
+     }
+     Current();Require(ok&&clock.ElapsedMilliseconds<5000&&paths.ChannelRemainingMilliseconds(deadline)>0);
+     byte[] result=new byte[0];
+     if(operation==1){Require(count>0&&count<=FrameBytes);result=new byte[(int)count];Marshal.Copy(data,result,0,result.Length);}
+     if(operation==2)Require(count==outgoing.Length);
+     ReleaseCompletedIo();
+     return result;
+    }catch{failed=true;throw;} // Pending buffers stay owned until cancellation is observed terminal.
+   }
+   internal void Connect(){Transfer(0,null,paths.ChannelUntil.AddSeconds(-30));}
+   internal void Send(string frame){
+    byte[] bytes=Encoding.ASCII.GetBytes(frame);Require(bytes.Length>0&&bytes.Length<=FrameBytes);
+    Transfer(2,bytes,paths.ChannelUntil.AddSeconds(-30));
+   }
+   internal void Expect(string frame){
+    DateTime deadline=paths.ChannelUntil.AddSeconds(frame=="ANVIL_P3_CLOSE_RETURNED_V1"?-15:-30);
+    Require(Encoding.ASCII.GetString(Transfer(1,null,deadline))==frame);
+   }
+   internal bool CloseAfterExit(){
+    Require(Environment.CurrentManagedThreadId==ownerThread);
+    if(closeAttempted)return closed;
+    closeAttempted=true;
+    try{
+     if(pending){
+      var clock=Stopwatch.StartNew();
+      CancelIoEx(pipe,overlapped);
+      while(pending){
+       long remaining=5000-clock.ElapsedMilliseconds;Require(remaining>0);
+       uint count;bool done=GetOverlappedResult(pipe,overlapped,out count,false);int error=done?0:Marshal.GetLastWin32Error();
+       if(done||TerminalError(error)){pending=false;break;}
+       Require(error==996);uint wait=WaitForSingleObject(signal,(uint)Math.Min(25,remaining));Require(wait==0||wait==258);
+      }
+     }
+     ReleaseCompletedIo();
+     if(pipe!=null){pipe.Dispose();Require(pipe.IsInvalid||pipe.CloseAttempted&&pipe.CloseSucceeded);}
+     closed=true;return true;
+    }catch{return false;}
+   }
+  }
   internal sealed class OwnedRuntime:IDisposable {
   readonly PathLease paths;readonly KernelHandle job;readonly List<ProcessInformation> children=new List<ProcessInformation>();
   readonly HashSet<string> roles=new HashSet<string>(StringComparer.Ordinal);
@@ -1337,6 +1438,9 @@ internal static class DevelopmentRecoveryPathGuard {
   NativeProcessInformation unconfirmedStart;
   bool startUnconfirmed;
   ProcessInformation originalNode;
+  P3OwnedNodeChannel nodeChannel;
+  bool nodeChannelAttempted,nodeStartSent,nodeStopAttempted;
+  internal bool NodeProbeAllowed{get{return nodeStartSent&&!nodeStopAttempted;}}
   internal bool PathPinsMayBeReleased{get;private set;}
   internal OwnedRuntime(PathLease lease){
    Require(ProductionAdapterConnected);Require(lease!=null);paths=lease;paths.AttachRuntime(this);
@@ -1386,6 +1490,10 @@ internal static class DevelopmentRecoveryPathGuard {
    string imageHash=role=="NODE"?"d702daa815eabbff763c7d3808e235cf031cf2ca70211b56847bc72f51e240e5":"98d447730047f5df91373e852d057928a921c3d1e89938700ab656ba84b19dc8";
    PinImage(image,imageHash,role=="NODE"?(long?)93915464:null);Check();
    string arguments=role=="NODE"?"\""+DataRoot+@"\n4-recovery-01\artifacts\scripts\development-recovery-entry.ts"+"\"":"-N -L 127.0.0.1:5546:127.0.0.1:5546 -o ExitOnForwardFailure=yes -o BatchMode=yes -o ControlMaster=no -o ControlPath=none WSL-server";
+   if(role=="NODE"){
+    nodeChannel=new P3OwnedNodeChannel(paths);
+    nodeChannel.Open();
+   }
    byte[] environmentBytes=paths.BuildChildEnvironment(role);
    SafeFileHandle[] copies=paths.DuplicateSelectedPins();var imageCopies=new List<SafeFileHandle>();
    IntPtr list=IntPtr.Zero,jobValue=IntPtr.Zero,handleValue=IntPtr.Zero,environment=IntPtr.Zero;bool initialized=false;
@@ -1440,6 +1548,31 @@ internal static class DevelopmentRecoveryPathGuard {
    Require(WaitForSingleObject(node.Process,0)==258);
    paths.Check();
   }
+  void AssertOriginalNodeChannelPeer(){
+   AssertOriginalNodeForProbe();
+   uint pid;Require(GetNamedPipeClientProcessId(nodeChannel.Pipe,out pid)&&pid==originalNode.Pid);
+   AssertOriginalNodeForProbe();
+  }
+  internal void ConnectOriginalNodeChannel(){
+   AssertOriginalNodeForProbe();Require(nodeChannel!=null&&!nodeChannelAttempted);nodeChannelAttempted=true;
+   var invariant=System.Globalization.CultureInfo.InvariantCulture;
+   nodeChannel.Connect();
+   AssertOriginalNodeChannelPeer();
+   nodeChannel.Expect("ANVIL_P3_HELLO_V1");
+   AssertOriginalNodeChannelPeer();
+   nodeChannel.Send("ANVIL_P3_START_V1|"+paths.ChannelIssued.ToString("o",invariant)+"|"+paths.ChannelUntil.ToString("o",invariant));
+   AssertOriginalNodeChannelPeer();
+   nodeStartSent=true;
+  }
+  internal void RequestOriginalNodeStop(){
+   Require(nodeStartSent&&!nodeStopAttempted);
+   nodeStopAttempted=true;
+   AssertOriginalNodeChannelPeer();
+   nodeChannel.Send("ANVIL_P3_STOP_V1");
+   AssertOriginalNodeChannelPeer();
+   nodeChannel.Expect("ANVIL_P3_CLOSE_RETURNED_V1");
+   AssertOriginalNodeChannelPeer();
+  }
   static int ReadTcpPort(IntPtr row,int offset){
    // The DWORD holds the network-order port in its low two bytes; the remaining bytes are unused.
    int value=Marshal.ReadInt32(row,offset);
@@ -1490,6 +1623,7 @@ internal static class DevelopmentRecoveryPathGuard {
    Require(Environment.CurrentManagedThreadId==ownerThread);
    if(!disposed){
     if(!ObserveExit())throw new InvalidOperationException("DEVELOPMENT_RECOVERY_TERMINATION_UNCONFIRMED");
+    if(nodeChannel!=null&&!nodeChannel.CloseAfterExit())throw new InvalidOperationException("DEVELOPMENT_RECOVERY_CHANNEL_CLOSE_UNCONFIRMED");
     disposed=true;
     bool unknown=false;
     foreach(var child in children){child.Thread.Dispose();child.Process.Dispose();unknown|=!child.Thread.CloseSucceeded||!child.Process.CloseSucceeded;}
@@ -1526,10 +1660,20 @@ internal static class DevelopmentRecoveryPathGuard {
    Require(runtime!=null&&!startFaulted&&!cleanupRequested);
    try{runtime.StartFixed(role);}catch{startFaulted=true;throw;}
   }
+  internal void ConnectOwnedNodeChannel(){
+   RequireOwnerThread();
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested);
+   try{runtime.ConnectOriginalNodeChannel();}catch{startFaulted=true;throw;}
+  }
+  internal void RequestOwnedNodeStop(){
+   RequireOwnerThread();
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested);
+   runtime.RequestOriginalNodeStop();
+  }
   // This is source for the owner-thread probe input; liveness alone does not identify the HTTPS peer.
   internal byte[] ReadOwnedNodeProbeCa(){
    RequireOwnerThread();
-   Require(runtime!=null&&!startFaulted&&!cleanupRequested);
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested&&runtime.NodeProbeAllowed);
    runtime.AssertOriginalNodeForProbe();
    byte[] bytes=paths.ReadPinnedProbeCa();
    runtime.AssertOriginalNodeForProbe();
@@ -1537,7 +1681,7 @@ internal static class DevelopmentRecoveryPathGuard {
   }
   internal void AssertOwnedNodeProbePeer(string clientAddress,int clientPort,string serverAddress,int serverPort){
    RequireOwnerThread();
-   Require(runtime!=null&&!startFaulted&&!cleanupRequested);
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested&&runtime.NodeProbeAllowed);
    runtime.AssertOriginalNodeProbePeer(clientAddress,clientPort,serverAddress,serverPort);
   }
 

@@ -948,7 +948,7 @@ test('C# 소스: runtime 부분 획득 및 종료·close 불명은 PathLease 해
  assert.match(runtime,/children\.Add\(created\);[\s\S]+Require\(ResumeThread\(created\.Thread\)==1\);/);
  assert.match(runtime,/foreach\(var child in children\)exited&=WaitForSingleObject\(child\.Process,0\)==0;\s*return exited&&ActiveCount\(\)==0;/);
  const release=runtime.slice(runtime.indexOf('public void Dispose()'));
- assert.match(release,/if\(!ObserveExit\(\)\)throw [^\n]+;\s*disposed=true;/);
+ assert.match(release,/if\(!ObserveExit\(\)\)throw [^\n]+;\s*if\(nodeChannel!=null&&!nodeChannel\.CloseAfterExit\(\)\)throw [^\n]+;\s*disposed=true;/);
  assert.match(release,/unknown\|=!child\.Thread\.CloseSucceeded\|\|!child\.Process\.CloseSucceeded;[\s\S]+unknown\|=!imagePins\[i\]\.CloseSucceeded;/);
  assert.match(release,/job\.Dispose\(\);unknown\|=!job\.CloseSucceeded;\s*PathPinsMayBeReleased=!unknown;\s*}\s*if\(!PathPinsMayBeReleased\)throw [^\n]+;\s*paths\.Dispose\(\);/);
 });
@@ -1055,6 +1055,30 @@ test('C# source: P3 startup pins only the approved Node 24.22.1 bytes before Cre
  assert.doesNotMatch(entry,/\bfrom\s*['"][^'"]*main\.ts/);
 });
 
+test('C# source: P3 owned pipe opens before Node creation and sends START/STOP only to the original Node peer',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const runtime=source.slice(source.indexOf('internal sealed class OwnedRuntime'),source.indexOf('internal sealed class ProductionHostRun'));
+ assert.match(runtime,/if\(role=="NODE"\)\{\s*nodeChannel=new P3OwnedNodeChannel\(paths\);\s*nodeChannel\.Open\(\);\s*\}[\s\S]*CreateProcessW\(image,/);
+ assert.match(runtime,/void AssertOriginalNodeChannelPeer\(\)\{\s*AssertOriginalNodeForProbe\(\);\s*uint pid;Require\(GetNamedPipeClientProcessId\(nodeChannel\.Pipe,out pid\)&&pid==originalNode\.Pid\);\s*AssertOriginalNodeForProbe\(\);/);
+ assert.match(runtime,/nodeChannel\.Connect\(\);\s*AssertOriginalNodeChannelPeer\(\);\s*nodeChannel\.Expect\("ANVIL_P3_HELLO_V1"\);\s*AssertOriginalNodeChannelPeer\(\);\s*nodeChannel\.Send\(/);
+ assert.match(runtime,/nodeStopAttempted=true;\s*AssertOriginalNodeChannelPeer\(\);\s*nodeChannel\.Send\("ANVIL_P3_STOP_V1"\);\s*AssertOriginalNodeChannelPeer\(\);\s*nodeChannel\.Expect\("ANVIL_P3_CLOSE_RETURNED_V1"\)/);
+ assert.match(source,/internal void ConnectOwnedNodeChannel\(\)\{\s*RequireOwnerThread\(\);[\s\S]*runtime\.ConnectOriginalNodeChannel\(\);/);
+ assert.match(source,/internal void RequestOwnedNodeStop\(\)\{\s*RequireOwnerThread\(\);[\s\S]*runtime\.RequestOriginalNodeStop\(\);/);
+});
+
+test('C# source: P3 owner retains pending pipe I/O and refuses to release path pins if channel close is unknown',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const channel=source.slice(source.indexOf('sealed class P3OwnedNodeChannel'),source.indexOf('internal sealed class OwnedRuntime'));
+ assert.match(channel,/CreateNamedPipeW\([^\n]+0x3u\|0x40000000u\|0x80000u,0x4u\|0x2u\|0x8u,1,256,256/);
+ assert.match(channel,/CancelIoEx\(pipe,overlapped\);[\s\S]*GetOverlappedResult\(pipe,overlapped,out count,false\)/);
+ assert.match(channel,/Math\.Min\(5000-clock\.ElapsedMilliseconds,paths\.ChannelRemainingMilliseconds\(deadline\)\)/);
+ assert.doesNotMatch(channel,/DisconnectNamedPipe|OpenClient\(|GetEnvironmentVariable|QaReportIo|QaRunBinding/);
+ assert.match(channel,/Require\(!pending\);[\s\S]*Marshal\.FreeHGlobal\(data\)/);
+ assert.match(source,/if\(!ObserveExit\(\)\)throw [^\n]+;\s*if\(nodeChannel!=null&&!nodeChannel\.CloseAfterExit\(\)\)throw [^\n]+;\s*disposed=true;/);
+ const entry=readFileSync('scripts/development-recovery-entry.ts','utf8');
+ assert.match(entry,/function openRegisteredRecoveryParentChannel\(\)[^{]*\{\s*(?:\/\/[^\n]+\s*)+throw Error\('DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED'\);/);
+});
+
 test('C# source: P3 probe reads a bounded CA from the retained pin only while the original Node remains live',()=>{
  const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
  const ca=source.slice(source.indexOf('internal byte[] ReadPinnedProbeCa('),source.indexOf('internal byte[] BuildChildEnvironment('));
@@ -1067,7 +1091,7 @@ test('C# source: P3 probe reads a bounded CA from the retained pin only while th
  const runtime=source.slice(source.indexOf('internal sealed class OwnedRuntime'),source.indexOf('struct QaSecurityAttributes'));
  assert.match(runtime,/created\.Created=begun\.Ticks;\s*Check\(\);Require\(ResumeThread\(created\.Thread\)==1\);\s*if\(role=="NODE"\)originalNode=created;/);
  assert.match(runtime,/void AssertOriginalNodeForProbe\(\)[\s\S]*Check\(\);[\s\S]*GetProcessId\(node\.Process\)==node\.Pid[\s\S]*IsProcessInJob\(node\.Process,job,out member\)&&member[\s\S]*begun\.Ticks==node\.Created[\s\S]*WaitForSingleObject\(node\.Process,0\)==258/);
- assert.match(runtime,/internal byte\[\] ReadOwnedNodeProbeCa\(\)\{\s*RequireOwnerThread\(\);\s*Require\(runtime!=null&&!startFaulted&&!cleanupRequested\);\s*runtime\.AssertOriginalNodeForProbe\(\);\s*byte\[\] bytes=paths\.ReadPinnedProbeCa\(\);\s*runtime\.AssertOriginalNodeForProbe\(\);\s*return bytes;/);
+ assert.match(runtime,/internal byte\[\] ReadOwnedNodeProbeCa\(\)\{\s*RequireOwnerThread\(\);\s*Require\(runtime!=null&&!startFaulted&&!cleanupRequested&&runtime\.NodeProbeAllowed\);\s*runtime\.AssertOriginalNodeForProbe\(\);\s*byte\[\] bytes=paths\.ReadPinnedProbeCa\(\);\s*runtime\.AssertOriginalNodeForProbe\(\);\s*return bytes;/);
 });
 
 test('C# source: P3 checks a unique established reversed TCP tuple against the original Node around a bounded owner-table read',()=>{
@@ -1081,7 +1105,7 @@ test('C# source: P3 checks a unique established reversed TCP tuple against the o
  assert.match(method,/matches\+\+;\s*Require\(matches==1&&Marshal\.ReadInt32\(row,0\)==5&&unchecked\(\(uint\)Marshal\.ReadInt32\(row,20\)\)==node\.Pid\);/);
  assert.match(method,/Require\(matches==1\);\s*\}finally\{Marshal\.FreeHGlobal\(table\);\}\s*AssertOriginalNodeForProbe\(\);/);
  assert.doesNotMatch(method,/OpenProcess|GetProcessById/);
- assert.match(source,/internal void AssertOwnedNodeProbePeer\([^\n]+\)\{\s*RequireOwnerThread\(\);\s*Require\(runtime!=null&&!startFaulted&&!cleanupRequested\);\s*runtime\.AssertOriginalNodeProbePeer/);
+ assert.match(source,/internal void AssertOwnedNodeProbePeer\([^\n]+\)\{\s*RequireOwnerThread\(\);\s*Require\(runtime!=null&&!startFaulted&&!cleanupRequested&&runtime\.NodeProbeAllowed\);\s*runtime\.AssertOriginalNodeProbePeer/);
 });
 
 test('C# source: the host retains the original pair after partial start, unconfirmed exit, or failed close',()=>{
