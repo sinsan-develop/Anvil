@@ -72,44 +72,61 @@ function Test-DevelopmentRecoveryQaPinnedP256Signature([byte[]]$Bytes,[byte[]]$S
  finally{$key.Dispose()}
 }
 
-# Pure byte verification only. Pins and the expected attempt must eventually come from a separate trusted platform boundary.
-# No loader calls this function and a matching signature pair cannot grant authority.
+function Read-DevelopmentRecoveryQaPartialPinSignedApproval(
+ [hashtable]$Binding,[string]$ExpectedAttempt,[datetimeoffset]$Now,[byte[]]$Approval,[byte[]]$Signature,[byte[]]$IssuerSpki,[string]$IssuerPin
+) {
+ $idPattern='\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
+ if($ExpectedAttempt -cnotmatch $idPattern -or !$Approval -or $Approval.Length -gt 512 -or $Signature.Length -ne 64 -or $IssuerSpki.Length -ne 91){return}
+ try{
+  $bindingFacts=Read-DevelopmentRecoveryQaPartialPinBindingFields $Binding $Now
+  if($null -eq $bindingFacts){return}
+  $approvalBytes=[byte[]]$Approval.Clone();$signatureBytes=[byte[]]$Signature.Clone()
+  $ascii=[Text.Encoding]::ASCII
+  $bindingText="ANVIL.R1.PARTIAL_PIN_FAILURE.BINDING.V1`n"+$bindingFacts.fields
+  $bindingHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($ascii.GetBytes($bindingText))).ToLowerInvariant()
+  $approvalHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($approvalBytes)).ToLowerInvariant()
+  $a=$ascii.GetString($approvalBytes).Split("`n")
+  if($a.Length -ne 5 -or $a[0] -cne 'ANVIL.R1.PARTIAL_PIN_FAILURE.APPROVAL.V1' -or $a[1] -cnotmatch $idPattern -or
+     $a[2] -cne $bindingHash -or $a[3] -cne $ExpectedAttempt){return}
+  $approved=[datetimeoffset]::MinValue
+  if(![datetimeoffset]::TryParseExact($a[4],'o',[cultureinfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$approved) -or
+     $a[4] -cne $approved.ToUniversalTime().ToString('o',[cultureinfo]::InvariantCulture) -or
+     $approved -lt $bindingFacts.issuedAt -or $approved -gt $Now){return}
+  if(!(Test-DevelopmentRecoveryQaPinnedP256Signature $approvalBytes $signatureBytes ($IssuerSpki.Clone()) $IssuerPin)){return}
+  return @{bytes=$approvalBytes;signature=$signatureBytes;hash=$approvalHash;bindingHash=$bindingHash;decisionId=$a[1];
+          attempt=$ExpectedAttempt;approvedAt=$approved;expiresAt=$bindingFacts.expiresAt;issuerPin=$IssuerPin}
+ }catch{return}
+}
+
+# The caller retains the original verified approval; this returns evidence correlation, not execution authority.
+function Test-DevelopmentRecoveryQaPartialPinSignedConsumption(
+ [hashtable]$VerifiedApproval,[datetimeoffset]$Now,[byte[]]$Consumption,[byte[]]$Signature,[byte[]]$LedgerSpki,[string]$LedgerPin
+) {
+ if(!$VerifiedApproval -or $LedgerPin -ceq $VerifiedApproval.issuerPin -or $Now.Offset -ne [timespan]::Zero -or
+    $Now -lt $VerifiedApproval.approvedAt -or $Now -ge $VerifiedApproval.expiresAt -or !$Consumption -or $Consumption.Length -gt 512 -or
+    $Signature.Length -ne 64 -or $LedgerSpki.Length -ne 91){return $false}
+ try{
+  $bytes=[byte[]]$Consumption.Clone()
+  $c=[Text.Encoding]::ASCII.GetString($bytes).Split("`n")
+  if($c.Length -ne 7 -or $c[0] -cne 'ANVIL.R1.PARTIAL_PIN_FAILURE.CONSUMPTION.V1' -or $c[1] -cne $VerifiedApproval.decisionId -or
+     $c[2] -cne $VerifiedApproval.bindingHash -or $c[3] -cne $VerifiedApproval.hash -or $c[4] -cne $VerifiedApproval.attempt -or $c[6] -cne 'COMMITTED'){return $false}
+  $consumed=[datetimeoffset]::MinValue
+  if(![datetimeoffset]::TryParseExact($c[5],'o',[cultureinfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$consumed) -or
+     $c[5] -cne $consumed.ToUniversalTime().ToString('o',[cultureinfo]::InvariantCulture) -or
+     $consumed -lt $VerifiedApproval.approvedAt -or $consumed -gt $Now){return $false}
+  return Test-DevelopmentRecoveryQaPinnedP256Signature $bytes ($Signature.Clone()) ($LedgerSpki.Clone()) $LedgerPin
+ }catch{return $false}
+}
+
 function Test-DevelopmentRecoveryQaPartialPinSignedAdmission(
  [hashtable]$Binding,[string]$ExpectedAttempt,[datetimeoffset]$Now,
  [byte[]]$Approval,[byte[]]$ApprovalSignature,[byte[]]$Consumption,[byte[]]$ConsumptionSignature,
  [byte[]]$IssuerSpki,[string]$IssuerPin,[byte[]]$LedgerSpki,[string]$LedgerPin
 ) {
  $result=@{kind='SIGNED_ADMISSION_SOURCE_ONLY';status='SIGNED_ADMISSION_REJECTED';osVerified=$false;executionAuthorized=$false}
- $idPattern='\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
- if($ExpectedAttempt -cnotmatch $idPattern -or $IssuerPin -ceq $LedgerPin -or
-    !$Approval -or $Approval.Length -gt 512 -or !$Consumption -or $Consumption.Length -gt 512 -or
-    $ApprovalSignature.Length -ne 64 -or $ConsumptionSignature.Length -ne 64 -or $IssuerSpki.Length -ne 91 -or $LedgerSpki.Length -ne 91){return $result}
- try{
-  $bindingFacts=Read-DevelopmentRecoveryQaPartialPinBindingFields $Binding $Now
-  if($null -eq $bindingFacts){return $result}
-  $approvalBytes=[byte[]]$Approval.Clone();$consumeBytes=[byte[]]$Consumption.Clone()
-  $ascii=[Text.Encoding]::ASCII
-  $bindingText="ANVIL.R1.PARTIAL_PIN_FAILURE.BINDING.V1`n"+$bindingFacts.fields
-  $bindingHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($ascii.GetBytes($bindingText))).ToLowerInvariant()
-  $approvalHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($approvalBytes)).ToLowerInvariant()
-  $a=$ascii.GetString($approvalBytes).Split("`n")
-  $c=$ascii.GetString($consumeBytes).Split("`n")
-  if($a.Length -ne 5 -or $c.Length -ne 7 -or $a[0] -cne 'ANVIL.R1.PARTIAL_PIN_FAILURE.APPROVAL.V1' -or
-     $c[0] -cne 'ANVIL.R1.PARTIAL_PIN_FAILURE.CONSUMPTION.V1' -or $a[1] -cnotmatch $idPattern -or $c[1] -cne $a[1] -or
-     $a[2] -cne $bindingHash -or $c[2] -cne $bindingHash -or $c[3] -cne $approvalHash -or
-     $a[3] -cne $ExpectedAttempt -or $c[4] -cne $ExpectedAttempt -or $c[6] -cne 'COMMITTED'){return $result}
-  $culture=[cultureinfo]::InvariantCulture;$style=[Globalization.DateTimeStyles]::None
-  $approved=[datetimeoffset]::MinValue;$consumed=[datetimeoffset]::MinValue
-  if(![datetimeoffset]::TryParseExact($a[4],'o',$culture,$style,[ref]$approved) -or
-     ![datetimeoffset]::TryParseExact($c[5],'o',$culture,$style,[ref]$consumed) -or
-     $a[4] -cne $approved.ToUniversalTime().ToString('o',$culture) -or $c[5] -cne $consumed.ToUniversalTime().ToString('o',$culture) -or
-     $approved -lt $bindingFacts.issuedAt -or $consumed -lt $approved -or $consumed -gt $Now){return $result}
-  # Exact field checks above admit only canonical ASCII, including UTC +00:00 and no final LF.
-  if(!(Test-DevelopmentRecoveryQaPinnedP256Signature $approvalBytes ($ApprovalSignature.Clone()) ($IssuerSpki.Clone()) $IssuerPin) -or
-     !(Test-DevelopmentRecoveryQaPinnedP256Signature $consumeBytes ($ConsumptionSignature.Clone()) ($LedgerSpki.Clone()) $LedgerPin)){return $result}
+ $verified=Read-DevelopmentRecoveryQaPartialPinSignedApproval $Binding $ExpectedAttempt $Now $Approval $ApprovalSignature $IssuerSpki $IssuerPin
+ if(Test-DevelopmentRecoveryQaPartialPinSignedConsumption $verified $Now $Consumption $ConsumptionSignature $LedgerSpki $LedgerPin){
   $result.status='SIGNED_PAIR_MATCHED_SOURCE_ONLY'
- }catch{
-  # Malformed or unsupported evidence retains the same fixed rejection.
  }
  return $result
 }

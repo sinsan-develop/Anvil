@@ -145,8 +145,10 @@ test('R1 PARTIAL_PIN_FAILURE 소스는 기존 차단 뒤 원 최종 Cleanup만 �
  const source=readFileSync('scripts/development-recovery-host.ps1','utf8');
  const host=source.slice(source.indexOf('function Invoke-DevelopmentRecoveryQaOwnedHost('));
  assert.match(host,/\{\s*(?:#[^\n]+\s*)?throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'\s*if/);
- assert.match(host,/\}\s*elseif\(\$CaseId -ceq 'PARTIAL_PIN_FAILURE'\)\{\s*if\(\$hostState -ceq 'QA_HOST_RETURNED_NOT_OS_VALIDATED'\)\{\s*\$hostState=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot \$RunId \$Commit \$cleanup\s*\}else\{\$hostState='QA_PARTIAL_PIN_FAILURE_UNKNOWN'\}/);
- assert.match(host,/ownedHost=\$ownedHost;observation=\$observation;cleanup=\$cleanup;state=\$hostState;osVerified=\$false;executionAuthorized=\$false/);
+ assert.match(host,/finally\{try\{\$cleanup=\$OwnedHost\.Cleanup\(\)\}catch\{\$returned=\$false\}\}\s*if\(\$returned\)\{\$status=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot \$RunId \$Commit \$cleanup\}/);
+ assert.match(host,/ownedHost=\$OwnedHost;observation=\$observation;cleanup=\$cleanup;state=\$status;osVerified=\$false;executionAuthorized=\$false/);
+ assert.match(host,/\$registeredPartialPinAdapter=\$null\s*\$registeredNativeFactory=\$null[^\n]*\s*if\([^\n]+throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'/);
+ assert.match(host,/Inspect=\{[^\n]+Assert-DevelopmentRecoveryQaRole3Metadata \$Bytes \$ApprovedCommit\}\s*Load=\{param\(\[byte\[\]\]\$Bytes\) \[Reflection\.Assembly\]::Load\(\$Bytes\)\}/);
 });
 
 const r1ConsumeSetup=`$ErrorActionPreference='Stop';. ./scripts/development-recovery-os-qa.ps1
@@ -271,6 +273,94 @@ try{
  const noEffects={kind:'SIGNED_ADMISSION_SOURCE_ONLY',osVerified:false,executionAuthorized:false};
  assert.deepEqual(actual.valid,{...noEffects,status:'SIGNED_PAIR_MATCHED_SOURCE_ONLY'});
  assert.deepEqual(actual.invalid,Array.from({length:24},()=>({...noEffects,status:'SIGNED_ADMISSION_REJECTED'})));
+});
+
+test('R1 protected caller orders signed approval, one consume, private-byte inspection, and original-owner cleanup',{skip:process.platform!=='win32'},()=>{
+ const result=r1ConsumePowerShell(`
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/development-recovery-host.ps1'),[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'PS_PARSE_FAILED'}
+foreach($name in @('Invoke-DevelopmentRecoveryQaPartialPinPipeline','Invoke-DevelopmentRecoveryQaOriginalLifecycle','Read-DevelopmentRecoveryQaPartialPinFailureSnapshot')){
+ $fn=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true)
+ if(!$fn){throw ('PIPELINE_FUNCTION_MISSING:'+ $name)}
+ . ([scriptblock]::Create($fn.Extent.Text))
+}
+function Bytes($s){return ,([Text.Encoding]::ASCII.GetBytes($s))}
+function Hash([byte[]]$b){[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b)).ToLowerInvariant()}
+function Sign($key,[byte[]]$b){return ,($key.SignData($b,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation))}
+$issuer=[Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+$ledger=[Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+try{
+ $results=@{}
+ foreach($mode in @('ok','tamper','missing','unknown','duplicate','reenter','replace','inspect-mutation','expired','revoked','load','factory','execute','close')){
+  $events=[Collections.Generic.List[string]]::new()
+  $f=New-Fixture 'r1-pipeline'
+  $dll=[byte[]]@(1,2,3);$f.binding.artifactSha256=Hash $dll
+  $attempt='00000000-0000-4000-8000-000000000091';$decision=$f.decision.decisionId
+  $facts=Read-DevelopmentRecoveryQaPartialPinBindingFields $f.binding $start
+  $hash=Hash (Bytes ("ANVIL.R1.PARTIAL_PIN_FAILURE.BINDING.V1\`n"+$facts.fields))
+  $time=$start.ToString('o')
+  $approval=Bytes (@('ANVIL.R1.PARTIAL_PIN_FAILURE.APPROVAL.V1',$decision,$hash,$attempt,$time) -join "\`n")
+  $status=if($mode -ceq 'unknown'){'UNKNOWN'}elseif($mode -ceq 'duplicate'){'ALREADY_CONSUMED'}else{'COMMITTED'}
+  $receipt=Bytes (@('ANVIL.R1.PARTIAL_PIN_FAILURE.CONSUMPTION.V1',$decision,$hash,(Hash $approval),$attempt,$time,$status) -join "\`n")
+  $context=@{binding=$f.binding;attempt=$attempt;approval=$approval;approvalSignature=(Sign $issuer $approval);issuerSpki=$issuer.ExportSubjectPublicKeyInfo();ledgerSpki=$ledger.ExportSubjectPublicKeyInfo()}
+  $context.issuerPin=Hash $context.issuerSpki;$context.ledgerPin=Hash $context.ledgerSpki
+  if($mode -ceq 'tamper'){$approval[1]=0}
+  $state=@{}
+  $image=[object]::new()
+  $owner=[pscustomobject]@{}
+  $owner|Add-Member ScriptMethod Execute { $events.Add('execute');if($mode -ceq 'execute'){throw 'TEST_EXECUTE'} }
+  $owner|Add-Member ScriptMethod Cleanup {
+   $events.Add('cleanup')
+   if($mode -ceq 'close'){throw 'TEST_CLOSE'}
+   $snapshot=[string[][]]::new(9);$closed='HANDLES_CLOSED_FIXTURE_PRESERVED_NOT_OS_VALIDATED'
+   $snapshot[0]=@('PARTIAL_PIN_FAILURE',$f.binding.runId,$f.binding.commit,'QA_FAILURE_RECEIPT_RECORDED_NOT_OS_VALIDATED','NOT_STARTED','NOT_OS_VALIDATED','NOT_ACCEPTANCE')
+   $snapshot[1]=@();$snapshot[2]=@('NOT_ATTEMPTED',$closed,'NOT_APPLICABLE')
+   $snapshot[3]=@('PARTIAL_PIN_FAILURE','QA_INJECTED_PARTIAL_PIN_FAILURE_NOT_OS_VALIDATED','PARTIAL_ACQUISITION_PRESERVED_UNCONFIRMED',$closed)
+   $snapshot[4]=@('NOT_OBSERVED','NOT_OBSERVED','NOT_OBSERVED');$snapshot[5]=@('NOT_OBSERVED','CHILD_PIN_LIFETIME_NOT_VERIFIED')
+   $snapshot[6]=@('STOP_NOT_REQUESTED','FALLBACK_NOT_REQUESTED','NOT_OBSERVED','NOT_OBSERVED')
+   $snapshot[7]=@('FIXED_QA_IMAGES_NOT_CONNECTED','NOT_OBSERVED','NOT_OBSERVED','EXTERNAL_ARTIFACT_TRUST_NOT_CONNECTED')
+   $snapshot[8]=@('G_NOT_CREATED','G_BODY_NOT_CONNECTED','NOT_OS_VALIDATED')
+   return ,$snapshot
+  }
+  $ports=@{
+   Current={if($events.Contains('inspect')){if($mode -ceq 'revoked'){throw 'REVOKED'};if($mode -ceq 'expired'){return $start.AddSeconds(10)}};return $start}
+   Consume={param($a,$sig,$id,$attemptId)
+    if((Hash $a) -cne (Hash $approval) -or $id -cne $decision -or $attemptId -cne $attempt){throw 'WRONG_REQUEST'}
+    $events.Add('consume')
+    if($mode -ceq 'reenter'){
+     $nested=Invoke-DevelopmentRecoveryQaPartialPinPipeline $context $ports $state
+     $events.Add($nested.state)
+    }
+    if($mode -ceq 'missing'){return};return @{bytes=$receipt;signature=(Sign $ledger $receipt)}
+   }
+   ReadArtifact={$events.Add('read');if($mode -ceq 'replace'){$dll[0]=9};return ,$dll}
+   Inspect={param($bytes,$commit)if((Hash $bytes) -cne $f.binding.artifactSha256 -or $commit -cne $f.binding.commit){throw 'WRONG_BYTES'};$events.Add('inspect');if($mode -ceq 'inspect-mutation'){$bytes[0]=9}}
+   Load={param($bytes)if((Hash $bytes) -cne $f.binding.artifactSha256){throw 'REPLACED'};$events.Add('load');if($mode -ceq 'load'){throw 'TEST_LOAD'};return $image}
+   Create={param($loaded,$run,$commit,$from,$to)if(![object]::ReferenceEquals($loaded,$image) -or $run -cne $f.binding.runId){throw 'WRONG_OWNER'};$events.Add('factory');if($mode -ceq 'factory'){throw 'TEST_FACTORY'};return $owner}
+  }
+  $out=Invoke-DevelopmentRecoveryQaPartialPinPipeline $context $ports $state
+  $again=Invoke-DevelopmentRecoveryQaPartialPinPipeline $context $ports $state
+  $results[$mode]=@{events=@($events);status=$out.state;repeat=$again.state;image=[object]::ReferenceEquals($state.image,$image);owner=[object]::ReferenceEquals($state.ownedHost,$owner);authorized=$out.executionAuthorized;verified=$out.osVerified}
+ }
+ $results|ConvertTo-Json -Depth 5 -Compress
+}finally{$issuer.Dispose();$ledger.Dispose()}
+`);
+ const expected=(events:string[],status:string,image=false,owner=false)=>({
+  events,status,repeat:'QA_PARTIAL_PIN_ATTEMPT_ALREADY_STARTED',image,owner,authorized:false,verified:false,
+ });
+ const prefix=['consume','read','inspect'];
+ const lifecycle=[...prefix,'load','factory','execute','cleanup'];
+ assert.deepEqual(result.ok,expected(lifecycle,'QA_PARTIAL_PIN_FAILURE_CLOSE_OBSERVED_NOT_OS_VALIDATED',true,true));
+ assert.deepEqual(result.reenter,expected(['consume','QA_PARTIAL_PIN_ATTEMPT_ALREADY_STARTED',...lifecycle.slice(1)],'QA_PARTIAL_PIN_FAILURE_CLOSE_OBSERVED_NOT_OS_VALIDATED',true,true));
+ assert.deepEqual(result.tamper,expected([],'QA_PARTIAL_PIN_APPROVAL_REJECTED'));
+ for(const mode of ['missing','unknown','duplicate'])assert.deepEqual(result[mode],expected(['consume'],'QA_PARTIAL_PIN_CONSUMPTION_UNCONFIRMED'));
+ assert.deepEqual(result.replace,expected(['consume','read'],'QA_PARTIAL_PIN_ARTIFACT_REJECTED'));
+ assert.deepEqual(result['inspect-mutation'],expected(prefix,'QA_PARTIAL_PIN_ARTIFACT_REJECTED'));
+ for(const mode of ['expired','revoked'])assert.deepEqual(result[mode],expected(prefix,'QA_PARTIAL_PIN_CURRENTNESS_UNCONFIRMED'));
+ assert.deepEqual(result.load,expected([...prefix,'load'],'QA_PARTIAL_PIN_HOST_UNCONFIRMED'));
+ assert.deepEqual(result.factory,expected([...prefix,'load','factory'],'QA_PARTIAL_PIN_HOST_UNCONFIRMED',true));
+ for(const mode of ['execute','close'])assert.deepEqual(result[mode],expected(lifecycle,'QA_PARTIAL_PIN_FAILURE_UNKNOWN',true,true));
 });
 
 function r1FileWorker(run:string,decisionId:string){
