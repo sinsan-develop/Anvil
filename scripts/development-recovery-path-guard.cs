@@ -1363,14 +1363,17 @@ internal static class DevelopmentRecoveryPathGuard {
    KernelHandle token;Require(OpenProcessToken(process,8,out token));
    using(token){uint length;GetTokenInformation(token,1,IntPtr.Zero,0,out length);Require(length>0&&length<=65536);IntPtr data=Marshal.AllocHGlobal((int)length);try{Require(GetTokenInformation(token,1,data,length,out length));Require(owner.Equals(new SecurityIdentifier(Marshal.ReadIntPtr(data))));}finally{Marshal.FreeHGlobal(data);}}
   }
-  void PinImage(string path,string hash){
+  void PinImage(string path,string hash,long? expectedSize){
    // 두 고정 설치 image도 parent 경로부터 원 handle로 pin한다. 새 프로그램/임의경로0.
    paths.AssertCurrentWindow();KernelHandle drive=CreateFileW(@"\\?\C:\",ReadControl|ReadAttributes|Synchronize|0x20,ShareRead|ShareWrite,IntPtr.Zero,3,BackupSemantics|OpenReparse,IntPtr.Zero);
    imagePins.Add(drive);Read(drive,@"C:\",true);RequireNtfs(drive);KernelHandle at=drive;string expected=@"C:\";
    string[] segments=path.Substring(3).Split('\\');
    for(int i=0;i<segments.Length;i++){paths.AssertCurrentWindow();expected=Path.Combine(expected,segments[i]);at=Relative(at,segments[i],i<segments.Length-1,false,paths.Owner);imagePins.Add(at);Read(at,expected,i<segments.Length-1);paths.AssertCurrentWindow();}
+   Fact before=Read(at,path,false);
+   Require(!expectedSize.HasValue||before.Size==expectedSize.Value);
    SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),at,GetCurrentProcess(),out copy,0,false,2));
    using(copy)using(var file=new FileStream(copy,FileAccess.Read))using(var sha=SHA256.Create())Require(BitConverter.ToString(sha.ComputeHash(file)).Replace("-","").ToLowerInvariant()==hash);
+   Require(Same(before,Read(at,path,false)));
   }
   internal void StartFixed(string role){
    Require(Environment.CurrentManagedThreadId==ownerThread);
@@ -1379,8 +1382,9 @@ internal static class DevelopmentRecoveryPathGuard {
   void StartFixedCore(string role){
    Check();paths.RequirePinnedManifest();Require(started<2&&(role=="NODE"||role=="TUNNEL")&&!roles.Contains(role));
    string image=role=="NODE"?@"C:\Program Files\nodejs\node.exe":@"C:\Windows\System32\OpenSSH\ssh.exe";
-   string imageHash=role=="NODE"?"9a4eb5f1c29c6a2e93852ead46b999e284a6a5ca8bab4d4e241d587d025a52de":"98d447730047f5df91373e852d057928a921c3d1e89938700ab656ba84b19dc8";
-   PinImage(image,imageHash);Check();
+   // Exact Node v24.22.1 image for this P3 runtime only. The SSH pin remains separate.
+   string imageHash=role=="NODE"?"d702daa815eabbff763c7d3808e235cf031cf2ca70211b56847bc72f51e240e5":"98d447730047f5df91373e852d057928a921c3d1e89938700ab656ba84b19dc8";
+   PinImage(image,imageHash,role=="NODE"?(long?)93915464:null);Check();
    string arguments=role=="NODE"?"\""+DataRoot+@"\n4-recovery-01\artifacts\scripts\development-recovery-entry.ts"+"\"":"-N -L 127.0.0.1:5546:127.0.0.1:5546 -o ExitOnForwardFailure=yes -o BatchMode=yes -o ControlMaster=no -o ControlPath=none WSL-server";
    byte[] environmentBytes=paths.BuildChildEnvironment(role);
    SafeFileHandle[] copies=paths.DuplicateSelectedPins();var imageCopies=new List<SafeFileHandle>();

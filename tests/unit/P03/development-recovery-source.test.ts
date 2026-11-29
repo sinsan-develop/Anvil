@@ -843,6 +843,20 @@ test('C# source: P3 CreateProcess receives a private Unicode block and frees it 
  assert.match(source,/static readonly bool ProductionAdapterConnected=false;/);
 });
 
+test('C# source: P3 startup pins only the approved Node 24.22.1 bytes before CreateProcess',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const runtime=source.slice(source.indexOf('internal sealed class OwnedRuntime'),source.indexOf('internal sealed class ProductionHostRun'));
+ assert.match(runtime,/string image=role=="NODE"\?@"C:\\Program Files\\nodejs\\node\.exe":@"C:\\Windows\\System32\\OpenSSH\\ssh\.exe";/);
+ assert.match(runtime,/string imageHash=role=="NODE"\?"d702daa815eabbff763c7d3808e235cf031cf2ca70211b56847bc72f51e240e5":"98d447730047f5df91373e852d057928a921c3d1e89938700ab656ba84b19dc8";/);
+ assert.match(runtime,/PinImage\(image,imageHash,role=="NODE"\?\(long\?\)93915464:null\);Check\(\);[\s\S]*CreateProcessW\(image,/);
+ assert.match(runtime,/Fact before=Read\(at,path,false\);[\s\S]*Require\(!expectedSize\.HasValue\|\|before\.Size==expectedSize\.Value\);[\s\S]*DuplicateHandle\(GetCurrentProcess\(\),at,GetCurrentProcess\(\),out copy,0,false,2\)/);
+ assert.match(runtime,/sha\.ComputeHash\(file\)[^\n]*==hash\);\s*Require\(Same\(before,Read\(at,path,false\)\)\);/);
+ assert.doesNotMatch(runtime,/9a4eb5f1c29c6a2e93852ead46b999e284a6a5ca8bab4d4e241d587d025a52de/);
+ const entry=readFileSync('scripts/development-recovery-entry.ts','utf8');
+ assert.match(entry,/runDevelopmentRecoveryEntry[^\n]*Promise<never>\{\s*throw Error\('DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED'\);/);
+ assert.doesNotMatch(entry,/\bimport\s*\([^)]*main\.ts|\bfrom\s*['"][^'"]*main\.ts/);
+});
+
 test('C# source: P3 probe reads a bounded CA from the retained pin only while the original Node remains live',()=>{
  const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
  const ca=source.slice(source.indexOf('internal byte[] ReadPinnedProbeCa('),source.indexOf('internal byte[] BuildChildEnvironment('));
