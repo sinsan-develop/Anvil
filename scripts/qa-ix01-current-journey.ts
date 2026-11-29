@@ -839,8 +839,41 @@ function protectedRuntime(f:RuntimeProfile,plan:RuntimePlan,planHash:string,inte
    async record(result){if(claimed)createExclusive(f.receipt+'/result.json',canonicalJson(result),()=>host.pins.check());},
   };
  }
- return {
-  ports,tc01ChildPorts,file,verifySources:host.sources,
+  function runJ3Child(packet:Awaited<ReturnType<typeof import('./qa-ix01-j3-followup-runtime.ts')['prepareJ3FollowupRuntimeHandoff']>>,hostname:string,until:number){
+   if(!checkApproval||!claimed||!attached||!passwords||packet.planSha256!==planHash||
+      packet.containerId!==containerId||packet.networkId!==networkId||
+      !same(packet.argv,['--test','--test-reporter=tap',f.child]))stoppedStep('CHILD','HANDOFF');
+   const root=f.artifact+'/artifacts',marker=root+'/owner.json',handoff=f.receipt+'/j3-child-plan.json';
+   const current=()=>{
+    assertCurrent();
+    if(host.time()>=until||attachedHost()!==hostname||host.time()>=until)stoppedStep('CHILD','CURRENT');
+   };
+   const requireChildInputs=()=>{
+    current();
+    if(plainFile(marker,f.uid,4096,0o600).toString('utf8')!==packet.ownerMarkerJson||
+       plainFile(handoff,f.uid,65536,0o600).toString('utf8')!==packet.childPlanJson)stoppedStep('CHILD','HANDOFF');
+   };
+   current();host.sources();missing(f.artifact);
+   mkdirSync(f.artifact,{mode:0o700});host.pins.pin(f.artifact,true);
+   current();mkdirSync(root,{mode:0o700});host.pins.pin(root,true);
+   write(handoff,packet.childPlanJson,current);
+   write(marker,packet.ownerMarkerJson,current);
+   requireChildInputs();
+   const child=spawnSync(f.node,[...packet.argv],{
+    cwd:f.source,env:{...gitEnv,ANVIL_IX01_ACTUAL_OPT_IN:'APPROVED',
+     ANVIL_IX01_EXECUTION_PLAN:packet.childPlanJson,ANVIL_IX01_EXECUTION_PLAN_SHA256:packet.childPlanSha256,
+     ANVIL_IX01_QA_APP:passwords.app,ANVIL_IX01_QA_MIGRATOR:passwords.migrator},
+    encoding:'utf8',...currentLocalTimeoutOptions(duration(Math.min(90_000,until-host.time()))),maxBuffer:65536,stdio:['ignore','pipe','pipe'],
+   });
+   requireChildInputs();
+   host.sources();
+   current();
+   return {status:child.status,signal:child.signal,error:child.error,stdout:child.stdout,stderr:child.stderr,
+    planSha256:packet.childPlanSha256,ownerMarkerSha256:packet.ownerMarkerSha256};
+  }
+  return {
+   ports,tc01ChildPorts,file,verifySources:host.sources,
+   runJ3Child,
   reviewedLauncher(head:string){return host.gitBytes(['cat-file','blob',`${head}:${f.launcher}`]);},
   readSecuredLedger(hostname:string){
    if(!attached||attachedHost()!==hostname)stoppedStep('NETWORK','ATTACHED_VERIFY_IP_MATCH');
@@ -870,7 +903,7 @@ function openProtectedJ3Approval(_approvalId:string,_planHash:string):ProtectedJ
  return fail('IX01_J3_PROTECTED_APPROVAL_UNAVAILABLE');
 }
 
-/** Guarded production preparation through exact container/network observation. No child launch. */
+/** Guarded execution of the fixed follow-up child. Its isolated resources are retained for separate cleanup. */
 export async function prepareProtectedJ3Runtime(planJson:string,planHash:string){
  const j3=await import('./qa-ix01-j3-followup-runtime.ts');
  const plan=j3.readJ3FollowupRuntimePlan(planJson,planHash,Date.now());
@@ -938,15 +971,22 @@ export async function prepareProtectedJ3Runtime(planJson:string,planHash:string)
   missing(runtimeProfile.artifact);
   const {networkId}=isolation,ledger=bound.readSecuredLedger(isolation.host);
   ports.assertCurrent();
-  const packet=j3.prepareJ3FollowupRuntimeHandoff(planJson,planHash,{
+   const now=ports.now();
+   const packet=j3.prepareJ3FollowupRuntimeHandoff(planJson,planHash,{
    ...isolation,planSha256:planHash,containerName:container,networkName:network,owner,
    internal:true,driver:'bridge',endpoints:[{containerId,host:isolation.host}],scram:true,rolesRevoked:true,ledger,
-  },sources,ports.now(),executionLauncherSha256);
-  stage='RECORD';bound.recordRetained({status:'PREPARED_RETAINED',planHash,containerId,networkId,childPlanSha256:packet.childPlanSha256});
-  return {status:'PREPARED_RETAINED' as const,packet};
+   },sources,now,executionLauncherSha256);
+   stage='CHILD';
+   const {verifyJ3FollowupChildOutcome}=await import('./qa-ix01-j3-followup-controller.ts');
+   const child=bound.runJ3Child(packet,isolation.host,Math.min(now+90_000,isolation.expiresAt));
+   if(!verifyJ3FollowupChildOutcome({planSha256:packet.childPlanSha256,ownerMarkerSha256:packet.ownerMarkerSha256},child)){
+    stoppedStep('CHILD','OUTPUT_VERIFY');
+   }
+   stage='RECORD';bound.recordRetained({status:'CHILD_PASSED_RETAINED',planHash,containerId,networkId,childPlanSha256:packet.childPlanSha256});
+   return {status:'CHILD_PASSED_RETAINED' as const,planHash,containerId,networkId};
  }catch(error){
   const code=schema?.status==='STOPPED'?schema.reason:
-   stage==='RUNTIME'||stage==='START'||stage==='NETWORK'?stepFailureCode(stage,error):'STOPPED_'+stage;
+    stage==='RUNTIME'||stage==='START'||stage==='NETWORK'||stage==='CHILD'?stepFailureCode(stage,error):'STOPPED_'+stage;
   const result={status:stage==='PREFLIGHT'?'REJECTED' as const:'UNKNOWN' as const,stage,code,planHash,
    ...(runtime?.ownedCandidates()??{containerId:null,networkId:null}),evidence:'RETAINED_WHEN_CREATED' as const,
    ...(stage==='INSTALL'&&code==='DDL_REJECTED'&&ddlFailure?{ddlFailure}:{})};

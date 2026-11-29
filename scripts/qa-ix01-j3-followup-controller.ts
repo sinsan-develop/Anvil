@@ -80,7 +80,10 @@ function verifiedBridge(containerId:string,ports:J3FollowupPorts['network'],fres
 // Exact single-child TAP transcript, with only the optional Node timing/type block admitted.
 const childTitle='IX01 실제 저장 여정 source — 명시 승인·최신 manifest·새 자원 전에는 실행 불가';
 const summary=['1..1','# tests 1','# suites 0','# pass 1','# fail 0','# cancelled 0','# skipped 0','# todo 0'];
-function childOutcome(draft:ChildDraft,result:Awaited<ReturnType<J3FollowupPorts['captureChild']>>){
+export function verifyJ3FollowupChildOutcome(
+  draft:Pick<ChildDraft,'planSha256'|'ownerMarkerSha256'>,
+  result:Awaited<ReturnType<J3FollowupPorts['captureChild']>>,
+){
   if(result?.status!==0||result.signal!==null||result.error!=null||result.stderr!==''||typeof result.stdout!=='string'||
     result.stdout.length>65536||Buffer.byteLength(result.stdout)>65536||
     result.planSha256!==draft.planSha256||result.ownerMarkerSha256!==draft.ownerMarkerSha256)return false;
@@ -159,7 +162,7 @@ export function createJ3FollowupController(ports?:J3FollowupPorts){
       },direct,historical,sql,at);
       requireFact(fresh()<childUntil);
       const capture=await ports.captureChild(draft);
-      requireFact(fresh()<childUntil&&childOutcome(draft,capture));
+      requireFact(fresh()<childUntil&&verifyJ3FollowupChildOutcome(draft,capture));
       stage='CLEANUP';
       fresh();
       requireFact(await ports.cleanup(containerId,bridge.id)==='CONFIRMED');

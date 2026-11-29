@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
@@ -50,6 +51,15 @@ test('J3 production preparation rejects a valid packet without protected run aut
   await assert.rejects(prepareProtectedJ3Runtime(planJson,planSha256),/IX01_J3_PROTECTED_APPROVAL_UNAVAILABLE/);
   const foreign=canonicalJson({...current,resources:{...profile,database:'anvil_v3_development'}});
   await assert.rejects(prepareProtectedJ3Runtime(foreign,contentHash(foreign)),/J3_RUNTIME_PLAN_INVALID/);
+});
+
+test('J3 production child dispatch follows consumption and verified isolation, and retains resources',()=>{
+  const source=readFileSync(new URL('../../../scripts/qa-ix01-current-journey.ts',import.meta.url),'utf8');
+  const entry=source.slice(source.indexOf('export async function prepareProtectedJ3Runtime'),source.indexOf('export function verifyCurrentChildEnvironment'));
+  assert.match(entry,/openProtectedJ3Approval\([\s\S]*approval\.consume\(\)[\s\S]*ports\.assertCurrent\(\)[\s\S]*ports\.claim\(\)[\s\S]*schema\.status!=='VERIFIED'[\s\S]*ports\.secure\(\)[\s\S]*ports\.connect\([\s\S]*readSecuredLedger\([\s\S]*bound\.runJ3Child\([\s\S]*verifyJ3FollowupChildOutcome\([\s\S]*CHILD_PASSED_RETAINED/);
+  assert.doesNotMatch(entry,/\bcleanup\s*\(/);
+  const launch=source.slice(source.indexOf('function runJ3Child('),source.indexOf('ports,tc01ChildPorts,file'));
+  assert.match(launch,/packet\.argv[\s\S]*write\(handoff[\s\S]*write\(marker[\s\S]*requireChildInputs\(\)[\s\S]*spawnSync\(f\.node,[\s\S]*ANVIL_IX01_EXECUTION_PLAN_SHA256:packet\.childPlanSha256[\s\S]*requireChildInputs\(\)[\s\S]*host\.sources\(\)/);
 });
 
 test('J3 runtime serializes a real-target child packet without treating facts or approval IDs as execution authority',()=>{
