@@ -222,6 +222,57 @@ foreach($name in @('missing','decision','binding','expiry','wall','mono','elapse
  assert.deepEqual(actual,{invalid:Array(14).fill('REJECTED_SIMULATION'),unknown:Array(7).fill('CONSUME_UNCONFIRMED_SIMULATION'),blocked:Array(14).fill('ALREADY_ATTEMPTED_SIMULATION')});
 });
 
+test('R1 signed admission checks separate P-256 signers, canonical scope, and a committed consumption response',{skip:process.platform!=='win32'},()=>{
+ const actual=r1ConsumePowerShell(`
+$f=New-Fixture 'r1-signed'
+$attempt='00000000-0000-4000-8000-000000000091'
+$other='00000000-0000-4000-8000-000000000092'
+$fields=@('mode','caseId','runId','commit','executionId','codeSha256','artifactSha256','hostId','ownerSid','ownerThreadId','issuedAt','expiresAt')
+function Bytes($text){return ,([Text.Encoding]::ASCII.GetBytes($text))}
+function Digest([byte[]]$bytes){[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()}
+function Sign($key,[byte[]]$bytes){return ,($key.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation))}
+function Record($fields){return ,(Bytes ($fields -join "\`n"))}
+$bindingHash=Digest (Record (@('ANVIL.R1.PARTIAL_PIN_FAILURE.BINDING.V1')+@($fields|ForEach-Object{$f.binding[$_]})))
+$curve=[Security.Cryptography.ECCurve+NamedCurves]::nistP256
+$issuer=[Security.Cryptography.ECDsa]::Create($curve);$ledger=[Security.Cryptography.ECDsa]::Create($curve)
+try{
+ $issuerSpki=$issuer.ExportSubjectPublicKeyInfo();$ledgerSpki=$ledger.ExportSubjectPublicKeyInfo()
+ $issuerPin=Digest $issuerSpki;$ledgerPin=Digest $ledgerSpki
+ $decision=$f.decision.decisionId;$approved=$start.AddMilliseconds(-500).ToString('o');$consumed=$start.ToString('o')
+ $approvalFields=@('ANVIL.R1.PARTIAL_PIN_FAILURE.APPROVAL.V1',$decision,$bindingHash,$attempt,$approved)
+ $approval=Record $approvalFields;$approvalSig=Sign $issuer $approval
+ $receiptFields=@('ANVIL.R1.PARTIAL_PIN_FAILURE.CONSUMPTION.V1',$decision,$bindingHash,(Digest $approval),$attempt,$consumed,'COMMITTED')
+ $receipt=Record $receiptFields;$receiptSig=Sign $ledger $receipt
+ function Check($b=$f.binding,$a=$approval,$as=$approvalSig,$r=$receipt,$rs=$receiptSig,$when=$start,[string]$pin=$issuerPin,$expectedAttempt=$attempt){
+  Test-DevelopmentRecoveryQaPartialPinSignedAdmission $b $expectedAttempt $when $a $as $r $rs $issuerSpki $pin $ledgerSpki $ledgerPin
+ }
+ $valid=Check
+ $changed=$approval.Clone();$changed[1]=[byte]($changed[1] -bxor 1)
+ $wrongCase=$f.binding.Clone();$wrongCase.caseId='JOB_MEMBERSHIP'
+ $wrongArtifact=$f.binding.Clone();$wrongArtifact.artifactSha256='d'*64
+ $wrongHost=$f.binding.Clone();$wrongHost.hostId='qa-host-2'
+ $invalid=@((Check -as (Sign $ledger $approval)),(Check -rs (Sign $issuer $receipt)),(Check -a $changed),(Check -b $wrongCase),(Check -b $wrongArtifact),
+            (Check -b $wrongHost),(Check -r $null),(Check -when $start.AddSeconds(10)),(Check -pin ('0'*64)),(Check -expectedAttempt $other),
+            (Check -as ([byte[]]::new(65))),(Check -r ([byte[]]::new(513))))
+ foreach($change in @(@(0,'ANVIL.R1.PARTIAL_PIN_FAILURE.APPROVAL.V1'),@(1,$other),@(2,('0'*64)),@(3,('0'*64)),@(4,$other),
+                     @(5,$start.AddMilliseconds(-501).ToString('o')),@(5,$start.AddMilliseconds(1).ToString('o')),@(6,'UNKNOWN'),@(6,"COMMITTED\`n"))){
+  $row=$receiptFields.Clone();$row[$change[0]]=$change[1];$raw=Record $row
+  $invalid+=Check -r $raw -rs (Sign $ledger $raw)
+ }
+ $row=$approvalFields.Clone();$row[0]='ANVIL.R1.PARTIAL_PIN_FAILURE.CONSUMPTION.V1';$raw=Record $row
+ $linked=$receiptFields.Clone();$linked[3]=Digest $raw;$linkedRaw=Record $linked
+ $invalid+=Check -a $raw -as (Sign $issuer $raw) -r $linkedRaw -rs (Sign $ledger $linkedRaw)
+ $invalid+=Test-DevelopmentRecoveryQaPartialPinSignedAdmission $f.binding $attempt $start $approval $approvalSig $receipt (Sign $issuer $receipt) $issuerSpki $issuerPin $issuerSpki $issuerPin
+ $trailing=[byte[]]($issuerSpki+[byte]0)
+ $invalid+=Test-DevelopmentRecoveryQaPartialPinSignedAdmission $f.binding $attempt $start $approval $approvalSig $receipt $receiptSig $trailing (Digest $trailing) $ledgerSpki $ledgerPin
+ @{valid=$valid;invalid=$invalid}|ConvertTo-Json -Compress
+}finally{$issuer.Dispose();$ledger.Dispose()}
+`);
+ const noEffects={kind:'SIGNED_ADMISSION_SOURCE_ONLY',osVerified:false,executionAuthorized:false};
+ assert.deepEqual(actual.valid,{...noEffects,status:'SIGNED_PAIR_MATCHED_SOURCE_ONLY'});
+ assert.deepEqual(actual.invalid,Array.from({length:24},()=>({...noEffects,status:'SIGNED_ADMISSION_REJECTED'})));
+});
+
 function r1FileWorker(run:string,decisionId:string){
  const script=r1ConsumeSetup+`
 $f=New-Fixture '${run}' ([guid]::NewGuid().ToString('D')) '${decisionId}'
