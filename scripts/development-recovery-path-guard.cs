@@ -130,6 +130,7 @@ internal static class DevelopmentRecoveryPathGuard {
   readonly int ownerThread=Environment.CurrentManagedThreadId;
   readonly Dictionary<string,string> pinnedSources=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
   readonly HashSet<Pin> protectedReferencePins=new HashSet<Pin>();
+  string probeCaHash;
   OwnedRuntime runtime;
   DateTime lastWall;TimeSpan lastElapsed;bool disposed,closeUnconfirmed,resourceFaulted,tlsCreated,manifestSealed,manifestFaulted,protectedReferencesSealed;long bytes;int files;Pin parent;
   internal PathLease(string mode,DateTime issuedAt,DateTime expiresAt){
@@ -240,6 +241,7 @@ internal static class DevelopmentRecoveryPathGuard {
      VerifyPinnedHash(reference,entry.Hash);
     }
     Check();
+    probeCaHash=expected["dev-tls-20261129/ca.cer"].Hash;
     protectedReferencesSealed=true;
    }catch{resourceFaulted=true;throw;}
   }
@@ -255,6 +257,28 @@ internal static class DevelopmentRecoveryPathGuard {
    Pin pin;
    Require(pathIndex.TryGetValue(expected,out pin)&&protectedReferencePins.Contains(pin)&&!pin.Before.Directory&&pin.Before.Path==expected);
    return pin.Before.Path;
+  }
+  internal byte[] ReadPinnedProbeCa(){
+   RequirePinnedManifest();
+   var reference=pathIndex[ProtectedReferencePath("dev-tls-20261129/ca.cer")];
+   Require(reference.Before.Size>0&&reference.Before.Size<=65536);
+   var bytes=new byte[(int)reference.Before.Size];
+   Fresh();
+   SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),reference.Handle,GetCurrentProcess(),out copy,0,false,2));
+   using(copy)using(var stream=new FileStream(copy,FileAccess.Read)){
+    stream.Position=0;
+    int offset=0;
+    while(offset<bytes.Length){
+     Fresh();int count=stream.Read(bytes,offset,bytes.Length-offset);Require(count>0);offset+=count;
+    }
+    Fresh();Require(stream.ReadByte()==-1);
+   }
+   using(var sha=SHA256.Create()){
+    string actual=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
+    Require(actual==probeCaHash);
+   }
+   Check();
+   return bytes;
   }
   internal byte[] BuildChildEnvironment(string role){
    RequirePinnedManifest();
@@ -1311,6 +1335,7 @@ internal static class DevelopmentRecoveryPathGuard {
   readonly List<KernelHandle> imagePins=new List<KernelHandle>();bool disposed,terminationRequested,faulted;int started;
   NativeProcessInformation unconfirmedStart;
   bool startUnconfirmed;
+  ProcessInformation originalNode;
   internal bool PathPinsMayBeReleased{get;private set;}
   internal OwnedRuntime(PathLease lease){
    Require(ProductionAdapterConnected);Require(lease!=null);paths=lease;paths.AttachRuntime(this);
@@ -1389,7 +1414,9 @@ internal static class DevelopmentRecoveryPathGuard {
     bool member;Require(IsProcessInJob(created.Process,job,out member)&&member&&GetProcessId(created.Process)==created.Pid);
     var actual=new StringBuilder(8192);uint capacity=8192;Require(QueryFullProcessImageNameW(created.Process,0,actual,ref capacity)&&String.Equals(actual.ToString(),image,StringComparison.OrdinalIgnoreCase));
     CheckOwner(created.Process,paths.Owner);FileTime begun,ended,kernel,user;Require(GetProcessTimes(created.Process,out begun,out ended,out kernel,out user)&&begun.Ticks>0);
+    created.Created=begun.Ticks;
     Check();Require(ResumeThread(created.Thread)==1);
+    if(role=="NODE")originalNode=created;
    }finally{
     if(environment!=IntPtr.Zero)Marshal.FreeHGlobal(environment);
     // 부분 실패의 자식은 suspended라도 Job 소유로 보존한다. 아직 정상 복귀가 입증됐다고 하지 않는다.
@@ -1397,6 +1424,16 @@ internal static class DevelopmentRecoveryPathGuard {
     if(initialized)DeleteProcThreadAttributeList(list);if(list!=IntPtr.Zero)Marshal.FreeHGlobal(list);if(jobValue!=IntPtr.Zero)Marshal.FreeHGlobal(jobValue);if(handleValue!=IntPtr.Zero)Marshal.FreeHGlobal(handleValue);
     foreach(var copy in copies)copy.Dispose();foreach(var copy in imageCopies)copy.Dispose();
    }
+  }
+  internal void AssertOriginalNodeForProbe(){
+   Check();
+   var node=originalNode;
+   Require(node!=null&&GetProcessId(node.Process)==node.Pid);
+   bool member;Require(IsProcessInJob(node.Process,job,out member)&&member);
+   FileTime begun,ended,kernel,user;
+   Require(GetProcessTimes(node.Process,out begun,out ended,out kernel,out user)&&begun.Ticks==node.Created);
+   Require(WaitForSingleObject(node.Process,0)==258);
+   paths.Check();
   }
   internal bool ObserveExit(){
    Require(!disposed&&Environment.CurrentManagedThreadId==ownerThread);
@@ -1453,6 +1490,15 @@ internal static class DevelopmentRecoveryPathGuard {
    RequireOwnerThread();
    Require(runtime!=null&&!startFaulted&&!cleanupRequested);
    try{runtime.StartFixed(role);}catch{startFaulted=true;throw;}
+  }
+  // This is source for the owner-thread probe input; liveness alone does not identify the HTTPS peer.
+  internal byte[] ReadOwnedNodeProbeCa(){
+   RequireOwnerThread();
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested);
+   runtime.AssertOriginalNodeForProbe();
+   byte[] bytes=paths.ReadPinnedProbeCa();
+   runtime.AssertOriginalNodeForProbe();
+   return bytes;
   }
 
   internal string TryReleaseAfterExit(){

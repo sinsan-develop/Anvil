@@ -843,6 +843,21 @@ test('C# source: P3 CreateProcess receives a private Unicode block and frees it 
  assert.match(source,/static readonly bool ProductionAdapterConnected=false;/);
 });
 
+test('C# source: P3 probe reads a bounded CA from the retained pin only while the original Node remains live',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const ca=source.slice(source.indexOf('internal byte[] ReadPinnedProbeCa('),source.indexOf('internal byte[] BuildChildEnvironment('));
+ assert.match(ca,/RequirePinnedManifest\(\);[\s\S]*ProtectedReferencePath\("dev-tls-20261129\/ca\.cer"\)/);
+ assert.match(ca,/reference\.Before\.Size>0&&reference\.Before\.Size<=65536/);
+ assert.match(ca,/DuplicateHandle\(GetCurrentProcess\(\),reference\.Handle,[^\n]+out copy,0,false,2\)/);
+ assert.match(ca,/new FileStream\(copy,FileAccess\.Read\)[\s\S]*stream\.Position=0;[\s\S]*stream\.ReadByte\(\)==-1/);
+ assert.match(ca,/actual==probeCaHash[\s\S]*Check\(\);\s*return bytes;/);
+ assert.doesNotMatch(ca,/File\.Read|new FileStream\([^,]*Path|new FileStream\([^,]*string/);
+ const runtime=source.slice(source.indexOf('internal sealed class OwnedRuntime'),source.indexOf('struct QaSecurityAttributes'));
+ assert.match(runtime,/created\.Created=begun\.Ticks;\s*Check\(\);Require\(ResumeThread\(created\.Thread\)==1\);\s*if\(role=="NODE"\)originalNode=created;/);
+ assert.match(runtime,/void AssertOriginalNodeForProbe\(\)[\s\S]*Check\(\);[\s\S]*GetProcessId\(node\.Process\)==node\.Pid[\s\S]*IsProcessInJob\(node\.Process,job,out member\)&&member[\s\S]*begun\.Ticks==node\.Created[\s\S]*WaitForSingleObject\(node\.Process,0\)==258/);
+ assert.match(runtime,/internal byte\[\] ReadOwnedNodeProbeCa\(\)\{\s*RequireOwnerThread\(\);\s*Require\(runtime!=null&&!startFaulted&&!cleanupRequested\);\s*runtime\.AssertOriginalNodeForProbe\(\);\s*byte\[\] bytes=paths\.ReadPinnedProbeCa\(\);\s*runtime\.AssertOriginalNodeForProbe\(\);\s*return bytes;/);
+});
+
 test('C# source: the host retains the original pair after partial start, unconfirmed exit, or failed close',()=>{
  const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
  const host=source.slice(source.indexOf('internal sealed class ProductionHostRun'),source.indexOf('struct QaSecurityAttributes'));

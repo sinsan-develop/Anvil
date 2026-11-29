@@ -1,5 +1,7 @@
 import { get } from 'node:https';
 import { readFileSync } from 'node:fs';
+import {createHash,X509Certificate} from 'node:crypto';
+import {types} from 'node:util';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {assertRecoveryNativeExecution} from './development-recovery-entry.ts';
@@ -8,13 +10,37 @@ export function getDevelopmentTlsCaPath(recoveryTls=false):string {
   return recoveryTls?'D:/Project/Anvil/.av3-data/dev-tls-20261025-01/ca.cert.pem':'D:/Project/Anvil/.av3-data/dev-tls/ca.cert.pem';
 }
 export function assertDevelopmentTlsExecution(recoveryTls:boolean):void {
-  if(recoveryTls)assertRecoveryNativeExecution();
+ if(recoveryTls)assertRecoveryNativeExecution();
+}
+/** Pure request options; a match is not admission or proof of the peer process. */
+export function prepareRecoveryProcessProbe(caDer:Uint8Array,expectedSha256:string){
+ try{
+  if(!types.isUint8Array(caDer)||caDer.byteLength<1||caDer.byteLength>65536||
+     typeof expectedSha256!=='string'||expectedSha256.length!==64||!/^[a-f0-9]+$/.test(expectedSha256))throw Error();
+  const bytes=Buffer.from(caDer);
+  if(createHash('sha256').update(bytes).digest('hex')!==expectedSha256)throw Error();
+  const cert=new X509Certificate(bytes);
+  if(!cert.ca||!cert.raw.equals(bytes))throw Error();
+  return Object.freeze({
+   hostname:'127.0.0.1',servername:'localhost',port:3830,path:'/api/v1/health',
+   ca:cert.toString(),rejectUnauthorized:true as const,agent:false as const,timeout:2000,
+  });
+ }catch{throw Error('DEVELOPMENT_RECOVERY_CA_INVALID');}
+}
+export function assertDevelopmentProcessHealth(statusCode:number|undefined,body:string):void{
+ try{
+  if(statusCode!==200||body.length>4096)throw Error();
+  const value=JSON.parse(body);
+  if(value?.status!=='ok'||value?.scope!=='process')throw Error();
+ }catch{throw Error('HEALTH_INVALID');}
 }
 export async function checkDevelopmentHttps(args:string[]){
 if(args.length>1||(args.length===1&&args[0]!=='--recovery-tls'))throw Error('DEVELOPMENT_HTTPS_ARGUMENT_INVALID');
-const recoveryTls=args[0]==='--recovery-tls';
-assertDevelopmentTlsExecution(recoveryTls);
-const ca = readFileSync(getDevelopmentTlsCaPath(recoveryTls));
+ const recoveryTls=args[0]==='--recovery-tls';
+ assertDevelopmentTlsExecution(recoveryTls);
+ // The recovery path has no pathname fallback. Only the protected host may provide pinned CA bytes.
+ if(recoveryTls)throw Error('DEVELOPMENT_TLS_RECOVERY_PROTECTION_UNVERIFIED');
+ const ca = readFileSync(getDevelopmentTlsCaPath());
 await new Promise<void>(resolve => {
   const request = get({ hostname: '127.0.0.1', port: 3830, path: '/api/v1/health', ca, rejectUnauthorized: true, agent: false }, response => {
     let body = '';
@@ -24,8 +50,7 @@ await new Promise<void>(resolve => {
     });
     response.on('end', () => {
       try {
-        const value = JSON.parse(body);
-        if (response.statusCode !== 200 || value.status !== 'ok' || value.scope !== 'process') throw Error('HEALTH_INVALID');
+       assertDevelopmentProcessHealth(response.statusCode,body);
         console.log('DEVELOPMENT_HTTPS_PROBE_OK');
       } catch { process.exitCode = 1; }
       resolve();

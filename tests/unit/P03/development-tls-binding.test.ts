@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
+import {createHash,X509Certificate} from 'node:crypto';
+import {rootCertificates} from 'node:tls';
 import {test} from 'node:test';
 
 const root='D:\\Project\\Anvil\\.av3-data';
@@ -23,6 +25,25 @@ test('HTTPS probe의 새 경로 선택은 I/O 이전 거절하며 import는 안�
  assert.equal(typeof probe.checkDevelopmentHttps,'function','probe 실제 진입 흐름을 직접 검증할 수 없다');
  await assert.rejects(probe.checkDevelopmentHttps(['--recovery-tls']),/DEVELOPMENT_TLS_RECOVERY_PROTECTION_UNVERIFIED/);
  await assert.rejects(probe.checkDevelopmentHttps(['--ca=D:/other']),/DEVELOPMENT_HTTPS_ARGUMENT_INVALID/);
+});
+
+test('P3 process probe builds strict localhost options only from the exact pinned CA DER bytes',async()=>{
+ const {prepareRecoveryProcessProbe,assertDevelopmentProcessHealth}=await import('../../../scripts/check-development-https.ts');
+ // Public Node bundle certificates are fixtures; no certificate store, file path or TLS connection is used.
+ const [original,alternate]=rootCertificates.slice(0,2).map(pem=>new X509Certificate(pem));
+ assert(original&&alternate);
+ const pin=createHash('sha256').update(original.raw).digest('hex');
+ const options=prepareRecoveryProcessProbe(original.raw,pin);
+ assert.deepEqual(options,{hostname:'127.0.0.1',servername:'localhost',port:3830,path:'/api/v1/health',
+  ca:original.toString(),rejectUnauthorized:true,agent:false,timeout:2000});
+ assert.throws(()=>prepareRecoveryProcessProbe(alternate.raw,pin),/RECOVERY_CA_INVALID/);
+ for(const bytes of [Buffer.from(original.toString()),Buffer.concat([original.raw,Buffer.from([0])]),Buffer.alloc(65537)]){
+  assert.throws(()=>prepareRecoveryProcessProbe(bytes,createHash('sha256').update(bytes).digest('hex')),/RECOVERY_CA_INVALID/);
+ }
+ assert.doesNotThrow(()=>assertDevelopmentProcessHealth(200,'{"status":"ok","scope":"process","version":"0.1.0"}'));
+ for(const [status,body] of [[503,'{"status":"ok","scope":"process"}'],[200,'{"status":"ok","scope":"database"}'],[200,'null'],[200,' '.repeat(4097)]] as const){
+  assert.throws(()=>assertDevelopmentProcessHealth(status,body),/HEALTH_INVALID/);
+ }
 });
 
 test('새 TLS는 옛 Fn08/relay 예외와 결합하지 않는다',{skip:process.platform!=='win32'},()=>{
