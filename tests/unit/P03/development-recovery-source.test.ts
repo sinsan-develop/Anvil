@@ -1079,6 +1079,32 @@ test('C# source: P3 owner retains pending pipe I/O and refuses to release path p
  assert.match(entry,/function openRegisteredRecoveryParentChannel\(\)[^{]*\{\s*(?:\/\/[^\n]+\s*)+throw Error\('DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED'\);/);
 });
 
+test('P3 Node-API child source binds the pipe to a retained parent and has no JS registration or load fallback',()=>{
+ const gyp=JSON.parse(readFileSync('native/p03-recovery-parent/binding.gyp','utf8'));
+ assert.deepEqual(gyp.targets[0].sources,['recovery-parent.cc']);
+ assert.deepEqual(gyp.targets[0].conditions,[["OS != 'win' or target_arch != 'x64'",{type:'none'}]]);
+ const child=readFileSync('native/p03-recovery-parent/recovery-parent.cc','utf8');
+ assert.match(child,/bool TakeRegisteredParent\(RegisteredParent&\)[^{]*\{\s*return false;\s*\}/);
+ assert.match(child,/GetNamedPipeServerProcessId\([^;]+server\)[^;]+server == parent_\.pid/);
+ assert.match(child,/GetProcessId\(parent_\.handle\)[^;]+GetProcessTimes\(parent_\.handle,[^;]+WaitForSingleObject\(parent_\.handle, 0\)/s);
+ assert.match(child,/channel\.Open\(retained_registration\)/);
+ assert.match(child,/!claimed && TakeRegisteredParent\(retained_registration\)/);
+ assert.match(child,/PeerCurrent\(\)[\s\S]+Transfer\(Operation::Write, hello,[\s\S]+Transfer\(Operation::Read,[\s\S]+PEER_START/);
+ assert.match(child,/napi_queue_async_work/);
+ assert.match(child,/issued == parent_\.issued && expires == parent_\.expires/);
+ assert.match(child,/GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS \| GET_MODULE_HANDLE_EX_FLAG_PIN/);
+ const parent=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ for(const message of ['ANVIL_P3_HELLO_V1','ANVIL_P3_START_V1|','ANVIL_P3_STOP_V1','ANVIL_P3_CLOSE_RETURNED_V1','anvil-v3-p3-owned-node']){
+  assert(child.includes(message)&&parent.includes(message),message);
+ }
+ assert.match(child,/CancelIoEx\(pipe_, &io_\.overlapped\)[\s\S]*GetOverlappedResult/);
+ assert.match(child,/if \(io_\.pending\) return false;/);
+ assert.doesNotMatch(child,/\bOpenProcess\b|GetEnvironmentVariable|GetCommandLine|WaitNamedPipe|napi_get_value_(?:int|external|bigint)/);
+ const entry=readFileSync('scripts/development-recovery-entry.ts','utf8');
+ assert.match(entry,/function openRegisteredRecoveryParentChannel\(\)[^{]*\{\s*(?:\/\/[^\n]+\s*)+throw Error\('DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED'\);/);
+ assert.doesNotMatch(entry,/\.node['"]|process\.dlopen/);
+});
+
 test('C# source: P3 probe reads a bounded CA from the retained pin only while the original Node remains live',()=>{
  const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
  const ca=source.slice(source.indexOf('internal byte[] ReadPinnedProbeCa('),source.indexOf('internal byte[] BuildChildEnvironment('));
