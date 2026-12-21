@@ -52,9 +52,16 @@ COMMIT;`);
   console.log(JSON.stringify({ status: 'WSL_DEVELOPMENT_DB_CREATED', container, database, roles, secretsPrinted: 0 }));
 }
 
-/** 정본 순서표에서 정식(.sql) 구간만 적용한다. 미승격(.sql.pending) 항목이 나오면 그 앞에서 멈춘다. */
-async function applyFormalSchema() {
+/** 순서표 이후에 확인된 결함 보완. 순서표는 고정 기준선이라 바꾸지 않고 여기서 이어 적용한다. */
+const followUps = ['0115_understanding_complete_alias_fix', '0116_storage_complete_alias_fix'];
+
+/** 순서표의 정식(.sql) 구간을 적용한다. 미승격(.sql.pending)은 includePending일 때만 이어서 적용한다. */
+async function applySchema(includePending: boolean) {
   const order = readFileSync('docs/04_test_reports/AV3/IX01/ACTUAL_JOURNEY_SQL_ALLOWLIST_20261104.tsv', 'utf8').split('\n').slice(3, -1).map(line => line.split('\t'));
+  if (includePending) for (const name of followUps) {
+    const path = `db/migrations/${name}.sql.pending`;
+    order.push([path, name, createHash('sha256').update(readFileSync(path)).digest('hex')]);
+  }
   const db = new Client(validateDevelopmentDbConfig(JSON.parse(readFileSync(join(root, 'migrator.json'), 'utf8')), 'migrator'));
   await db.connect();
   const applied: string[] = [];
@@ -63,24 +70,56 @@ async function applyFormalSchema() {
     const known = new Map((await db.query('SELECT id,checksum FROM anvil.schema_migrations')).rows.map(row => [row.id as string, row.checksum as string]));
     for (const [path, name, checksum] of order) {
       id = name!;
-      if (path!.endsWith('.pending')) break;
+      if (path!.endsWith('.pending') && !includePending) break;
       const sql = readFileSync(path!);
       if (createHash('sha256').update(sql).digest('hex') !== checksum) throw Error('SETUP_SQL_CHANGED');
       if (known.has(id)) { if (known.get(id) !== checksum) throw Error('SETUP_LEDGER_MISMATCH'); continue; }
-      if (/^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im.test(sql.toString('utf8'))) throw Error('SETUP_SQL_OWNS_TRANSACTION');
-      await db.query('BEGIN');
-      await db.query("SELECT pg_advisory_xact_lock(hashtext('anvil-v3-migrations'))");
-      await db.query(sql.toString('utf8'));
-      await db.query('INSERT INTO anvil.schema_migrations(id,checksum) VALUES($1,$2)', [id, checksum]);
-      await db.query('COMMIT');
+      const text = sql.toString('utf8');
+      const ledger = () => db.query('INSERT INTO anvil.schema_migrations(id,checksum) VALUES($1,$2)', [id, checksum]);
+      if (/^\s*COMMIT\s*;/im.test(text)) {
+        // 파일이 자체 트랜잭션을 가진다. 원문을 그대로 실행하고 확정된 뒤 원장에 남긴다.
+        await db.query(text);
+        await ledger();
+      } else {
+        await db.query('BEGIN');
+        await db.query("SELECT pg_advisory_xact_lock(hashtext('anvil-v3-migrations'))");
+        await db.query(text);
+        await ledger();
+        await db.query('COMMIT');
+      }
       applied.push(id);
     }
-    console.log(JSON.stringify({ status: 'WSL_DEVELOPMENT_FORMAL_SCHEMA_APPLIED', applied: applied.length, stoppedBefore: id }));
+    console.log(JSON.stringify({ status: 'WSL_DEVELOPMENT_SCHEMA_APPLIED', includePending, applied: applied.length, last: id }));
   } catch (error) {
     await db.query('ROLLBACK').catch(() => undefined);
     console.error(JSON.stringify({ failedAt: id, applied: applied.length, pgCode: (error as { code?: unknown }).code ?? null }));
     throw error;
   } finally { await db.end(); }
+}
+
+/** 미승격 SQL은 전용 소유 역할을 만든다. 역할 생성 권한은 적용하는 동안만 주고 성패와 무관하게 회수·확인한다. */
+async function applyPendingSchema() {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(container)) throw Error('SETUP_TARGET_REQUIRED');
+  const owners = ['anvil_v3_provider_claim_writer', 'anvil_v3_fn16_export_reader_owner', 'anvil_v3_fn15_reader_owner'];
+  const writer = owners[0]!;
+  if (psql('postgres', `SELECT count(*) FROM pg_roles WHERE rolname IN ('${owners.join("','")}')`) !== '0') throw Error('SETUP_OWNER_ROLE_ALREADY_EXISTS');
+  try {
+    psql('postgres', `BEGIN;
+CREATE ROLE ${writer} NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT ${writer} TO ${roles[0]} WITH ADMIN OPTION;
+ALTER ROLE ${roles[0]} CREATEROLE;
+COMMIT;`);
+    await applySchema(true);
+  } finally {
+    psql('postgres', `ALTER ROLE ${roles[0]} NOCREATEROLE;
+DO $$ DECLARE r text; BEGIN
+ FOR r IN SELECT g.rolname FROM pg_auth_members m JOIN pg_roles g ON g.oid=m.roleid JOIN pg_roles u ON u.oid=m.member WHERE u.rolname='${roles[0]}' LOOP
+  EXECUTE format('REVOKE %I FROM ${roles[0]}',r);
+ END LOOP; END $$;`);
+    const left = psql('postgres', `SELECT rolcreaterole::text||':'||(SELECT count(*) FROM pg_auth_members WHERE member=pg_roles.oid) FROM pg_roles WHERE rolname='${roles[0]}'`);
+    console.log(JSON.stringify({ migratorPrivilegeRevoked: left === 'false:0' }));
+    if (left !== 'false:0') throw Error('SETUP_PRIVILEGE_NOT_REVOKED');
+  }
 }
 
 async function initializeAuth() {
@@ -114,7 +153,8 @@ try {
   const info = lstatSync(root);
   if (!info.isDirectory() || realpathSync(root) !== root || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) throw Error('SETUP_ROOT_NOT_PROTECTED');
   if (mode === '--create-db') createDatabase();
-  else if (mode === '--apply-formal-schema') await applyFormalSchema();
+  else if (mode === '--apply-formal-schema') await applySchema(false);
+  else if (mode === '--apply-pending-schema') await applyPendingSchema();
   else if (mode === '--init-auth') await initializeAuth();
   else throw Error('SETUP_MODE_REQUIRED');
 } catch (error) {

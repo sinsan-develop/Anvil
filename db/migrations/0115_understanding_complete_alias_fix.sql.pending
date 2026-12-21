@@ -1,0 +1,26 @@
+-- 0056의 fn09_understanding_complete()에서 PL/pgSQL 행 변수 c·r과 표 별칭 c·r이 겹쳐
+-- 모든 프로젝트 저장이 COMMIT 때 42702로 실패하는 결함을 고친다. 별칭만 cmd·req로 바꾸며 검사 조건은 같다.
+-- 0074까지 적용한 개발 DB용이다. 0101·0102는 같은 함수를 다시 만들므로 그 적용 전 같은 보완이 필요하다.
+CREATE OR REPLACE FUNCTION anvil.fn09_understanding_complete() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE pid uuid;raw jsonb=to_jsonb(NEW);c anvil.commands%ROWTYPE;b anvil.understanding_review_approval_candidates%ROWTYPE;v anvil.understanding_reviews%ROWTYPE;r anvil.approval_requests%ROWTYPE;
+BEGIN
+ pid=CASE WHEN TG_TABLE_NAME='authorization_receipts' THEN (raw->>'scope_id')::uuid ELSE (raw->>'project_id')::uuid END;
+ IF pid IS NULL THEN RETURN NULL;END IF;
+ FOR r IN SELECT * FROM anvil.approval_requests WHERE project_id=pid AND action_scope_json->>'operation'='reviewUnderstanding' LOOP
+  IF NOT COALESCE(anvil.fn09_understanding_candidate_valid(pid,r.id),false) THEN RAISE EXCEPTION 'UNDERSTANDING_APPROVAL_CANDIDATE_REQUIRED' USING ERRCODE='42501';END IF;
+ END LOOP;
+ FOR b IN SELECT * FROM anvil.understanding_review_approval_candidates WHERE project_id=pid LOOP
+  IF NOT COALESCE(anvil.fn09_understanding_candidate_valid(pid,b.request_id),false) THEN RAISE EXCEPTION 'UNDERSTANDING_APPROVAL_CANDIDATE_REQUIRED' USING ERRCODE='42501';END IF;
+ END LOOP;
+ FOR c IN SELECT * FROM anvil.commands WHERE project_id=pid AND scope_kind='PROJECT' AND operation='reviewUnderstanding' LOOP
+  SELECT * INTO v FROM anvil.understanding_reviews WHERE project_id=pid AND command_id=c.id;
+  IF v.command_id IS NULL OR v.snapshot_json->'requestHash' IS DISTINCT FROM to_jsonb(c.request_hash) OR anvil.execution_json_hash(v.snapshot_json->'request') IS DISTINCT FROM c.request_hash OR v.content_hash IS DISTINCT FROM anvil.execution_json_hash(v.snapshot_json) OR c.result_ref->'data'->'ref' IS DISTINCT FROM jsonb_build_object('id',v.id,'version',v.version,'contentHash',v.content_hash) OR c.result_ref->'data'->'snapshot' IS DISTINCT FROM v.snapshot_json THEN RAISE EXCEPTION 'UNDERSTANDING_APPROVAL_COMPLETE_REQUIRED' USING ERRCODE='42501';END IF;
+  IF c.approval_consumption_id IS NOT NULL THEN
+   IF NOT COALESCE(anvil.fn09_understanding_approval_valid(pid,c.id,(v.snapshot_json->'request'->'approvalRef'->>'decisionId')::uuid,true),false) THEN RAISE EXCEPTION 'UNDERSTANDING_APPROVAL_COMPLETE_REQUIRED' USING ERRCODE='42501';END IF;
+  ELSIF c.payload_ref IS NOT NULL OR v.snapshot_json->'request'->'approvalRef' IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'UNDERSTANDING_AUTO_LINK_REQUIRED' USING ERRCODE='42501';END IF;
+ END LOOP;
+ IF EXISTS(SELECT 1 FROM anvil.understanding_reviews u LEFT JOIN anvil.commands cmd ON cmd.project_id=u.project_id AND cmd.id=u.command_id WHERE u.project_id=pid AND (cmd.id IS NULL OR cmd.operation<>'reviewUnderstanding')) THEN RAISE EXCEPTION 'UNDERSTANDING_APPROVAL_COMPLETE_REQUIRED' USING ERRCODE='42501';END IF;
+ IF EXISTS(SELECT 1 FROM anvil.approval_requests req LEFT JOIN anvil.approval_decisions d ON d.project_id=req.project_id AND d.request_id=req.id LEFT JOIN anvil.approval_consumptions ac ON ac.project_id=req.project_id AND ac.decision_id=d.id LEFT JOIN anvil.commands cmd ON cmd.project_id=req.project_id AND cmd.id=ac.command_id LEFT JOIN anvil.understanding_reviews u ON u.project_id=cmd.project_id AND u.command_id=cmd.id WHERE req.project_id=pid AND req.action_scope_json->>'operation'='reviewUnderstanding' AND ((req.status='CONSUMED' AND (ac.id IS NULL OR cmd.id IS NULL OR u.command_id IS NULL)) OR (ac.id IS NOT NULL AND (req.status<>'CONSUMED' OR cmd.operation IS DISTINCT FROM 'reviewUnderstanding' OR u.command_id IS NULL)))) THEN RAISE EXCEPTION 'UNDERSTANDING_APPROVAL_COMPLETE_REQUIRED' USING ERRCODE='42501';END IF;
+ RETURN NULL;
+END;
+$$;

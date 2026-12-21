@@ -93,7 +93,7 @@ export class DraftArtifacts {
     return this.#access.authenticated(token, csrf, async (db, actor) => {
       this.#storage(); await this.lockOwner(db, actor); const draft = await this.#draft(db, actor, draftId, command.clientId);
       const requestHash = contentHash(canonicalJson({ operation: 'uploadProjectDraftArtifact', draftId, command }));
-      const old = (await db.query('SELECT * FROM anvil.draft_upload_intents WHERE draft_id=$1 AND actor_id=$2 AND client_id=$3 AND external_command_id=$4 FOR UPDATE', [draftId, actor.actorId, actor.clientId, command.commandId])).rows[0] as UploadIntent | undefined;
+      const old = (await db.query('SELECT * FROM anvil.draft_upload_intents WHERE draft_id=$1 AND actor_id=$2 AND client_id=$3 AND external_command_id=$4', [draftId, actor.actorId, actor.clientId, command.commandId])).rows[0] as UploadIntent | undefined;
       if (old) {
         if (old.request_hash !== requestHash) fail('IDEMPOTENCY_CONFLICT');
         if (old.state === 'FINALIZED') { await this.#visible(db, actor, draftId, old.ref_json, true); return old; }
@@ -172,7 +172,7 @@ export class DraftArtifacts {
     const requestHash = contentHash(canonicalJson(request));
     const plan = await this.#access.authenticated(token, csrf, async (db, actor) => {
       await this.lockOwner(db, actor); const draft = await this.#draft(db, actor, request.draftId, request.clientId);
-      const old = (await db.query('SELECT * FROM anvil.draft_creation_intents WHERE draft_id=$1 AND actor_id=$2 AND client_id=$3 AND external_command_id=$4 FOR UPDATE', [draft.id, actor.actorId, actor.clientId, request.commandId])).rows[0] as CreationPlan | undefined;
+      const old = (await db.query('SELECT * FROM anvil.draft_creation_intents WHERE draft_id=$1 AND actor_id=$2 AND client_id=$3 AND external_command_id=$4', [draft.id, actor.actorId, actor.clientId, request.commandId])).rows[0] as CreationPlan | undefined;
       if (old) { if (old.request_hash !== requestHash) fail('IDEMPOTENCY_CONFLICT'); await this.guardSnapshot(db, actor, draft.id, { artifactRefs: old.refs_json }); if (old.state === 'COMMITTED') { await projectMember(db, actor, old.target_project_id); return old; } }
       this.#current(draft, request.draftVersion);
       if(draft.input_json.setupSelection!==undefined){await resolveDraftSetupSelection(db,actor,draft.input_json.setupSelection);if(!this.files?.beginNamespace||!this.files.verifyNamespace)fail('PROJECT_STORAGE_QUOTA_UNVERIFIED',412);}
