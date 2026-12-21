@@ -1,0 +1,13 @@
+-- common_setup_charge는 명령마다 소유자의 모든 비용 행을 다시 쓴다. 비용 행마다 COMMIT 전체 검사가 한 번씩 돌아 기록이 늘수록 저장이 급격히 느려진다.
+-- 해시나 크기가 달라진 행만 다시 쓰게 한다. 새 행 추가, 원본 명령 조건, 전체 검사는 바꾸지 않는다.
+-- 원문 해시가 예상과 다르면 아무것도 바꾸지 않고 멈춘다. 소유자와 실행 권한은 CREATE OR REPLACE로 유지된다.
+DO $fix$
+DECLARE body text;definition text;
+ old text:='WHERE anvil.common_setup_charges.origin_command_id=EXCLUDED.origin_command_id;';
+ new text:='WHERE anvil.common_setup_charges.origin_command_id=EXCLUDED.origin_command_id AND (anvil.common_setup_charges.projection_hash,anvil.common_setup_charges.source_bytes) IS DISTINCT FROM (EXCLUDED.projection_hash,EXCLUDED.source_bytes);';
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'SETUP_CHARGE_FIX_MIGRATOR_REQUIRED';END IF;
+ SELECT prosrc,pg_catalog.pg_get_functiondef(oid) INTO STRICT body,definition FROM pg_catalog.pg_proc WHERE oid='anvil.common_setup_charge(uuid,uuid)'::regprocedure;
+ IF pg_catalog.md5(body)<>'86e0fd355dc0c6986cf16b873ef34b2e' OR pg_catalog.strpos(definition,old)=0 THEN RAISE EXCEPTION 'SETUP_CHARGE_FIX_SOURCE_CHANGED';END IF;
+ EXECUTE pg_catalog.replace(definition,old,new);
+END;$fix$;

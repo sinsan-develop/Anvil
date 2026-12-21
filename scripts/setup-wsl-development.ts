@@ -55,7 +55,7 @@ COMMIT;`);
 /** 순서표 이후에 확인된 결함 보완. 순서표는 고정 기준선이라 바꾸지 않고 여기서 이어 적용한다. */
 const followUps = ['0115_understanding_complete_alias_fix', '0116_storage_complete_alias_fix', '0117_policy_and_source_link_alias_fix'];
 
-const finalFixes = ['0118_alias_conflict_resolution', '0119_shared_trigger_field_fix'];
+const finalFixes = ['0118_alias_conflict_resolution', '0119_shared_trigger_field_fix', '0120_common_setup_charge_changed_rows'];
 
 /** 순서표의 정식(.sql) 구간을 적용한다. 미승격(.sql.pending)은 includePending일 때만 이어서 적용한다. */
 async function applySchema(includePending: boolean) {
@@ -110,6 +110,8 @@ async function applyPendingSchema() {
   const writer = owners[0]!;
   const existing = (names: string[]) => Number(psql('postgres', `SELECT count(*) FROM pg_roles WHERE rolname IN ('${names.join("','")}')`));
   const present = existing(owners);
+  // 모든 소유 역할이 있으면 0114까지 적용된 DB다. 역할을 만들지 않는 뒤의 결함 보완만 권한 부여 없이 잇는다.
+  if (present === owners.length && existing(laterOwners) === laterOwners.length) return applySchema(true);
   // 처음 적용(0개)과 0074까지 적용된 DB에서 이어 적용(3개)만 허용한다.
   if (![0, owners.length].includes(present) || existing(laterOwners) !== 0) throw Error('SETUP_OWNER_ROLE_ALREADY_EXISTS');
   try {
