@@ -34,7 +34,7 @@ const outsideBaseline=[
   // 0115~0117은 0056·0063·0072·0073 함수의 별칭 충돌만 고치는 후속 SQL이다.
   'db/migrations/0115_understanding_complete_alias_fix.sql.pending',
   'db/migrations/0116_storage_complete_alias_fix.sql.pending',
-  'db/migrations/0117_policy_and_source_link_alias_fix.sql.pending',
+  'db/migrations/0117_policy_and_source_link_alias_fix.sql.pending','db/migrations/0118_alias_conflict_resolution.sql.pending','db/migrations/0119_shared_trigger_field_fix.sql.pending',
 ];
 const hash=(value:Uint8Array)=>createHash('sha256').update(value).digest('hex');
 const git=(args:string[],input?:string)=>execFileSync('git',args,{cwd:root,input,windowsHide:true,maxBuffer:16*1024*1024});

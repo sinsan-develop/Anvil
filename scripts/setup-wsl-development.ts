@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { Client, Pool } from 'pg';
 import { validateDevelopmentDbConfig } from '../apps/server/storage/development-config.ts';
@@ -55,10 +55,15 @@ COMMIT;`);
 /** 순서표 이후에 확인된 결함 보완. 순서표는 고정 기준선이라 바꾸지 않고 여기서 이어 적용한다. */
 const followUps = ['0115_understanding_complete_alias_fix', '0116_storage_complete_alias_fix', '0117_policy_and_source_link_alias_fix'];
 
+const finalFixes = ['0118_alias_conflict_resolution', '0119_shared_trigger_field_fix'];
+
 /** 순서표의 정식(.sql) 구간을 적용한다. 미승격(.sql.pending)은 includePending일 때만 이어서 적용한다. */
 async function applySchema(includePending: boolean) {
   const order = readFileSync('docs/04_test_reports/AV3/IX01/ACTUAL_JOURNEY_SQL_ALLOWLIST_20261104.tsv', 'utf8').split('\n').slice(3, -1).map(line => line.split('\t'));
-  if (includePending) for (const name of followUps) {
+  // 순서표에 없는 0075~0114는 번호순으로 이어 적용하고, 이 구간이 되돌리는 결함은 마지막에 다시 고친다.
+  const later = readdirSync('db/migrations').filter(file => /^(007[5-9]|00[89]\d|010\d|011[0-4])_[a-z0-9_]+\.sql\.pending$/.test(file)).sort().map(file => file.slice(0, -'.sql.pending'.length));
+  if (includePending && later.length !== 40) throw Error('SETUP_SQL_CHANGED');
+  if (includePending) for (const name of [...followUps, ...later, ...finalFixes]) {
     const path = `db/migrations/${name}.sql.pending`;
     order.push([path, name, createHash('sha256').update(readFileSync(path)).digest('hex')]);
   }
@@ -101,12 +106,16 @@ async function applySchema(includePending: boolean) {
 async function applyPendingSchema() {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(container)) throw Error('SETUP_TARGET_REQUIRED');
   const owners = ['anvil_v3_provider_claim_writer', 'anvil_v3_fn16_export_reader_owner', 'anvil_v3_fn15_reader_owner'];
+  const laterOwners = ['worker_owner', 'worker_publisher', 'anvil_v3_source_content_management_owner'];
   const writer = owners[0]!;
-  if (psql('postgres', `SELECT count(*) FROM pg_roles WHERE rolname IN ('${owners.join("','")}')`) !== '0') throw Error('SETUP_OWNER_ROLE_ALREADY_EXISTS');
+  const existing = (names: string[]) => Number(psql('postgres', `SELECT count(*) FROM pg_roles WHERE rolname IN ('${names.join("','")}')`));
+  const present = existing(owners);
+  // 처음 적용(0개)과 0074까지 적용된 DB에서 이어 적용(3개)만 허용한다.
+  if (![0, owners.length].includes(present) || existing(laterOwners) !== 0) throw Error('SETUP_OWNER_ROLE_ALREADY_EXISTS');
   try {
     psql('postgres', `BEGIN;
-CREATE ROLE ${writer} NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-GRANT ${writer} TO ${roles[0]} WITH ADMIN OPTION;
+${present === 0 ? `CREATE ROLE ${writer} NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT ${writer} TO ${roles[0]} WITH ADMIN OPTION;` : ''}
 ALTER ROLE ${roles[0]} CREATEROLE;
 COMMIT;`);
     await applySchema(true);

@@ -1,0 +1,29 @@
+-- 여러 표가 함께 쓰는 trigger 함수 3개가 한 식 안에서 그 표에 없는 NEW/OLD 열을 읽어 모든 해당 저장이 실패한다.
+-- PL/pgSQL은 식 전체의 열을 먼저 해석하므로 표 이름 조건으로 가려지지 않는다. 표별 분기로 나누며 검사 조건은 바꾸지 않는다.
+-- 원문 해시가 예상과 다르면 아무것도 바꾸지 않고 멈춘다. 소유자와 실행 권한은 CREATE OR REPLACE로 유지된다.
+DO $fix$
+DECLARE item record;body text;definition text;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'TRIGGER_FIELD_FIX_MIGRATOR_REQUIRED';END IF;
+ FOR item IN SELECT * FROM (VALUES
+  ('anvil.fn75_guard()','1dc9bf47c65690c9aa58d41b106eb932',
+   $o$ IF TG_OP='UPDATE' AND (TG_TABLE_NAME<>'common_setup_heads' OR (to_jsonb(OLD)$o$,
+   $n$ IF TG_OP='UPDATE' AND TG_TABLE_NAME<>'common_setup_heads' THEN RAISE EXCEPTION 'COMMON_SETUP_APPEND_ONLY';END IF;
+ IF TG_OP='UPDATE' THEN IF ((to_jsonb(OLD)$n$,
+   $o$ THEN RAISE EXCEPTION 'COMMON_SETUP_APPEND_ONLY';END IF;RETURN NEW;$o$,
+   $n$ THEN RAISE EXCEPTION 'COMMON_SETUP_APPEND_ONLY';END IF;END IF;RETURN NEW;$n$),
+  ('anvil.fn15_legacy_charge_guard()','463de2f171adbfe0dfca9ba46270c815',
+   $o$ k=CASE WHEN TG_TABLE_NAME='control_handoff_source_requests' THEN NEW.id::text||':'||NEW.version::text WHEN TG_TABLE_NAME='control_handoff_source_summaries' THEN NEW.request_id::text||':'||NEW.version::text ELSE NEW.command_id::text END;$o$,
+   $n$ IF TG_TABLE_NAME='control_handoff_source_requests' THEN k=NEW.id::text||':'||NEW.version::text;
+ ELSIF TG_TABLE_NAME='control_handoff_source_summaries' THEN k=NEW.request_id::text||':'||NEW.version::text;ELSE k=NEW.command_id::text;END IF;$n$,NULL,NULL),
+  ('anvil.fn105_final()','16708d503954a66e5771c086d0c7339e',
+   $o$BEGIN i=CASE WHEN TG_TABLE_NAME='normal_start_preparation_admissions' THEN NEW.id ELSE NEW.admission_id END;$o$,
+   $n$BEGIN IF TG_TABLE_NAME='normal_start_preparation_admissions' THEN i=NEW.id;ELSE i=NEW.admission_id;END IF;$n$,NULL,NULL)
+ ) AS expected(signature,source_md5,old1,new1,old2,new2) LOOP
+  SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid=item.signature::pg_catalog.regprocedure;
+  IF pg_catalog.md5(body)<>item.source_md5 OR pg_catalog.strpos(definition,item.old1)=0 OR item.old2 IS NOT NULL AND pg_catalog.strpos(definition,item.old2)=0 THEN RAISE EXCEPTION 'TRIGGER_FIELD_FIX_SOURCE_CHANGED: %',item.signature;END IF;
+  definition=pg_catalog.replace(definition,item.old1,item.new1);
+  IF item.old2 IS NOT NULL THEN definition=pg_catalog.replace(definition,item.old2,item.new2);END IF;
+  EXECUTE definition;
+ END LOOP;
+END;$fix$;

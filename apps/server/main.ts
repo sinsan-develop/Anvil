@@ -23,7 +23,8 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
     let access: AccessRoutesOptions | undefined;
     if (env.ANVIL_AUTH_CONFIG) {
       const auth = validateAuthConfig(JSON.parse(await readFile(env.ANVIL_AUTH_CONFIG, 'utf8')));
-      pool = new Pool(dbConfig);
+      // COMMIT 검사 함수가 짧은 질의를 많이 실행한다. JIT 컴파일이 함수마다 약 1초씩 붙어 저장이 20초까지 걸린다.
+      pool = new Pool({ ...dbConfig, options: '-c jit=off' });
       pool.on('error', () => console.error('ANVIL_DATABASE_CONNECTION_UNAVAILABLE'));
       access = { repository: new AccessRepository(pool, auth), origin: auth.origin, artifactRoot: env.ANVIL_ARTIFACT_ROOT, exportRoot: env.ANVIL_EXPORT_ROOT };
     }
