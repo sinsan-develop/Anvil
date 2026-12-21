@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError} from '../../api/client.ts';
 import {ordered} from '../knowledge/review-view.ts';
@@ -68,7 +69,7 @@ export function NormalUnderstandingRangeHistory<T extends HistoricalRangeInput>(
   {notice==='NOT_FOUND'?<p role="status">해당 과거 보관 원문을 찾을 수 없습니다.</p>:null}
   {notice==='NOT_STORED'?<p role="status">선택 원문이 아직 정착되지 않았습니다.</p>:null}
   {value?<div aria-label="기록 당시 선택 원문"><p role="status">과거 보관 원문 · 현재 실행·검토 근거 없음</p>
-   <p>현재 읽기 권한으로 조회한 당시의 고정 부분입니다. 같은 세션의 순번 {value.body.firstSequence}–{value.body.lastSequence}이며 전체 대화가 아닙니다.</p>
+   <Help showLabel>현재 읽기 권한으로 조회한 당시의 고정 부분입니다. 같은 세션의 순번 {value.body.firstSequence}–{value.body.lastSequence}이며 전체 대화가 아닙니다.</Help>
    {value.body.parts.map((part,index)=><div key={value.partRefs[index]!.id}><p>기록 당시 출력 순번 {part.sequence} · 텍스트 {part.blockIndex+1}</p><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{part.text}</pre></div>)}
    <button type="button" onClick={cancel}>과거 원문 닫기</button>
   </div>:null}

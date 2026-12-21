@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentSession} from '../design-trace/editor-api.ts';
@@ -26,12 +27,12 @@ export function KnowledgeCorrectionConversationSources({client,session,buffer,di
   }catch(cause){if(active()){setData(null);failed(cause);}}finally{if(alive.current&&sequence.current===id)setBusy(false);}
  }
  function change(next:()=>KnowledgeCorrectionBuffer){if(!alive.current||frozen||isLocked()||latest.current!==buffer)throw new ApiError('KNOWLEDGE_SOURCE_LOCKED');const value=next(),expected=buffer;onChange(current=>current===expected?value:current);setError(null);}
- return <section aria-label="지식 정정 발언 근거"><h4>이번 정정에 추가할 사용자 발언·지시 근거</h4><button type="button" disabled={frozen||busy} onClick={()=>void load('CONVERSATIONS')}>정정 근거 대화 선택</button>
+ return <section aria-label="지식 정정 발언 근거"><div className="title-row"><h4>이번 정정에 추가할 사용자 발언·지시 근거</h4><Help><span>직접 선택한 보관 발언의 참조만 추가합니다.</span><span>지시의 현재 효력·공유·Agent 전달·자동 저장은 판정하거나 실행하지 않습니다.</span></Help></div><button type="button" disabled={frozen||busy} onClick={()=>void load('CONVERSATIONS')}>정정 근거 대화 선택</button>
   {(buffer.additionalConversationSources??[]).map(source=><p key={source.id}>{source.kind==='USER_INSTRUCTION'?'사용자 지시':'사용자 발언'} · {source.id}<button type="button" disabled={frozen||busy} onClick={()=>{try{change(()=>detachKnowledgeCorrectionConversation(buffer,session,buffer.projectId,source));}catch(cause){failed(cause);}}}>이번 발언 근거 선택 해제</button></p>)}
   {shown||busy||error?<button type="button" onClick={close}>정정 발언 근거 닫기</button>:null}
   {shown?<><ul>{shown.conversations.map(c=><li key={c.id}>{c.id}<button type="button" disabled={frozen||busy} onClick={()=>void load('MESSAGES',c.id)}>정정 근거 대화 발언 보기</button></li>)}</ul>{shown.conversationNext?<button type="button" disabled={frozen||busy} onClick={()=>void load('CONVERSATIONS',null,shown.conversationNext)}>정정 근거 대화 다음 목록</button>:null}
    <ul>{shown.messages.map(m=><li key={m.sourceRef.id}>순번 {m.serverSequence} · {m.kind==='USER_INSTRUCTION'?'사용자 지시':'사용자 발언'}<button type="button" disabled={frozen||busy} onClick={()=>void load('ORIGINAL',shown.cid,null,m.sourceRef)}>정정 근거 발언 원문 확인</button></li>)}</ul>{shown.messageNext?<button type="button" disabled={frozen||busy} onClick={()=>void load('MESSAGES',shown.cid,shown.messageNext)}>정정 근거 이전 발언</button>:null}
    {shown.view?<><pre aria-label="정정 근거 발언 원문">{shown.view.body}</pre><code>{shown.view.sourceRef.contentHash}</code><button type="button" disabled={frozen||busy} onClick={()=>{try{change(()=>attachKnowledgeCorrectionConversation(buffer,session,buffer.projectId,shown.view!));}catch(cause){failed(cause);}}}>이 발언을 정정 근거에 붙이기</button></>:null}</>:null}
-  {busy?<p role="status">정정 발언 근거 확인 중</p>:null}{error?<p role="alert">{error} · 원문과 지식 입력은 보존합니다.</p>:null}<p>직접 선택한 보관 발언의 참조만 추가합니다. 지시의 현재 효력·공유·Agent 전달·자동 저장은 판정하거나 실행하지 않습니다.</p>
+  {busy?<p role="status">정정 발언 근거 확인 중</p>:null}{error?<p role="alert">{error} · 원문과 지식 입력은 보존합니다.</p>:null}
  </section>;
 }

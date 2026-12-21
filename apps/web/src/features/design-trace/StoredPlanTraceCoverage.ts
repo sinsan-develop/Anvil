@@ -1,3 +1,4 @@
+import {Help} from '../../shell/Help.ts';
 import {createElement as h,useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentSession} from './editor-api.ts';
@@ -24,7 +25,7 @@ export function StoredPlanTraceCoverage({client,projectId,session,view,onAuthent
   });
   return()=>{active=false;};
  },[client,key]);
- return h('section',{'aria-label':'보관 계획 누락 연결 조회'},h('h3',null,'보관 계획 누락 연결 조회'),
-  h('p',{className:'meta'},'기존 계획·설계 버전을 읽기 전용으로 다시 대조합니다. 편집·제어권·실행 상태를 변경하지 않습니다.'),
+ return h('section',{'aria-label':'보관 계획 누락 연결 조회'},h('div',{className:'title-row'},h('h3',null,'보관 계획 누락 연결 조회'),h(Help,null,'기존 계획·설계 버전을 읽기 전용으로 다시 대조합니다. 편집·제어권·실행 상태를 변경하지 않습니다.')),
+  null,
   h(PlanTraceCoverageReadState,{selection:selected,readState}));
 }

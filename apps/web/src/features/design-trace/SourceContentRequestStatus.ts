@@ -1,3 +1,4 @@
+import {Help} from '../../shell/Help.ts';
 import {createElement as h} from 'react';
 import {readSourceContentStatusV1,readSourceContentProofStatusV1} from '../../../../../contracts/source-content-status-v1.ts';
 const states={CREATED:'요청 기록 있음',CHALLENGED:'교환 준비 기록',ISSUED:'발급 기록 있음',REPORTED:'보고 기록 있음',REVOKED:'요청 회수 기록',EXPIRED:'만료 기록',UNKNOWN:'결과 미확인'};
@@ -7,11 +8,11 @@ export function SourceContentRequestStatus({value,expected,proof}:{value:unknown
  let v:ReturnType<typeof readSourceContentStatusV1>;
  try{v=readSourceContentStatusV1(value,expected);}catch{return h('p',{role:'alert'},'표시 자료를 확인하지 못했습니다. 실제 상태·권한은 미확인입니다.');}
  return h('section',{'aria-label':'내용 관측 요청 상태 후보',className:'status-card'},
-  h('h3',null,'보관된 요청 상태'),h('p',null,states[v.requestState]),
+  h('div',{className:'title-row'},h('h3',null,'보관된 요청 상태'),h(Help,null,h('span',null,'분리 조회이며 현재 권한 미확인입니다. 파일 내용 일치·관측 성공은 확인하지 않았습니다.'),h('span',null,'비활성 표시 후보입니다. 저장·연결·Agent 실행은 수행하지 않습니다.'))),h('p',null,states[v.requestState]),
   h('p',{className:'meta'},`요청 ${v.requestRef.id} v${v.requestRef.version} · 대상 ${v.targetCount}개 · 상태 기록 ${v.stateRecordedAt}`),
   h('p',{role:'status'},`별도 정책 판독: ${reasons[v.policy.reason]}`),
-  h('p',{className:'meta'},'분리 조회이며 현재 권한 미확인입니다. 파일 내용 일치·관측 성공은 확인하지 않았습니다.'),
-  h('p',{className:'meta'},'비활성 표시 후보입니다. 저장·연결·Agent 실행은 수행하지 않습니다.'),
+  null,
+  null,
   proof===undefined?null:proofStatus(proof,{projectId:v.projectId,requestRef:v.requestRef}));
 }
 

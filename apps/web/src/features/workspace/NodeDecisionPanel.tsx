@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {documentVersionHref} from '../../shell/routes.ts';
@@ -84,7 +85,7 @@ export function NodeDecisionPanel(p:NodeDecisionPanelProps){
  async function fixed(r:VersionRef){const epoch=scope.current,check=live(epoch);setBusy(true);try{const v=await readNodeDecision(context,r,check);await rememberHead([v],check);if(check())p.storage.onChange(key,visible?.packet??null,old=>({...old??empty(),view:v}));}catch(e){if(check()){p.storage.onChange(key,visible?.packet??null,old=>({...old??empty(),view:null,error:'NODE_DECISION_READ_UNAVAILABLE'}));failure(e);}}finally{if(check())setBusy(false);}}
  if(!supported)return null;
  const held=!!visible?.packet&&visible.phase!=='SAVED';
- return <section className="status-card" aria-label="사람 판단 기록"><h3>사람 판단 기록 <span title="확정 설계·계획에 대한 판단을 보관합니다. 기준 활성화·완료·분기·실행 허가를 만들지 않습니다." aria-label="판단 기록 도움말">ⓘ</span></h3>
+ return <section className="status-card" aria-label="사람 판단 기록"><h3>사람 판단 기록 <Help>확정 설계·계획에 대한 판단을 보관합니다. 기준 활성화·완료·분기·실행 허가를 만들지 않습니다.</Help></h3>
   {!allowed?<p role="status">현재 OWNER와 원 클라이언트의 제어가 필요합니다. 읽기에는 별도 명시 정책이 적용됩니다.</p>:null}{error?<p role="alert">{error}</p>:null}{busy?<p role="status">원 자료 확인 중</p>:null}
   <label>확정 설계<select aria-label="확정 설계" disabled={!ready||busy||held} value={ready?design?.id??'':''} onChange={e=>void selectDesign(e.target.value)}><option value="">명시 선택</option>{(ready?documents:[]).map(d=><option key={d.id} value={d.id}>{d.title} · {d.headVersion}</option>)}</select></label>
   <label>확정 계획<select aria-label="확정 계획" disabled={!ready||busy||held} value={ready?plan?.id??'':''} onChange={e=>void selectPlan(e.target.value)}><option value="">명시 선택</option>{(ready?plans:[]).map(d=><option key={d.ref.id} value={d.ref.id}>{d.title} · {d.ref.version}</option>)}</select></label>
@@ -97,7 +98,7 @@ export function NodeDecisionPanel(p:NodeDecisionPanelProps){
   <button type="button" disabled={!ready||!allowed||busy||held||!design||!plan||!sources.length||!reason.trim()||!currentHead||knownHead?.key!==key||knownHead.status!=='ACTIVE'} onClick={()=>void save(true)}>판단 철회</button>
   <button type="button" disabled={busy} onClick={()=>void refresh()}>이력 보호 재조회</button>
   {visible?.phase==='DRAFT'&&visible.packet?<button type="button" disabled={busy} onClick={()=>{if(!nodeDecisionPacketState(visible.packet!).sent)p.storage.onChange(key,visible.packet,()=>empty());}}>전송 전 입력 다시 편집</button>:null}
-  {visible?.phase==='UNKNOWN'?<p role="status">원 명령의 결과가 불명입니다. 원 입력을 보존하며 새 명령을 만들지 않습니다.</p>:null}{visible?.phase==='READ_UNAVAILABLE'?<p role="status">원 저장 응답을 보존했습니다. 같은 참조만 재조회합니다.</p>:null}
+  {visible?.phase==='UNKNOWN'?<p role="status">원 명령의 결과가 불명입니다. <Help>원 입력을 보존하며 새 명령을 만들지 않습니다.</Help></p>:null}{visible?.phase==='READ_UNAVAILABLE'?<p role="status">원 저장 응답을 보존했습니다. <Help>같은 참조만 재조회합니다.</Help></p>:null}
   {(ready?history:[]).map(v=><p key={v.ref.id+':'+v.ref.version}><button type="button" disabled={busy} onClick={()=>void fixed(v.ref)}>고정 이력 {v.ref.version}</button> · {v.snapshot.status} · {v.snapshot.value}</p>)}
   {ready&&cursor?<button type="button" disabled={busy} onClick={()=>void moreHistory()}>이력 더 보기</button>:null}
   {ready&&visible?.view?<div aria-label="보호 판단 원문"><p>보관 버전 {visible.view.ref.version} · {visible.view.snapshot.status} · {visible.view.snapshot.value}</p><p>{visible.view.snapshot.reason}</p>{!busy&&p.participation==='OWNER'&&linkOwner.current===owner.current?<ul aria-label="당시 판단 근거 문서"><li><a href={documentVersionHref(p.projectId,visible.view.basisSnapshot.designRef)}>당시 확정 설계 원문 보기</a></li><li><a href={documentVersionHref(p.projectId,visible.view.basisSnapshot.planDocumentRef)}>당시 확정 계획 작성 문서 보기</a></li>{(visible.view.snapshot.sourceDocumentRefs as VersionRef[]).map((ref,index)=><li key={[ref.id,ref.version,ref.contentHash].join(':')}><a href={documentVersionHref(p.projectId,ref)}>당시 근거 문서 {index+1} 보기</a></li>)}</ul>:null}<p className="meta">판단 저장 사실 · 완료·자동 분기·실행 허가 없음</p></div>:null}

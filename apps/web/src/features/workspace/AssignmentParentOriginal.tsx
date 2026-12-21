@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiClient } from '../../api/client.ts';
 import { sessionDetailHref } from '../../shell/routes.ts';
@@ -28,8 +29,7 @@ export function AssignmentParentOriginal({ client, session, child, busy, run, re
     catch (error) { if (active()) throw error; }
     finally { if (active()) setLoading(null); }
   }
-  return <section aria-label="하위 초안의 고정 부모 원문"><h5>고정 부모 원문</h5>
-    <p>저장된 하위 초안에 연결된 부모 버전만 읽습니다. 최신 버전으로 대체하거나 실행·위임을 준비하지 않습니다.</p>
+  return <section aria-label="하위 초안의 고정 부모 원문"><div className="title-row"><h5>고정 부모 원문</h5><Help><span>저장된 하위 초안에 연결된 부모 버전만 읽습니다.</span><span>최신 버전으로 대체하거나 실행·위임을 준비하지 않습니다.</span></Help></div>
     <button type="button" disabled={busy} onClick={() => run(load)}>고정 부모 원문 열기</button>
     <button type="button" disabled={!loading && !original} onClick={close}>부모 원문 닫기</button>
     {loading ? <p role="status">부모 고정 원문 확인 중</p> : null}

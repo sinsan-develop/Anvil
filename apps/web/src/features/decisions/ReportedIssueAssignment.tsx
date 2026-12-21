@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {transferPreparationHref} from '../../shell/routes.ts';
@@ -35,7 +36,7 @@ export function ReportedIssueAssignment({client,result,draftRef,isCurrent,onUnav
   finally{if(revision.current===ticket)inflight.current=null;}
  }
  const a=shown?.value?.assignment,d=a?.snapshot.definition;
- return <section className="status-card" aria-label="보고에 고정된 임무 조건"><h4>보고에 고정된 임무 조건</h4><p>당시 고정 원문입니다. 현재 적용 여부·실행 허가 미확인. 조건을 읽는 것만으로 원인 확정·완료 수락·재실행을 하지 않습니다.</p>
+ return <section className="status-card" aria-label="보고에 고정된 임무 조건"><div className="title-row"><h4>보고에 고정된 임무 조건</h4><Help><span>당시 고정 원문입니다.</span><span>현재 적용 여부·실행 허가 미확인. 조건을 읽는 것만으로 원인 확정·완료 수락·재실행을 하지 않습니다.</span></Help></div>
   <button type="button" disabled={pending} onClick={()=>void load()}>{shown?'고정 임무 조건 다시 조회':'고정 임무 조건 조회'}</button>
   {pending?<p role="status">고정 임무 대조 중 · 이전 조건 숨김</p>:null}{shown?.error?<p role="alert">{shown.error} · 다른 임무로 대체하지 않습니다.</p>:null}
   {a&&d?<article aria-label="고정 임무 완료·검증 조건"><p>임무 {a.ref.id} · v{a.ref.version} · SHA256 {a.ref.contentHash}</p><p>업무 {d.taskRef.taskCode} · 단계 {d.taskRef.nodeId}</p><h5>목적·목표</h5><p>{d.purpose}</p><p>{d.goal}</p><h5>완료 조건</h5>{d.acceptanceCriteria.length?<ul>{d.acceptanceCriteria.map((v,i)=><li key={i}>{v}</li>)}</ul>:<p>기록된 완료 조건 없음 · 완료 판단 불가</p>}<h5>검증 조건</h5>{d.verificationRequirements.length?<ul>{d.verificationRequirements.map((v,i)=><li key={i}>{v}</li>)}</ul>:<p>기록된 검증 조건 없음 · 검증 미확인</p>}</article>:null}

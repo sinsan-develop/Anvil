@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {readLimitPolicy,type LimitPolicyRecord} from '../connections/limit-policy-api.ts';
@@ -27,7 +28,7 @@ export function StoredMethodDocuments({ side, items, formAccess }: { side: '입�
 export function StoredNodeResponsibilities({ node }: { node: MethodologyNode }) {
  return <section aria-label="원본 단계 책임·실행 조건">
   <dl><dt>책임 역할</dt><dd>{roles[node.role]}</dd><dt>진행 방식</dt><dd>{node.mode === 'AUTO' ? '허용 범위 안 자동' : '건별'}</dd></dl>
-  <p className="meta">저장 원본 정의입니다. 실제 도구 배정·권한·한도 검증이 아닙니다.</p>
+  <Help showLabel>저장 원본 정의입니다. 실제 도구 배정·권한·한도 검증이 아닙니다.</Help>
   <details><summary>작업 범위·환경·한도·합류 정의</summary>
    <Values title="포함 작업" values={node.taskScope.included} /><Values title="제외 작업" values={node.taskScope.excluded} />
    <Values title="요구 능력" values={node.requirements?.capabilities ?? []} /><Values title="요구 환경" values={node.requirements?.environment ?? []} />
@@ -39,9 +40,8 @@ export function StoredNodeResponsibilities({ node }: { node: MethodologyNode }) 
 
 interface LimitReadAccess {client:ApiClient;projectId:string;userId:string;clientId:string;sourceRef:VersionRef;onAuthenticationLost:()=>void}
 export function StoredNodeDefinition({ node, formAccess,limitAccess }: { node: MethodologyNode; formAccess?: PinnedFormAccess;limitAccess?:LimitReadAccess }) {
- return <div><h4>{node.nodeId}: {node.name}</h4><p>{node.purpose}</p>
+ return <div><div className="title-row"><h4>{node.nodeId}: {node.name}</h4><Help><span>저장 원본 조회이며 편집·실행하지 않습니다.</span><span>실제 도구 배정·권한·한도 검증이 아닙니다.</span></Help></div><p>{node.purpose}</p>
   <dl><dt>단계 유형</dt><dd>{kinds[node.kind]}</dd><dt>책임 역할</dt><dd>{roles[node.role]}</dd><dt>진행 방식</dt><dd>{node.mode === 'AUTO' ? '허용 범위 안 자동' : '건별'}</dd></dl>
-  <p className="meta">저장 원본 조회이며 편집·실행하지 않습니다. 실제 도구 배정·권한·한도 검증이 아닙니다.</p>
   <Values title="완료·검수 조건" values={node.completionCriteria} />
   <p>입력 문서 {node.inputs.length}건 · 산출 문서 {node.outputs.length}건</p>
   <details><summary>단계 정의 상세</summary>
@@ -90,9 +90,9 @@ function LimitPolicyRead({access,reference}:{access:LimitReadAccess;reference:Ve
    <p>{value.snapshot.state==='APPLIED'?'보관 적용 상태 (APPLIED)':'보관 회수 상태 (REVOKED)'}</p>
    <p>결정 시각 <time dateTime={value.snapshot.decidedAt}>{value.snapshot.decidedAt}</time> · 기록 만료 시각 <time dateTime={value.snapshot.expiresAt}>{value.snapshot.expiresAt}</time></p>
    <dl><dt>최대 시도</dt><dd>{limits.maxAttempts}회</dd><dt>최대 경과 시간</dt><dd>{limits.maxElapsedMs} ms</dd><dt>최대 호출</dt><dd>{limits.maxCalls}회</dd><dt>동시 임무</dt><dd>{limits.maxConcurrentAssignments}개</dd><dt>최대 임시 보관량</dt><dd>{limits.maxSpoolBytes} bytes</dd><dt>최대 오프라인 시간</dt><dd>{limits.maxOfflineMs} ms</dd></dl>
-   {Object.hasOwn(limits,'maxCost')?<p>보관 비용 한도 {limits.maxCost} {limits.currency}</p>:<p>비용 한도 미기록 · 0원 또는 무제한으로 해석하지 않습니다.</p>}
+   {Object.hasOwn(limits,'maxCost')?<p>보관 비용 한도 {limits.maxCost} {limits.currency}</p>:<p>비용 한도 미기록 <Help>0원 또는 무제한으로 해석하지 않습니다.</Help></p>}
    <p>보관 이유: {value.snapshot.reason}</p><p className="meta">결정자 {value.snapshot.decidedBy.userId}</p>
-   <p className="meta">저장 당시 상태와 기한입니다. 현재 정책 효력·잔여 예산·OS/Agent 강제·실행 허가는 미확인입니다. 원본·초안·정책을 변경하지 않습니다.</p>
+   <Help showLabel>저장 당시 상태와 기한입니다. 현재 정책 효력·잔여 예산·OS/Agent 강제·실행 허가는 미확인입니다. 원본·초안·정책을 변경하지 않습니다.</Help>
   </>:null}
  </section>;
 }

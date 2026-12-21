@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import type {NormalInitialUnderstandingReviewStorage} from '../session-detail/understanding-review-write.ts';
 import {ReservedSessionConnectionDefinition} from './ReservedSessionConnectionDefinition.tsx';
 import {readDefinition} from '../connections/connection-definition-api.ts';
@@ -156,27 +157,26 @@ export function WorkspaceResponsibleSessions({onWorkReviewCandidate,normalInitia
   const pendingRoles=state?.roles.filter(r=>ordered(r.ref)===ordered(buffer?.pending?.payload.roleRef))??[],pendingRole=pendingRoles.length===1?pendingRoles[0]:undefined;
   const retryAction:ResponsibleSessionAction|null=buffer?.pending?.operation==='bindResponsibleSession'?(pendingRole?.snapshot.kind==='COORDINATOR'?'BIND_COORDINATOR':pendingRole?.snapshot.kind==='STAGE_OWNER'?'BIND':null):buffer?.pending?.payload.kind==='STAGE_OWNER'?'STAGE_OWNER':'COORDINATOR';
   const definitionEpoch=epoch.current,definitionRevision=stateRevision.current;
-  return <section aria-label="책임 역할·예약 세션"><h6>책임 역할·예약 세션</h6>
-    <p>확정 임무의 총괄 또는 단계책임자와 Anvil 예약 세션을 연결합니다. RESERVED는 외부 Agent 세션 생성·실행 허가가 아닙니다.</p>
+  return <section aria-label="책임 역할·예약 세션"><div className="title-row"><h6>책임 역할·예약 세션</h6><Help><span>확정 임무의 총괄 또는 단계책임자와 Anvil 예약 세션을 연결합니다.</span><span>RESERVED는 외부 Agent 세션 생성·실행 허가가 아닙니다.</span></Help></div>
     <button disabled={busy} onClick={()=>run(()=>load())}>현재 역할·예약·준비 이력 조회</button>
     <button disabled={busy||!owner||!canPrepareResponsibleSessionInput(buffer,confirmed,session)} onClick={()=>run(prepare)}>책임 세션 입력 준비</button>
     {!bound?<p role="alert">{sameOwner?'이전 임무 입력이 보관돼 있습니다. 미확인 명령이 없다면 입력 준비로 이 임무를 명시 선택하세요.':'다른 임무·주체의 미저장 입력/명령이 보관돼 있습니다. 원 대상으로 돌아가 확인하세요.'}</p>:null}
     {notice?<p role="status">{notice}</p>:null}
     {buffer&&bound&&buffer.savedReceipt?<><p role="status">책임 역할·예약 저장 영수증 보관 · {buffer.savedReceipt.ref.id} · v{buffer.savedReceipt.ref.version} · 정확 상태는 별도 조회 · 실제 Agent 실행 아님</p>{savedReservation?<button type="button" disabled={busy||!owner||savedRequest.current?.owner===savedOwner} onClick={()=>run(readSavedOriginal)}>저장 예약 원문 정확 조회</button>:null}</>:null}
     {savedOriginal?.owner===savedOwner&&savedOriginal.error?<p role="alert">저장 예약 원문 확인 실패 · {savedOriginal.error} · 원 영수증 보존</p>:null}
-    {savedOriginal?.owner===savedOwner&&savedOriginal.record?<article aria-label="저장 예약 원문 정확 조회 결과"><p>저장 영수증과 동일한 RESERVED 원문 · 현재 head·실행·재개 증거 아님</p><p>프로젝트 {savedOriginal.record.projectId} · 원 ref {savedOriginal.record.ref.id} · v{savedOriginal.record.ref.version} · {savedOriginal.record.ref.contentHash}</p><p>원 임무 <code>{ordered(savedOriginal.record.snapshot.assignmentRef)}</code></p><p>원 역할 <code>{ordered(savedOriginal.record.snapshot.roleRef)}</code> · 예약 세션 <code>{ordered(savedOriginal.record.snapshot.sessionRef)}</code> · 연결 <code>{ordered(savedOriginal.record.snapshot.connectionRef)}</code></p><details><summary>원 예약 이유</summary><p>{savedOriginal.record.snapshot.reason}</p></details><p>실행 권위 false · 전달 false</p></article>:null}
+    {savedOriginal?.owner===savedOwner&&savedOriginal.record?<article aria-label="저장 예약 원문 정확 조회 결과"><p>저장 영수증과 동일한 RESERVED 원문 · 현재 head·실행·재개 증거 아님</p><p>프로젝트 {savedOriginal.record.projectId} · 원 ref {savedOriginal.record.ref.id} · v{savedOriginal.record.ref.version} · {savedOriginal.record.ref.contentHash}</p><p>원 임무 <code>{ordered(savedOriginal.record.snapshot.assignmentRef)}</code></p><p>원 역할 <code>{ordered(savedOriginal.record.snapshot.roleRef)}</code> · 예약 세션 <code>{ordered(savedOriginal.record.snapshot.sessionRef)}</code> · 연결 <code>{ordered(savedOriginal.record.snapshot.connectionRef)}</code></p><details><summary>원 예약 이유</summary><p>{savedOriginal.record.snapshot.reason}</p></details><p>실행 권위 false <Help>전달 false</Help></p></article>:null}
     {buffer&&bound&&buffer.closedResponsibleApprovals?.length?<p>종결 승인 {buffer.closedResponsibleApprovals.length}건 · 원명령·요청 이력 보관 · 실행 허가 아님</p>:null}
     {buffer&&bound&&buffer.pending?<p>원 명령 {buffer.pending.commandId} · {buffer.uncertain?'결과 미확인 · 새 명령을 만들지 않습니다':'명시 거절 · 원 입력 보존'}</p>:null}
     {buffer&&bound&&buffer.failure?<p role="alert">{buffer.failure.code} · {buffer.uncertain?'적용 여부 미확인':'응답 계약 확인 필요'}</p>:null}
     {buffer&&bound&&buffer.pending&&(buffer.responsibleApproval||buffer.failure?.code==='APPROVAL_REQUIRED'&&buffer.failure.status===412&&!buffer.uncertain)?<ResponsibleSessionApprovalEditor client={client} session={session} buffer={buffer} disabled={busy||!owner} update={change=>onChange(previous=>updateResponsibleSessionApprovalBuffer(previous,buffer,change))} onAuthenticationLost={()=>run(async()=>{throw new ApiError('AUTH_REQUIRED',401);})}/>:null}
     {state?<><p>현재성 별도 재검사 필요 · 실행 허가 없음 · Agent 전달 없음</p>
       <ul>{state.roles.map(role=><li key={role.ref.id}>{role.snapshot.kind==='COORDINATOR'?'총괄':'선택 단계 책임자'} 역할 · {role.ref.id} · v{role.ref.version}</li>)}</ul>
-      {binding?<p>책임 세션 {binding.snapshot.sessionRef.id} · RESERVED · 결박 v{binding.ref.version}<br/>현재 결박 임무 {binding.snapshot.assignmentRef.id} · v{binding.snapshot.assignmentRef.version} · 도구 교체는 별도 이전 절차입니다.</p>:<p>선택 역할에 저장된 책임 세션 예약이 없습니다.</p>}
+      {binding?<p>책임 세션 {binding.snapshot.sessionRef.id} · RESERVED · 결박 v{binding.ref.version}<br/>현재 결박 임무 {binding.snapshot.assignmentRef.id} · v{binding.snapshot.assignmentRef.version} <Help>도구 교체는 별도 이전 절차입니다.</Help></p>:<p>선택 역할에 저장된 책임 세션 예약이 없습니다.</p>}
       {binding?.snapshot.connectionKind==='REGISTERED_DEFINITION'&&binding.snapshot.state==='RESERVED'&&stateStamp.current.epoch===epoch.current&&stateStamp.current.revision===stateRevision.current?<ReservedSessionConnectionDefinition client={client} projectId={confirmed.projectId} connectionRef={binding.snapshot.connectionRef} buffer={buffer} contextKey={ordered([definitionEpoch,definitionRevision,binding.ref,buffer])} disabled={busy||!bound} isCurrent={()=>active(definitionEpoch)&&stateRevision.current===definitionRevision&&currentBuffer.current===buffer} onAuthenticationLost={()=>run(async()=>{throw new ApiError('AUTH_REQUIRED',401);})}/>:null}
       {binding&&owner?<ProviderClaimHistoryPanel onWorkReviewCandidate={busy?undefined:onWorkReviewCandidate} workSubject={{assignmentRef:confirmed.ref,roleBindingRef:binding.ref}} key={ordered([confirmed.projectId,confirmed.ref,binding.ref,binding.snapshot.sessionRef,session.user.id,session.clientId])} client={client} projectId={confirmed.projectId} sessionRef={binding.snapshot.sessionRef} subjectKey={session.user.id+':'+session.clientId} normalSession={session} normalActive={()=>bound&&active(definitionEpoch)&&stateRevision.current===definitionRevision&&context.current.owner} onAuthenticationLost={()=>run(async()=>{throw new ApiError('AUTH_REQUIRED',401);})}/>:null}
       {buffer&&bound?<><fieldset disabled={locked}><legend>현재 임무 책임자 정의·예약</legend>
         <label>예약 대상 역할<select aria-label="예약 대상 역할" value={['COORDINATOR','STAGE_OWNER'].includes(reservationKind)?reservationKind:''} onChange={e=>{if(locked)return;const kind=e.target.value;if(kind!=='COORDINATOR'&&kind!=='STAGE_OWNER')return;const role=state.roles.find(r=>r.snapshot.kind===kind),existing=state.bindings.find(b=>ordered(b.snapshot.roleRef)===ordered(role?.ref??null));update(b=>{const {connectionKind,...rest}=b;return {...rest,reservationKind:kind,connectionRef:existing?structuredClone(existing.snapshot.connectionRef):null,...(existing?.snapshot.connectionKind==='REGISTERED_DEFINITION'?{connectionKind:'REGISTERED_DEFINITION' as const}:{}),dirty:true,failure:null};});}}><option value="STAGE_OWNER">선택 단계 책임자</option><option value="COORDINATOR">총괄</option></select></label>
-        {selectedRole?<p>예약 대상 {reservationKind==='COORDINATOR'?'총괄':'선택 단계 책임자'} · {selectedRole.ref.id} · v{selectedRole.ref.version} · {selectedRole.ref.contentHash}</p>:<p>선택 역할 정의가 없거나 확인되지 않았습니다. 정의 저장과 예약은 별도 명령입니다.</p>}
+        {selectedRole?<p>예약 대상 {reservationKind==='COORDINATOR'?'총괄':'선택 단계 책임자'} · {selectedRole.ref.id} · v{selectedRole.ref.version} · {selectedRole.ref.contentHash}</p>:<p>선택 역할 정의가 없거나 확인되지 않았습니다. <Help>정의 저장과 예약은 별도 명령입니다.</Help></p>}
         <label>책임 역할·예약 이유<textarea maxLength={20000} value={buffer.reason} onChange={e=>update(b=>({...b,reason:e.target.value,dirty:true,failure:null}))}/></label>
         {buffer.connectionKind===undefined?<>        <label>기존 코딩 Agent 연결 후보<select value={buffer.connectionRef?ordered(buffer.connectionRef):''} disabled={!!binding} onChange={e=>{const hit=candidates.find(c=>ordered(c.ref)===e.target.value);update(b=>({...b,connectionRef:hit?structuredClone(hit.ref):null,dirty:true}));}}>
           <option value="">연결 후보 선택</option>{binding?<option value={ordered(binding.snapshot.connectionRef)}>기존 예약의 연결 유지 · {binding.snapshot.connectionRef.id}</option>:null}
@@ -191,12 +191,12 @@ export function WorkspaceResponsibleSessions({onWorkReviewCandidate,normalInitia
         <button disabled={!coordinator||!!stage||!buffer.reason.trim()} onClick={()=>run(()=>write('STAGE_OWNER'))}>선택 단계 책임 역할 정의</button>
         <button disabled={!selectedRole||!buffer.connectionRef||!buffer.reason.trim()} onClick={()=>run(()=>write(bindingAction))}>{binding?'같은 책임 세션으로 임무 결박':'책임 세션 예약'}</button>
       </fieldset>
-      {buffer.pending?.operation==='bindResponsibleSession'&&!retryAction?<p>원 예약 역할 원본이 미확인입니다. 현재 상태를 명시 조회한 뒤 같은 원명령만 확인하세요.</p>:null}
+      {buffer.pending?.operation==='bindResponsibleSession'&&!retryAction?<p>원 예약 역할 원본이 미확인입니다. <Help>현재 상태를 명시 조회한 뒤 같은 원명령만 확인하세요.</Help></p>:null}
       {buffer.pending?<button disabled={busy||!owner||!retryAction} onClick={()=>{if(retryAction)run(()=>write(retryAction));}}>같은 책임 세션 명령 결과 확인</button>:null}
       {buffer.pending&&buffer.failure&&!buffer.uncertain&&!buffer.responsibleApproval&&buffer.failure.code!=='APPROVAL_REQUIRED'&&buffer.pending.approvalRef===null?<button disabled={busy} onClick={()=>{if(confirm('명시 거절을 확인했습니다. 원 입력을 보존하며 명령만 해제할까요?'))update(b=>({...b,pending:null,failure:null}));}}>거절 확인 후 입력 수정</button>:null}
       </>:null}
       {nextCursor?<button disabled={busy} onClick={()=>run(()=>load(nextCursor))}>다음 연결 후보 조회</button>:null}
-      <h6>저장된 실행 준비</h6>
+      <div className="title-row"><h6>저장된 실행 준비</h6><Help><span>새 실행 준비 저장은 유효한 예산·능력 참조 연결이 필요합니다.</span><span>미구현 참조를 가짜 값으로 대체하지 않습니다.</span></Help></div>
       {state.preparations.length?<ol>{state.preparations.map(p=><li key={p.ref.id}>
         준비 {p.snapshot.intent.mode==='WORK'?<code>{ordered(p.ref)}</code>:p.ref.id} · NOT_AUTHORIZED · {p.snapshot.checkedAt}
         {p.snapshot.intent.mode==='WORK'?(p.snapshot.understandingBasis?
@@ -205,7 +205,6 @@ export function WorkspaceResponsibleSessions({onWorkReviewCandidate,normalInitia
         <ul>{p.snapshot.missingConditions.map((code:string)=><li key={code}>{code}</li>)}</ul>
       </li>)}</ol>:!state.hasMorePreparations?<p>저장된 준비 없음</p>:null}
       {state.hasMorePreparations?<p>보관된 준비 중 이 요약에 표시되지 않은 기록이 있습니다.</p>:null}
-      <p>새 실행 준비 저장은 유효한 예산·능력 참조 연결이 필요합니다. 미구현 참조를 가짜 값으로 대체하지 않습니다.</p>
     </>:<p>역할·예약·준비 원문은 아직 조회 확인되지 않았습니다.</p>}
     {owner&&bound?<NormalUnderstandingDiscovery reviewStorage={normalInitialReviews} client={client} session={session} projectId={confirmed.projectId} assignmentRef={confirmed.ref}
      preparations={state&&stateStamp.current.epoch===epoch.current&&stateStamp.current.revision===stateRevision.current?state.preparations:[]}
@@ -245,9 +244,8 @@ export function ProviderClaimHistoryPanel({onWorkReviewCandidate,workSubject,cli
   try{const selected=page?.items.find(item=>ordered(item.query)===ordered(query));if(!selected)throw new ApiError('PROVIDER_CLAIM_HISTORY_INVALID');const receipt=await readProviderClaimReceiptHistory(client,query,()=>active(ticket,key),selected.receipt);if(active(ticket,key)&&receipt)setView({scope:key,owner:panelOwner,page,receipt,error:null,pending:false});}
   catch(cause){if(active(ticket,key)){setView({scope:key,owner:panelOwner,page:null,receipt:null,error:failure(cause),pending:false});if(cause instanceof ApiError&&cause.status===401)onAuthenticationLost();}}
  }
- return <section aria-label="공급자 세션 기록"><h6>공급자 세션 기록 · 과거 수신 사실</h6>
+ return <section aria-label="공급자 세션 기록"><div className="title-row"><h6>공급자 세션 기록 · 과거 수신 사실</h6><Help><span>THREAD·TURN의 과거 수신 기록만 조회합니다.</span><span>현재 연결·전달 가능성은 미확인이며 기록 없음은 미수행·안전 판정이 아닙니다.</span></Help></div>
   <p>책임 세션 예약: RESERVED · 현재 사용 가능성: 미확인 · 실제 수행·업무 인수: 미확인</p>
-  <p>THREAD·TURN의 과거 수신 기록만 조회합니다. 현재 연결·전달 가능성은 미확인이며 기록 없음은 미수행·안전 판정이 아닙니다.</p>
   <button type="button" disabled={shown?.pending} onClick={()=>void load()}>공급자 세션 기록 조회</button>
   {shown?.pending?<p role="status">조회 중 · 이전 원 결과 숨김</p>:null}
   {shown?.error?<p role="alert">{shown.error} · 조회 미확인 · 처음부터 다시 조회하세요.</p>:null}
@@ -285,12 +283,11 @@ export function NormalClaimRangeHistoryPanel({onWorkReviewCandidate,workSubject,
  const shown=state?.owner===owner&&current()?state:null,basis=shown?.basis;
  const candidate=basis?.status==='EXACT_NORMAL_RANGE_REFS'?basis.workCandidate:null;
  const selectable=candidate&&workSubject&&ordered(candidate.assignmentRef)===ordered(workSubject.assignmentRef)&&ordered(candidate.roleBindingRef)===ordered(workSubject.roleBindingRef);
- return <section aria-label="선택 기록의 과거 원문 참조"><h6>선택 기록의 과거 원문</h6>
-  <p>선택한 수신 사건과 같은 실행의 보관 판단에서 원문 참조를 대조합니다. 사건과 판단의 직접 대응이나 현재 실행·검토 자격을 뜻하지 않습니다.</p>
+ return <section aria-label="선택 기록의 과거 원문 참조"><div className="title-row"><h6>선택 기록의 과거 원문</h6><Help><span>선택한 수신 사건과 같은 실행의 보관 판단에서 원문 참조를 대조합니다.</span><span>사건과 판단의 직접 대응이나 현재 실행·검토 자격을 뜻하지 않습니다.</span></Help></div>
   <button type="button" onClick={onClose}>과거 원문 참조 확인 취소·닫기</button>
   {!shown?<p role="status">원 기록·정확 판단·준비 버전 확인 중</p>:null}
   {shown?.error?<p role="alert">정확한 과거 원문 참조를 확인하지 못했습니다. 다른 실행이나 준비본으로 대체하지 않습니다.</p>:null}
-  {basis?.status==='NO_NORMAL_REVIEW'?<p role="status">같은 실행의 보관된 정상 최초 판단이 없습니다. 현재 이해나 실행 여부의 판정이 아닙니다.</p>:null}
+  {basis?.status==='NO_NORMAL_REVIEW'?<p role="status">같은 실행의 보관된 정상 최초 판단이 없습니다. <Help>현재 이해나 실행 여부의 판정이 아닙니다.</Help></p>:null}
   {basis?.status==='EXACT_NORMAL_RANGE_REFS'?<><p>보관 판단 v{basis.reviewRef.version} · 과거 참조 대조만 완료</p>
    {selectable&&onWorkReviewCandidate?<p>조회 시 최신 적합 판단 <code>{ordered(candidate.reviewRef)}</code> <button type="button" onClick={()=>{if(current())selectReview.current?.(structuredClone(candidate));}}>이 적합 판단을 WORK 준비 후보로 선택</button></p>:null}
    <NormalUnderstandingRangeHistory input={basis.origin} reader={reader} verify={verifyReviewedNormalUnderstandingRangeHistory} scopeOwner={owner} entryOwner={basis} active={current} disabled={false}/>

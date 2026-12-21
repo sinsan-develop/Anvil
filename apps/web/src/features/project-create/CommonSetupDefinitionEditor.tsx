@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {copyCommonSetupData} from '../../../../../contracts/runtime/user-common-setup-v1.ts';
 import {useId,useLayoutEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
@@ -26,8 +27,7 @@ export function CommonSetupDefinitionEditor({client,session,buffer,onChange,disa
  const field=(name:string,label:string,max=200)=><label key={name} htmlFor={id+name}>{label}<input id={id+name} maxLength={max} value={definition[name]??''} readOnly={locked} onChange={e=>patch(name,name==='executionUserHint'?e.target.value||null:e.target.value)}/></label>;
  function host(fieldName:string,value:any,onSet:(v:any)=>void,index=''){return <div key={index}><label>기기 이름<input maxLength={200} value={value.label} readOnly={locked} onChange={e=>onSet({...value,label:e.target.value})}/></label><label>운영체제<select value={value.platform} disabled={locked} onChange={e=>onSet({...value,platform:e.target.value})}><option>WINDOWS</option><option>LINUX</option><option>OTHER</option></select></label><label>위치 설명<input maxLength={4096} value={value.pathHint??''} readOnly={locked} onChange={e=>onSet({...value,pathHint:e.target.value||null})}/></label></div>;}
  function rowChange(array:string,index:number,value:any){patch(array,definition[array].map((r:any,i:number)=>i===index?value:r));}
- return <section aria-label="본인 공통 설정 작성"><h3>{editor.base?'고정 원형 개정 · 회수':'본인 공통 '+(editor.kind==='TOOL'?'도구':'환경')+' 작성'}</h3>
- <p className="meta">설정 설명만 보관합니다. 키·인증정보·등록·실행 권한을 입력하지 마세요.</p>
+ return <section aria-label="본인 공통 설정 작성"><div className="title-row"><h3>{editor.base?'고정 원형 개정 · 회수':'본인 공통 '+(editor.kind==='TOOL'?'도구':'환경')+' 작성'}</h3><Help><span>설정 설명만 보관합니다.</span><span>키·인증정보·등록·실행 권한을 입력하지 마세요.</span></Help></div>
  {field('label','표시 이름')}
  {editor.kind==='TOOL'?<>{field('toolProduct','도구 제품')}{field('toolVersion','도구 버전')}{field('adapterKind','연결 방식 설명')}<label htmlFor={id+'options'}>모델 옵션 JSON<textarea id={id+'options'} readOnly={locked} rows={5} value={editor.modelOptionsText??JSON.stringify(definition.modelOptions,null,2)} onChange={e=>{if(locked)return;const raw=e.target.value;let value:Record<string,unknown>|null=null;try{const parsed=copyCommonSetupData(JSON.parse(raw));if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))value=parsed;}catch{}const valid=value!==null;onChange(p=>p.ownerUserId&&p.ownerUserId!==session.user.id||!p.commonSetupEditor?p:{...p,ownerUserId:session.user.id,commonSetupEditor:{...p.commonSetupEditor,modelOptionsText:raw,modelOptionsValid:valid,definition:valid?{...p.commonSetupEditor.definition,modelOptions:value}:p.commonSetupEditor.definition}});setError(null);}}/></label></>:<>
  <fieldset disabled={locked}><legend>실행 기기 설명</legend>{host('executionHost',definition.executionHost,v=>patch('executionHost',v))}</fieldset>

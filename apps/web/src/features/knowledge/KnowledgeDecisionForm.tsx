@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import{useEffect,useLayoutEffect,useRef,useState}from'react';import{ApiClient,ApiError}from'../../api/client.ts';import{documentControl,type DocumentSession}from'../design-trace/editor-api.ts';import{isKnownDocumentRejection}from'../design-trace/mutation-result.ts';import{prepareKnowledgeDecision,sendKnowledgeDecision,readSavedKnowledgeConfirmation,readSavedKnowledgeReview,newKnowledgeDecision,retireRejectedKnowledgeReview,type KnowledgeDecisionBuffer,type KnowledgeDecisionChange}from'./decision-api.ts';import{knowledgeOutcomes,ordered,type KnowledgeOutcome}from'./review-view.ts';
 const labels={ACCEPTED:'적합',REWORK:'보완 필요',BLOCKED:'판단 불가',NOT_EXECUTED:'미검토'};
 export function KnowledgeDecisionForm({client,session,buffer,onChange,onSaved,onAuthenticationLost}:{client:ApiClient;session:DocumentSession;buffer:KnowledgeDecisionBuffer;onChange:(change:KnowledgeDecisionChange)=>void;onSaved:(result:Awaited<ReturnType<typeof sendKnowledgeDecision>>)=>void;onAuthenticationLost:()=>void}){
@@ -114,7 +115,7 @@ function KnowledgeReviewReceipt({client,session,buffer,onChange,onAuthentication
    <dt>검토 주체</dt><dd>{result.review.reviewer.kind} · {result.review.reviewer.userId} · 원 기록자 동일 {String(result.review.reviewer.sameAsTargetRecorder)}</dd>
    <dt>검토 시각·순서</dt><dd><time dateTime={result.review.reviewedAt}>{result.review.reviewedAt}</time> · {result.review.serverSequence}</dd>
    <dt>항목 판단</dt><dd>{result.review.items.map(item=><p key={item.criterionId}>{item.criterionId} · {item.outcome} · {item.reason} · {item.evidenceRefs.length?item.evidenceRefs.join(', '):'근거 없음'}</p>)}</dd>
-  </dl><p>원 저장 영수증과 일치한 검토 사건입니다. 현재 확정·적용·Agent 전달을 뜻하지 않습니다.</p>{result.confirmationEligible?<button type="button" disabled={!!shown.pending} onClick={()=>void select()}>이 검토로 지식 별도 확정 준비</button>:<p>과거·부적합·최신이 아닌 검토는 확인만 하며 확정 준비로 선택하지 않습니다.</p>}</section>:null}
+  </dl><Help showLabel>원 저장 영수증과 일치한 검토 사건입니다. 현재 확정·적용·Agent 전달을 뜻하지 않습니다.</Help>{result.confirmationEligible?<button type="button" disabled={!!shown.pending} onClick={()=>void select()}>이 검토로 지식 별도 확정 준비</button>:<p>과거·부적합·최신이 아닌 검토는 확인만 하며 확정 준비로 선택하지 않습니다.</p>}</section>:null}
  </section>;
 }
 
@@ -150,6 +151,6 @@ function KnowledgeConfirmationReceipt({client,session,buffer,onAuthenticationLos
    <dt>확정 주체</dt><dd>{result.confirmation.actorRef.kind} · {result.confirmation.actorRef.userId}</dd>
    <dt>당시 선택 검토</dt><dd>{result.confirmation.reviewRefs.map(ref=><p key={ref.id}>{ref.id} · 기준 v{ref.criteriaVersion} · {ref.outcome} · {ref.targetRef.id} · v{ref.targetRef.version} · {ref.targetRef.contentHash}</p>)}</dd>
    <dt>기록 시각</dt><dd><time dateTime={result.confirmation.recordedAt}>{result.confirmation.recordedAt}</time></dd>
-  </dl><p>원 저장 영수증과 일치한 당시 확정 사건입니다. 현재 유효성·헌법 적용·Agent 전달을 뜻하지 않습니다.</p></section>:null}
+  </dl><Help showLabel>원 저장 영수증과 일치한 당시 확정 사건입니다. 현재 유효성·헌법 적용·Agent 전달을 뜻하지 않습니다.</Help></section>:null}
  </section>;
 }

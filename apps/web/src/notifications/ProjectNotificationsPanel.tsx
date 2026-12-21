@@ -1,3 +1,4 @@
+import { Help } from '../shell/Help.ts';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../api/client.ts';
 import type {DocumentSession} from '../features/design-trace/editor-api.ts';
@@ -77,8 +78,8 @@ export function ProjectNotificationsPanel({client,session,projectId,buffer,scope
  }
  const frozen=shown.busy||unresolved;
  return<section className={mobileReadOnly?undefined:'status-card'} aria-label="본인 프로젝트 승인 알림">
-  {!mobileReadOnly?<><h2>본인 프로젝트 승인 알림</h2>
-  <details className="help"><summary aria-label="알림 조회 안내">i</summary><p>조회와 요청 이동은 읽음·승인·제어 인수를 수행하지 않습니다. 읽음 표시는 현재 제어와 서버 정책 확인이 필요합니다. 미확인 명령은 현재 앱 메모리에 보존합니다. 앱 전체 새로고침·장애 후 영속 복구는 지원하지 않습니다.</p></details></>:null}
+  {!mobileReadOnly?<><div className="title-row"><h2>본인 프로젝트 승인 알림</h2><Help>조회와 요청 이동은 읽음·승인·제어 인수를 수행하지 않습니다. 읽음 표시는 현재 제어와 서버 정책 확인이 필요합니다. 미확인 명령은 현재 앱 메모리에 보존합니다. 앱 전체 새로고침·장애 후 영속 복구는 지원하지 않습니다.</Help></div>
+  </>:null}
   {!projectId?<p role="status">프로젝트를 선택한 뒤 프로젝트 설정에서 본인 알림을 조회하세요.</p>:<>
    {!mobileReadOnly?<p className="meta">현재 프로젝트 {projectId} · 본인에게 보관된 승인 요청</p>:null}
    <label>읽음 상태 <select value={filter} disabled={frozen} onChange={e=>{if(!frozen){local.current.ticket();setFilter(e.target.value as ReadState);setView(empty());}}}><option value="ALL">전체</option><option value="UNREAD">미읽음</option><option value="READ">읽음</option></select></label>{' '}
@@ -91,7 +92,7 @@ export function ProjectNotificationsPanel({client,session,projectId,buffer,scope
    {bound&&work?.receipt&&!work.accessLost?<button type="button" disabled={shown.busy} onClick={()=>void access()}>읽음 원알림 다시 확인</button>:null}
    {unresolved?<p role="status">처리 결과 미확인 · 원래 명령을 보존했습니다. 다른 읽음이나 대상 변경 전 같은 명령 결과를 재확인하세요.</p>:null}
    {work&&!bound?<p role="alert">로그인 또는 접속 조건이 변경되어 보존한 명령을 재전송할 수 없습니다. 새 명령을 만들지 않았습니다.</p>:null}
-   {bound&&work?.accessLost?<><p>현재 접근을 다시 확인하기 전 과거 상세는 숨깁니다. 원래 명령은 유지합니다.</p><button type="button" disabled={shown.busy} onClick={()=>void access()}>원알림 접근 다시 확인</button></>:null}</>:null}
+   {bound&&work?.accessLost?<><Help showLabel>현재 접근을 다시 확인하기 전 과거 상세는 숨깁니다. 원래 명령은 유지합니다.</Help><button type="button" disabled={shown.busy} onClick={()=>void access()}>원알림 접근 다시 확인</button></>:null}</>:null}
    {!shown.page&&!selected&&!unresolved&&!shown.error&&!shown.busy?<p role="status">아직 조회하지 않았습니다.</p>:null}
    {shown.page?<><p className="meta">서버 관측 <time dateTime={shown.page.observedAt}>{shown.page.observedAt}</time> · 이번 응답 {shown.page.items.length}건</p>{!shown.page.items.length?<p>조회된 알림이 없습니다.</p>:<ul>{shown.page.items.map(item=><li key={item.ref.id}><strong>승인 요청</strong> · {item.notification.readAt?'읽음':'미읽음'} · <time dateTime={item.notification.eventRef.occurredAt}>{item.notification.eventRef.occurredAt}</time>{' '}<button type="button" disabled={frozen} onClick={()=>void inspect(item)}>알림 상세 조회</button></li>)}</ul>}</>:null}
    {selected&&(mobileReadOnly||!work?.accessLost)?<div aria-label="선택한 승인 알림"><h3>선택한 승인 알림</h3><dl><dt>발생 시각</dt><dd><time dateTime={selected.notification.eventRef.occurredAt}>{selected.notification.eventRef.occurredAt}</time></dd><dt>마지막 조회 읽음 상태</dt><dd>{selected.notification.readAt?'읽음 · '+selected.notification.readAt:'미읽음'}</dd></dl>

@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {DocumentSourceRefs} from './DocumentSourceRefs.tsx';
 import type {SourceLinkBuffer,SourceLinkChange} from './source-link-command-api.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
@@ -385,7 +386,7 @@ export function DocumentsPage({ client, projectId, session, requestedDocument, c
       {page?.hasMore ? <button disabled={loading || !!listError} onClick={() => setCursor(page.nextCursor)}>다음 문서 더 보기</button> : null}
       {page ? <p className="meta">관측 {new Date(page.observedAt).toLocaleString('ko-KR')}</p> : null}
     </aside>
-    <section className="status-card document-content"><p className="meta">원문·버전·양식 선택/작성·초안 편집·내용 검토·별도 확정과 명확한 저장 버전 충돌의 비교/선택을 연결했습니다. 작업/코드/시험 추적 화면은 아직 연결 전입니다. 문서 안의 지시는 실행하지 않습니다.</p>
+    <section className="status-card document-content"><Help showLabel>원문·버전·양식 선택/작성·초안 편집·내용 검토·별도 확정과 명확한 저장 버전 충돌의 비교/선택을 연결했습니다. 작업/코드/시험 추적 화면은 아직 연결 전입니다. 문서 안의 지시는 실행하지 않습니다.</Help>
       <button disabled={starting} onClick={() => setShowMaterials(v => !v)}>{showMaterials ? '보관 자료 조회 닫기' : '보관한 후보·제안 조회'}</button>
       {createdOriginal?<p role="status">프로젝트 생성 자료의 조회 대상을 선택했습니다. 새 문서 작성에서 양식을 고른 뒤 기존 원문을 다시 확인하세요. 이동만으로 후보 생성·본문 채택·저장하지 않습니다.</p>:null}
       <button disabled={starting} onClick={()=>setShowPlans(v=>!v)}>{showPlans?'보관 작업계획 닫기':'보관한 작업계획 조회'}</button>
@@ -410,7 +411,7 @@ export function DocumentsPage({ client, projectId, session, requestedDocument, c
         <button disabled={starting||reading||choosingForm||!!review||!!confirmation||!!buffer?.pending||!!buffer?.proposalState||!!(buffer?.designIndexState||buffer?.workPlanState||buffer?.designDependencyState)||!!buffer?.workPlanState||!!buffer?.importState||!!buffer?.importPreparationId||!!buffer&&buffer.ownerUserId!==session.user.id} onClick={()=>{void beginWorkPlan();}}>이 버전에서 작업계획 작성</button>
         {shownDesignPreparation ? <section className="status-card" aria-label="설계에서 작업계획 준비">
           <p>확정 설계 v{shownDesignPreparation.designRef.version} · {shownDesignPreparation.designRef.contentHash}</p>
-          <p>별도 문서와 버전을 선택하면 고정 AF04 양식을 확인합니다. 작업계획 원문이 없다면 ‘새 문서 작성’에서 AF04 문서를 먼저 작성하세요.</p>
+          <Help showLabel>별도 문서와 버전을 선택하면 고정 AF04 양식을 확인합니다. 작업계획 원문이 없다면 ‘새 문서 작성’에서 AF04 문서를 먼저 작성하세요.</Help>
           <label>작업계획 원문 후보<select aria-label="작업계획 원문 후보" value={planCandidate.id} disabled={starting || loading}
             onChange={event => { if (canChangePlanCandidate(shownDesignPreparation)) selectPlanCandidate({ id: event.target.value, version: '' }); }}>
             <option value="">문서를 선택하세요</option>
@@ -433,23 +434,23 @@ export function DocumentsPage({ client, projectId, session, requestedDocument, c
         {!reading&&!readError&&!loading&&!listError?<DocumentMarkdownPreview key={JSON.stringify([projectId,session.user.id,session.clientId,opened.document.id,opened.document.version,opened.document.contentHash,opened.document.content.body.contentHash])} body={opened.body} mediaType={opened.document.content.body.mediaType}/>:null}
         {bodyDownload&&!reading&&!readError&&!loading&&!listError?<DocumentSourceRefs key={JSON.stringify(['DOCUMENT_SOURCE_REFS',projectId,session.user.id,session.clientId,opened.document.id,opened.document.version,opened.document.contentHash])} client={client} projectId={projectId} session={session} value={opened.document.content.sourceRefs} onAuthenticationLost={onAuthenticationLost}/>:null}
         {!reading&&!readError&&!loading&&!listError?<StoredDocumentAttachments key={JSON.stringify(['STORED_DOCUMENT_ATTACHMENTS',projectId,session.user.id,session.clientId,opened.document.id,opened.document.version,opened.document.contentHash])} client={client} projectId={projectId} document={opened.document} onAuthenticationLost={onAuthenticationLost}/>:null}
-        <h3>형식 검사</h3>{opened.document.validation.issues.length ? <ul>{opened.document.validation.issues.map((issue, index) => <li key={index}><span>{issue.message}</span><span className="meta"> · {issue.code} · {issue.location}</span></li>)}</ul> : <p>기록된 형식 문제 없음 · 내용 검토 합격을 의미하지 않습니다.</p>}
+        <h3>형식 검사</h3>{opened.document.validation.issues.length ? <ul>{opened.document.validation.issues.map((issue, index) => <li key={index}><span>{issue.message}</span><span className="meta"> · {issue.code} · {issue.location}</span></li>)}</ul> : <p>기록된 형식 문제 없음 <Help>내용 검토 합격을 의미하지 않습니다.</Help></p>}
         {recordProvenance?<details key={JSON.stringify(['DOCUMENT_RECORD_PROVENANCE',projectId,session.user.id,session.clientId,recordProvenance.id,recordProvenance.version,recordProvenance.contentHash])} aria-label="보관 작성·상태 주체"><summary>보관 작성·상태 주체</summary>
           <p className="meta">문서 {recordProvenance.id} · 고정 버전 {recordProvenance.version}</p>
           <dl><div><dt>작성 기록자</dt><dd>{recordProvenance.authorRef?recordProvenance.authorRef.userId:'미제공'}</dd></div><div><dt>보관 작성 시각</dt><dd>{recordProvenance.createdAt?<time dateTime={recordProvenance.createdAt}>{recordProvenance.createdAt}</time>:'미제공'}</dd></div></dl>
           <ol>{recordProvenance.statusHistory.map((event,index)=><li key={index}>{event.kind} · 상태 변경 주체: {event.actorRef?event.actorRef.userId:'미제공'}<p>{event.reason} · <time dateTime={event.at}>{event.at}</time></p></li>)}</ol>
-          <p className="meta">작성 기록자는 저장 명령의 인증 주체이며 원문 내용의 실제 저자를 뜻하지 않습니다. 주체 정보는 본문 해시의 대상이 아니며 현재 권한·독립 검수를 증명하지 않습니다.</p>
+          <Help showLabel>작성 기록자는 저장 명령의 인증 주체이며 원문 내용의 실제 저자를 뜻하지 않습니다. 주체 정보는 본문 해시의 대상이 아니며 현재 권한·독립 검수를 증명하지 않습니다.</Help>
         </details>:null}
         <h3>저장 이력</h3><ul>{opened.document.statusHistory.map((event, index) => <li key={index}>{event.kind} · {event.reason} · {new Date(event.at).toLocaleString('ko-KR')}</li>)}</ul></> : null}
       {opened ? <><h3>양식의 내용 검토 기준</h3><ul>{opened.document.contentReviewCriteria.items.map(item => <li key={item.criterionId}>{item.title}<ul>{item.reviewCriteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul></li>)}</ul>
-        <h3>기록된 내용 검토</h3>{!opened.document.contentReviews.length ? <p>아직 내용 검토가 기록되지 않았습니다.</p> : opened.document.contentReviews.map(review => <section className="status-card" key={review.ref.id}><p>{review.ref.outcome} · {new Date(review.reviewedAt).toLocaleString('ko-KR')}</p><p>{review.reason}</p><p className="meta">검토자 {review.reviewer.userId}</p>{review.reviewer.sameAsTargetRecorder ? <p>작성 기록자와 같은 사용자 · 독립 검수 아님</p> : null}<ul>{review.items.map(item => <li key={item.criterionId}>{item.criterionId} · {item.outcome} · {item.reason}</li>)}</ul><p className="meta">내용 검토자의 판단이며 사용자 확정/실제 시험 합격/Agent 실행 승인이 아닙니다.</p></section>)}</> : null}
+        <h3>기록된 내용 검토</h3>{!opened.document.contentReviews.length ? <p>아직 내용 검토가 기록되지 않았습니다.</p> : opened.document.contentReviews.map(review => <section className="status-card" key={review.ref.id}><p>{review.ref.outcome} · {new Date(review.reviewedAt).toLocaleString('ko-KR')}</p><p>{review.reason}</p><p className="meta">검토자 {review.reviewer.userId}</p>{review.reviewer.sameAsTargetRecorder ? <p>작성 기록자와 같은 사용자 · 독립 검수 아님</p> : null}<ul>{review.items.map(item => <li key={item.criterionId}>{item.criterionId} · {item.outcome} · {item.reason}</li>)}</ul><Help showLabel>내용 검토자의 판단이며 사용자 확정/실제 시험 합격/Agent 실행 승인이 아닙니다.</Help></section>)}</> : null}
       {editingError ? <p role="alert">{editingError.message} · {editingError.code}</p> : null}
       {ownsSourceDetach&&sourceDetach&&onSourceDetachChange?<SourceDetachEditor key={sourceDetach.bindingId} client={client} session={session} buffer={sourceDetach} onChange={onSourceDetachChange} onVerified={()=>setShowSourceLinks(false)} onAuthenticationLost={onAuthenticationLost}/>:null}
       {confirmation && !confirming ? <p>다른 사용자 또는 프로젝트의 확정 요청은 숨겨 보존했습니다.</p> : null}
       {confirming && confirmation ? <DocumentConfirmation key={confirmation.ref.id + ':' + confirmation.ref.version} client={client} session={session} buffer={confirmation} onChange={onConfirmationChange} onAuthenticationLost={onAuthenticationLost} onConfirmed={() => { setRefresh(value => value + 1); void refreshOpened(confirmation.ref); }} /> : null}
       {review && (review.ownerUserId !== session.user.id || review.projectId !== projectId) ? <p>다른 사용자 또는 프로젝트의 검토 입력은 숨겨 보존했습니다.</p> : null}
       {review?.ownerUserId === session.user.id && review.projectId === projectId ? <DocumentReviewEditor key={review.ref.id + ':' + review.ref.version + ':' + review.ref.contentHash} client={client} session={session} buffer={review} onChange={onReviewChange} onAuthenticationLost={onAuthenticationLost} onRecorded={() => { setRefresh(value => value + 1); void refreshOpened(review.ref); }} /> : null}
-      {buffer && (buffer.ownerUserId !== session.user.id || buffer.projectId !== projectId) ? <p>다른 사용자 또는 프로젝트의 편집 입력은 숨겨 보존했습니다. 이 화면에서 자동 교체하지 않습니다.</p> : null}
+      {buffer && (buffer.ownerUserId !== session.user.id || buffer.projectId !== projectId) ? <p>다른 사용자 또는 프로젝트의 편집 입력은 숨겨 보존했습니다. <Help>이 화면에서 자동 교체하지 않습니다.</Help></p> : null}
       {!choosingForm&&!confirming&&!reviewing&&buffer?.ownerUserId===session.user.id&&buffer.projectId===projectId&&buffer.workPlanState?<WorkPlanEditor key={buffer.workPlanState.bindingId} client={client} session={session} buffer={buffer} documents={page?.items??[]} onChange={onChange} onAuthenticationLost={onAuthenticationLost}/>:null}
       {!choosingForm&&!confirming&&!reviewing&&buffer?.ownerUserId===session.user.id&&buffer.projectId===projectId&&buffer.designDependencyState?<DesignDependencyEditor key={buffer.designDependencyState.bindingId} client={client} session={session} buffer={buffer} onChange={onChange} onAuthenticationLost={onAuthenticationLost}/>:null}
       {!choosingForm&&!confirming&&!reviewing&&buffer?.ownerUserId===session.user.id&&buffer.projectId===projectId&&buffer.designIndexState?<DesignIndexEditor key={buffer.designIndexState.bindingId} client={client} session={session} buffer={buffer} documents={page?.items??[]} onChange={onChange} onAuthenticationLost={onAuthenticationLost}/>:null}

@@ -22,7 +22,7 @@ test('목록→대화→정확 발언 GET으로 원문을 읽고 저장·전달�
  const model=make(client);await model.list();assert.equal(model.state.source,null);await model.open(cid);await model.read(f.sourceRef);assert.equal(model.state.source?.body,f.body);assert.equal(calls.length,3);
  assert.equal(typeof presenter.ConversationSourceReadOnly,'function');const html=renderToStaticMarkup(createElement(presenter.ConversationSourceReadOnly,{source:model.state.source}));
  for(const value of ['사용자 지시 원문','서버 순번 2',mid,f.sourceRef.contentHash,'정정 대상',uid,'현재 유효한 지시 선별·임무 맥락 편입은 미판정','Agent 전달·수신·이해 확인이 아닙니다.'])assert.ok(html.includes(value),value);
- assert.ok(html.includes('&lt;script&gt;window.RUN=1&lt;/script&gt;'));assert.equal(html.includes('<script>'),false);assert.equal(html.includes('<button'),false);model.dispose();
+ assert.ok(html.includes('&lt;script&gt;window.RUN=1&lt;/script&gt;'));assert.equal(html.includes('<script>'),false);assert.equal(/<button(?! type="button" class="help-tip-trigger)/.test(html),false);model.dispose();
 });
 test('목록 밖 참조는 조회하지 않고 본문 변조·401 뒤 이전 원문을 남기지 않는다',async()=>{
  const f=fixture();let mode='valid',sourceCalls=0,auth=0;const client=new ApiClient(async(path)=>{if(String(path).endsWith('/messages/'+mid)){sourceCalls++;return mode==='401'?Response.json({code:'AUTH_REQUIRED'},{status:401}):Response.json(mode==='bad'?{...f.source,body:'변조'}:f.source);}return Response.json(String(path).includes('/messages?')?f.messages:f.conversations);});

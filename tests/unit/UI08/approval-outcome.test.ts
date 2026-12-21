@@ -11,7 +11,7 @@ test('저장 결정은 현재 만료·회수와 구분하고 이유·결정 주�
   const view={decision:{...decision,decision:choice},consumption:null,effectiveState:state,expired:state==='EXPIRED',basisCurrent:state!=='REVOKED',observedAt:'2026-10-24T01:00:00.000Z'},before=structuredClone(view);
   const html=renderToStaticMarkup(createElement(ApprovalOutcome,{view}));
   for(const text of [label,state,'범위만 &lt;확인&gt;','owner-user','owner-client',decision.decidedAt,view.observedAt,'실제 실행·성공의 증거는 아닙니다'])assert.ok(html.includes(text),text);
-  assert.equal(html.includes('<확인>'),false);assert.deepEqual(view,before);assert.doesNotMatch(html,/<button|<input|<form/);
+  assert.equal(html.includes('<확인>'),false);assert.deepEqual(view,before);assert.doesNotMatch(html,/<button(?! type="button" class="help-tip-trigger)|<input|<form/);
  }
 });
 test('결정·소비 기록 없음과 일회 사용 기록을 실행 성공으로 바꾸지 않는다',async()=>{
@@ -22,5 +22,5 @@ test('결정·소비 기록 없음과 일회 사용 기록을 실행 성공으�
  const view={...base,effectiveState:'CONSUMED',decision,consumption},before=structuredClone(view);
  const used=renderToStaticMarkup(createElement(ApprovalOutcome,{view}));
  for(const text of ['일회 사용 기록','original-command','server-command',consumption.consumedAt,'실제 실행·성공의 증거는 아닙니다'])assert.ok(used.includes(text),text);
- assert.deepEqual(view,before);assert.doesNotMatch(used,/<button|<input|<form/);
+ assert.deepEqual(view,before);assert.doesNotMatch(used,/<button(?! type="button" class="help-tip-trigger)|<input|<form/);
 });

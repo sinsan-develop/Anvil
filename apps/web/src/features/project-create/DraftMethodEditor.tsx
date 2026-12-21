@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import type { DraftMethodSelection } from '../../../../../contracts/project-drafts.ts';
@@ -45,7 +46,7 @@ export function DraftMethodEditor({ client, value, disabled, onChange, onAuthent
     graph({ ...value.graph, nodes: [...value.graph.nodes, next], entryNodeId: value.graph.entryNodeId || nodeId, terminalNodeIds: value.graph.terminalNodeIds.length ? value.graph.terminalNodeIds : [nodeId] }); setSelectedId(nodeId);
   }
   return <section className="status-card definition-editor" aria-label="프로젝트 전용 방법론 편집">
-    <h3>이 프로젝트의 개발 절차</h3><p>프로젝트 전용 초안 · 검토·확정 전</p><p className="meta">공통 원본·저장된 과거 버전은 바꾸지 않습니다. 중간 저장 전 입력이며 실제 Agent·권한·환경·한도 정책은 연결하지 않습니다.</p>
+    <div className="title-row"><h3>이 프로젝트의 개발 절차</h3><Help><span>공통 원본·저장된 과거 버전은 바꾸지 않습니다.</span><span>중간 저장 전 입력이며 실제 Agent·권한·환경·한도 정책은 연결하지 않습니다.</span><span>입력은 위의 중간 저장으로 서버에 보존합니다.</span><span>저장은 별도 내용 검토·확정이나 프로젝트 생성이 아닙니다.</span></Help></div><p>프로젝트 전용 초안 · 검토·확정 전</p>
     <fieldset disabled={disabled}>
       <label htmlFor={id + '-name'}>전용 방법론 이름</label><input id={id + '-name'} maxLength={200} value={value.name} onChange={event => onChange({ ...value, name: event.target.value, reviewRefs: [] })} />
       <label htmlFor={id + '-purpose'}>전용 방법론 목적</label><textarea id={id + '-purpose'} maxLength={20000} value={value.purpose} onChange={event => onChange({ ...value, purpose: event.target.value, reviewRefs: [] })} />
@@ -64,10 +65,9 @@ export function DraftMethodEditor({ client, value, disabled, onChange, onAuthent
         {error ? <p role="alert">{error.message} 기존 문서 참조는 유지하고 새 양식 선택만 제한합니다.</p> : null}
         <NodeDocumentFields node={node} nodes={value.graph.nodes} forms={forms} onChange={patchNode} />
         <NodeDeletionPanel key={node.nodeId} graph={value.graph} nodeId={node.nodeId} locked={disabled} onRemove={removeNode}/>
-      </div> : duplicateSelected?<p>선택한 단계 ID가 중복되어 상세 편집을 표시하지 않습니다. 중복 단계 정의를 확인해 복구하세요.</p>:<p>단계를 추가해 절차를 작성하세요. 비어 있는 초안은 확정·실행할 수 없습니다.</p>}
+      </div> : duplicateSelected?<p>중복 단계 정의를 확인해 복구하세요. <Help>선택한 단계 ID가 중복되어 상세 편집을 표시하지 않습니다.</Help></p>:<p>단계를 추가해 절차를 작성하세요. 비어 있는 초안은 확정·실행할 수 없습니다.</p>}
       <GraphRelationsEditor graph={value.graph} onChange={graph} />
     </fieldset>
     <details><summary>복사 출처의 고정 버전</summary>{value.sourceRefs.length ? <ul>{value.sourceRefs.map((ref, index) => <li key={index}>{ref.id} · v{ref.version} · {ref.contentHash}</li>)}</ul> : <p>직접 작성 · 복사 원본 없음</p>}</details>
-    <p className="meta">입력은 위의 중간 저장으로 서버에 보존합니다. 저장은 별도 내용 검토·확정이나 프로젝트 생성이 아닙니다.</p>
   </section>;
 }

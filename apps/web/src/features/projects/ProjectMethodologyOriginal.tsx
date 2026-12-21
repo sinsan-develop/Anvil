@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {readWorkspaceProject,type WorkspaceProject} from '../workspace/api.ts';
@@ -27,7 +28,7 @@ export function ProjectMethodologyOriginal({client,projectId,name,disabled,onAut
   {pending?<p role="status">프로젝트의 고정 절차 참조 조회 중 · 이전 원문 숨김</p>:null}
   {shown?.error?<p role="alert">{shown.error} · 개발절차 미확인. 적용 참조 없음이나 완료로 처리하지 않습니다.</p>:null}
   {value?<><p className="meta">조회한 프로젝트 원본 v{value.version} · 고정 정의 탐색이며 실제 실행 단계·진행·배정·권한은 미확인입니다.</p>
-   {ref?<><p className="meta">고정 적용 참조 {ref.id} · v{ref.version} · {ref.contentHash}</p><AppliedMethodOriginal key={[projectId,ref.id,ref.version,ref.contentHash].join(':')} client={client} projectId={projectId} expected={ref} onAuthenticationLost={()=>lost.current()}/></>:<p>조회한 프로젝트 원본에 적용 참조 없음 · 실제 실행 상태는 미확인입니다.</p>}
+   {ref?<><p className="meta">고정 적용 참조 {ref.id} · v{ref.version} · {ref.contentHash}</p><AppliedMethodOriginal key={[projectId,ref.id,ref.version,ref.contentHash].join(':')} client={client} projectId={projectId} expected={ref} onAuthenticationLost={()=>lost.current()}/></>:<p>조회한 프로젝트 원본에 적용 참조 없음 <Help>실제 실행 상태는 미확인입니다.</Help></p>}
   </>:null}
  </section>;
 }

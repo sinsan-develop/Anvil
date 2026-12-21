@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import type { DocumentSession } from './editor-api.ts';
@@ -57,14 +58,14 @@ export function DocumentReviewEditor({ client, session, buffer, onChange, onReco
     } finally { running.current = false; if (mounted.current) setBusy(false); }
   }
   return <section className="status-card definition-editor" aria-label="문서 내용 검토 작성">
-    <h2>문서 내용 검토 작성</h2><p>{buffer.title} · 버전 {buffer.ref.version}</p><p className="meta">SHA256 {buffer.ref.contentHash} · 사람의 검토 판단만 기록합니다. 문서 확정·시험 합격·Agent 실행 승인이 아닙니다.</p>
+    <h2>문서 내용 검토 작성</h2><p>{buffer.title} · 버전 {buffer.ref.version}</p><p className="meta">SHA256 {buffer.ref.contentHash} · 사람의 검토 판단만 기록합니다. <Help>문서 확정·시험 합격·Agent 실행 승인이 아닙니다.</Help></p>
     {buffer.saved ? <p role="status">내용 검토 저장 확인 · 문서 확정 아님</p> : null}
     {buffer.saved && !buffer.dirty && buffer.savedReview?.ownerUserId === session.user.id && buffer.savedReview.command.clientId === session.clientId ? <>
       <button disabled={displayed === 'READING'} onClick={() => { void verify(); }}>저장된 검토 사건 조회</button>
       {displayed && <p role="status">{displayed === 'READING' ? '검토 사건 조회 중' : displayed === 'MATCH' ? '검토 사건 원문 일치' : '검토 사건 조회 미확인'}</p>}
     </> : null}
     {buffer.failure ? <p role="alert">{new ApiError(buffer.failure.code, buffer.failure.status).message} · {buffer.failure.code} · 입력과 기존 명령을 보존했습니다.</p> : null}
-    {buffer.pending ? <p>결과 확인 전 입력/대상 버전을 바꾸지 않습니다. 자동 재전송하지 않습니다. 명확히 거절된 명령만 별도 선택으로 보관한 뒤 새 대상을 고릅니다.</p> : null}
+    {buffer.pending ? <p>결과 확인 전 입력/대상 버전을 바꾸지 않습니다. <Help>자동 재전송하지 않습니다. 명확히 거절된 명령만 별도 선택으로 보관한 뒤 새 대상을 고릅니다.</Help></p> : null}
     {buffer.rejectedAttempts?.length ? <details open><summary>거절된 검토 입력 보관</summary><pre className="document-original" aria-label="거절된 검토 명령 이력">{JSON.stringify(buffer.rejectedAttempts,null,2)}</pre></details> : null}
     {retireError ? <p role="alert">{retireError.message} · {retireError.code}</p> : null}
     {buffer.pending && !buffer.uncertain && isKnownDocumentRejection(buffer.failure) ? <button disabled={busy} onClick={() => { try { const next = retireRejectedDocumentReview(buffer,session); onChange(previous => previous?.pending?.commandId === buffer.pending?.commandId ? next : previous); setRetireError(null); } catch(e) { setRetireError(e instanceof ApiError ? e : new ApiError('RESPONSE_INVALID')); } }}>거절된 검토 명령 보관하고 입력 다시 열기</button> : null}

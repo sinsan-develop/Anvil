@@ -16,5 +16,5 @@ test('읽기 링크는 PC·모바일에 동일 요청을 전달하고 결정·�
  const {ApprovalRequestLinks}=await import('../../../apps/web/src/features/mobile/ApprovalRequestLinks.ts');
  const html=renderToStaticMarkup(createElement(ApprovalRequestLinks,{projectId:pid,requestId:id}));
  for(const href of ['#/projects/'+pid+'/approvals/requests/'+id,'#/projects/'+pid+'/mobile/approvals/requests/'+id])assert.ok(html.includes(href),href);
- assert.equal((html.match(/<a /g)??[]).length,2);assert.ok(html.includes('이동만으로 승인·소비·실행하지 않습니다'));assert.doesNotMatch(html,/<button|<input|<form/);
+ assert.equal((html.match(/<a /g)??[]).length,2);assert.ok(html.includes('이동만으로 승인·소비·실행하지 않습니다'));assert.doesNotMatch(html,/<button(?! type="button" class="help-tip-trigger)|<input|<form/);
 });

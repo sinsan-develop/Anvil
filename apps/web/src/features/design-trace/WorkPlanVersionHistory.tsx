@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentSession} from './editor-api.ts';
@@ -34,8 +35,7 @@ function History({client,projectId,session,observedPlan,onAuthenticationLost}:Hi
   return()=>{active=false;};
  },[client,projectId,observedRef.id,observedRef.version,observedRef.contentHash,request]);
  const value=shown?.value;
- return <section aria-label="보관 작업계획 버전 조회" className="status-card"><h3>보관 작업계획 버전 조회</h3>
-  <p>열어둔 기준 v{observedRef.version} 이하 · 최신/적용 상태 재확인 아님 · 원문 조회만 수행합니다.</p>
+ return <section aria-label="보관 작업계획 버전 조회" className="status-card"><div className="title-row"><h3>보관 작업계획 버전 조회</h3><Help>열어둔 기준 v{observedRef.version} 이하 · 최신/적용 상태 재확인 아님 · 원문 조회만 수행합니다.</Help></div>
   <label>조회할 보관 계획 버전<input type="number" min="1" max={observedRef.version} value={version} onChange={e=>{setVersion(e.target.value);selectRequest(null);}}/></label>
   <button type="button" disabled={!valid} onClick={()=>selectRequest({version:requested,route:globalThis.location?.hash,identity,transport:client.transport})}>지정 보관 계획 버전 열기</button>
   {request?<button type="button" onClick={()=>selectRequest(null)}>과거 계획 원문 닫기</button>:null}
@@ -84,8 +84,8 @@ function HistoricalDecision({client,projectId,plan,session,sourceCurrent,onAuthe
    <p>조회 계획 v{value.planRef.version} · 최신 v{value.headVersion} · 현재 확정 버전 {value.confirmedVersion===null?'없음':value.confirmedVersion}</p>
    <p className="meta">{value.planRef.id} · SHA256 {value.planRef.contentHash} · 관측 <time dateTime={value.observedAt}>{value.observedAt}</time></p>
    <p>{value.confirmation?'과거 확정 이력 있음':'이 버전의 확정 이력 없음'} · {value.currentConfirmationValid?'현재 확정 유효':'현재 확정 유효하지 않음'}</p>
-   <p className="meta">현재 적용·실행 허가를 뜻하지 않습니다. 조회만 수행하며 검토·확정 명령은 보내지 않습니다.</p>
-   {value.confirmation?<details><summary>확정 당시 기록·검토 참조</summary><p>확정 ID {value.confirmation.id} · 확정자 {value.confirmation.confirmedBy.userId} · <time dateTime={value.confirmation.confirmedAt}>{value.confirmation.confirmedAt}</time></p><p>확정 대상 {value.confirmation.planRef.id} · v{value.confirmation.planRef.version} · {value.confirmation.planRef.contentHash}</p><ul>{value.confirmation.reviewRefs.map(ref=><li key={ref.id}>당시 검토 {ref.id} · 기준 v{ref.criteriaVersion} · {outcomeLabels[ref.outcome]} · 대상 v{ref.targetRef.version} · {ref.targetRef.contentHash}</li>)}</ul><p>당시 참조는 아래 현재 검토 목록과 별도로 보존됩니다.</p></details>:null}
+   <Help showLabel>현재 적용·실행 허가를 뜻하지 않습니다. 조회만 수행하며 검토·확정 명령은 보내지 않습니다.</Help>
+   {value.confirmation?<details><summary>확정 당시 기록·검토 참조</summary><p>확정 ID {value.confirmation.id} · 확정자 {value.confirmation.confirmedBy.userId} · <time dateTime={value.confirmation.confirmedAt}>{value.confirmation.confirmedAt}</time></p><p>확정 대상 {value.confirmation.planRef.id} · v{value.confirmation.planRef.version} · {value.confirmation.planRef.contentHash}</p><ul>{value.confirmation.reviewRefs.map(ref=><li key={ref.id}>당시 검토 {ref.id} · 기준 v{ref.criteriaVersion} · {outcomeLabels[ref.outcome]} · 대상 v{ref.targetRef.version} · {ref.targetRef.contentHash}</li>)}</ul><Help showLabel>당시 참조는 아래 현재 검토 목록과 별도로 보존됩니다.</Help></details>:null}
    {canReadEvidence()&&tasks.length>0?<section aria-label="과거 확정 계획 업무의 임무 조회"><label>과거 확정 임무를 찾을 업무<select aria-label="과거 확정 임무를 찾을 업무" value={evidence?.target.localCode??''} onChange={event=>chooseEvidence(event.target.value)}><option value="">업무 선택</option>{tasks.map(task=><option key={task.taskCode} value={task.taskCode}>{task.taskCode} · {task.title}</option>)}</select></label>{evidence?<TraceTaskEvidence key={evidence.serial} client={client} projectId={projectId} target={evidence.target} context={String(evidence.serial)} scopeCurrent={()=>canReadEvidence()&&selectedEvidence.current===evidence} onAuthenticationLost={onAuthenticationLost}/>:null}</section>:null}
    <h5>조회한 버전의 검토 기록</h5>
    {value.contentReviews.length?value.contentReviews.map(review=><details key={review.ref.id}><summary>{outcomeLabels[review.ref.outcome]} · {review.reason}</summary><p>검토 ID {review.ref.id} · 사람 {review.reviewer.userId} · 원문 작성자와 {review.reviewer.sameAsTargetRecorder?'같음':'다름'} · <time dateTime={review.reviewedAt}>{review.reviewedAt}</time></p><p>기준 v{review.criteria.criteriaVersion} · 감사 순번 {review.serverSequence}</p><ul>{review.items.map(item=><li key={item.criterionId}>{review.criteria.items.find(c=>c.criterionId===item.criterionId)?.title??item.criterionId} · {outcomeLabels[item.outcome]} · {item.reason} · 보관 근거 {item.evidenceRefs.length}개</li>)}</ul></details>):<p>이 버전의 내용 검토 이력이 없습니다.</p>}

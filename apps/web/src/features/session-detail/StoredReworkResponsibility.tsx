@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {PlanRef} from '../design-trace/work-plan-api.ts';
@@ -44,7 +45,7 @@ export function StoredReworkResponsibility({client,assignment,result,rework,curr
     <p>예약 {refText(shown.value.binding.ref)} · 세대 {shown.value.binding.snapshot.generation} · {shown.value.binding.snapshot.reason}</p>
     <p>예약 세션 {refText(shown.value.binding.snapshot.sessionRef)} · {shown.value.binding.snapshot.connectionReadiness}</p>
     <details><summary>당시 역할·예약 전체 원문</summary><pre>{JSON.stringify({role:shown.value.role,binding:shown.value.binding},null,2)}</pre></details>
-    <p>보완 판단 당시의 기록입니다. 현재 배정·권한과 재개 가능 여부는 미확인입니다.</p>
+    <Help showLabel>보완 판단 당시의 기록입니다. 현재 배정·권한과 재개 가능 여부는 미확인입니다.</Help>
    </>:null}
   </>}
  </section>;

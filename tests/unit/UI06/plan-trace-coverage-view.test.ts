@@ -10,7 +10,7 @@ function fixture():any{return {projectId:id(1),analysis:{designRef:ref(2),planRe
 const expected=()=>({projectId:id(1),designRef:ref(2),planRef:ref(3)});
 function render(v:unknown=fixture(),e:unknown=expected()){assert.equal(typeof ui.PlanTraceCoverage,'function','누락 연결 읽기전용 표시 미구현');return renderToStaticMarkup(createElement(ui.PlanTraceCoverage,{value:v,expected:e}));}
 test('설계·시안 누락과 잘못된 링크·근거 없는 업무·계획 문제를 분리한다',()=>{
- const html=render();for(const s of ['미연결 설계','미연결 시안','잘못된 업무 연결','근거 없는 업무','계획 문제','D01','S01','UI01','설계 근거 없음','시안 근거 없음','대상 없음','DESIGN_LINK_MISSING','원문·프로젝트 귀속·현재성은 미확인','기능 완료·검수 합격·실행 허가가 아닙니다'])assert.ok(html.includes(s),s);assert.doesNotMatch(html,/<button|<input|<form|<a\s|전체 완료|전체 통과/);
+ const html=render();for(const s of ['미연결 설계','미연결 시안','잘못된 업무 연결','근거 없는 업무','계획 문제','D01','S01','UI01','설계 근거 없음','시안 근거 없음','대상 없음','DESIGN_LINK_MISSING','원문·프로젝트 귀속·현재성은 미확인','기능 완료·검수 합격·실행 허가가 아닙니다'])assert.ok(html.includes(s),s);assert.doesNotMatch(html,/<button(?! type="button" class="help-tip-trigger)|<input|<form|<a\s|전체 완료|전체 통과/);
 });
 test('전부 연결된 선언도 확인한 목록의 누락 없음으로만 표시한다',()=>{
  const f=fixture();for(const k of ['unlinkedDesignItems','unlinkedScreenRegions','invalidTaskLinks','ungroundedTasks','planIssueCodes'])f.analysis[k]=[];

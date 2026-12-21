@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {LimitPolicyApprovalEditor} from './LimitPolicyApprovalEditor.tsx';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
@@ -44,8 +45,7 @@ export function LimitPolicyPanel({client,projectId,session,buffer,onChange,onAut
   }catch(cause){if(!active())return;const e=cause instanceof ApiError?cause:new ApiError('LIMIT_POLICY_RESPONSE_INVALID');const next={...current,uncertain:priorUncertain||!!current.pending&&!known(e.status),failure:{code:e.code,status:e.status}};if(sent){const expected=current;onChange(previous=>matchesLimitBuffer(previous,expected)?next:previous);}else settle(next);if(alive.current)fail(e);}
   finally{lock.current=false;if(alive.current)setBusy(false);}
  }
- return <section className="status-card" aria-label="프로젝트 한도 정책"><h3>프로젝트 한도 정책</h3>
-  <p>유한 한도 보관·개정·회수입니다. 현재 정책 유효성·누적 비용·실제 Agent/OS 강제·실행 허가를 이 화면에서 판정하지 않습니다. 비용 미설정은 무제한 허가가 아닙니다.</p>
+ return <section className="status-card" aria-label="프로젝트 한도 정책"><div className="title-row"><h3>프로젝트 한도 정책</h3><Help><span>유한 한도 보관·개정·회수입니다.</span><span>현재 정책 유효성·누적 비용·실제 Agent/OS 강제·실행 허가를 이 화면에서 판정하지 않습니다.</span><span>비용 미설정은 무제한 허가가 아닙니다.</span></Help></div>
   <button type="button" disabled={busy||!!work} onClick={()=>void begin()}>새 프로젝트 한도 작성</button>
   {work?<section aria-label="한도 정책 작성"><p>{work.base?'고정 v'+work.base.ref.version+'에서 명시 개정':'최초 작성 요청 · 기존 정책이 있으면 서버가 충돌을 거절합니다.'}</p>
    <fieldset disabled={frozen}><legend>유한 한도</legend>{fields.map(([key,label,min,max])=><label key={key}>{label}<input type="number" aria-label={label} min={min} max={max} step="1" value={work.draft.limits[key]??''} onChange={e=>edit(b=>{(b.draft.limits as any)[key]=Number(e.target.value);})}/></label>)}

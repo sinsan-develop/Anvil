@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {KnowledgeView} from './api.ts';
@@ -15,7 +16,7 @@ export function KnowledgeScopeOriginals({client,projectId,view,onAuthenticationL
   finally{if(alive.current&&sequence.current===id)setBusy(false);}
  }
  const {stageRefs,taskRefs}=view.entry.scope;if(!stageRefs.length&&!taskRefs.length)return null;
- return <section aria-label="지식 관련성 원문 확인"><h4>관련 고정 원문 확인</h4><p className="meta">명시 조회만 합니다. 과거 단계 원문이 현재 GET으로 확인되지 않으면 미확인으로 남깁니다. 관련성·보관 원문은 현재 적용·확정·실행 허가가 아닙니다.</p>
+ return <section aria-label="지식 관련성 원문 확인"><div className="title-row"><h4>관련 고정 원문 확인</h4><Help><span>명시 조회만 합니다.</span><span>과거 단계 원문이 현재 GET으로 확인되지 않으면 미확인으로 남깁니다.</span><span>관련성·보관 원문은 현재 적용·확정·실행 허가가 아닙니다.</span></Help></div>
   <ul>{stageRefs.map((r,i)=><li key={JSON.stringify(r)}>단계 {r.nodeId}<button type="button" disabled={busy} onClick={()=>void read({kind:'STAGE',reference:r})}>관련 단계 {i+1} 원문 확인</button></li>)}{taskRefs.map((r,i)=><li key={JSON.stringify(r)}>업무 {r.taskCode}<button type="button" disabled={busy} onClick={()=>void read({kind:'TASK',reference:r})}>관련 업무 {i+1} 원문 확인</button></li>)}</ul>
   {busy||shown||error?<button type="button" onClick={close}>관련 고정 원문 닫기</button>:null}{busy?<p role="status">고정 관련성 원문 대조 중</p>:null}
   {error?<p role="alert">{error} · 원문 미확인. 보관된 관련성을 다른 버전으로 바꾸지 않습니다.</p>:null}

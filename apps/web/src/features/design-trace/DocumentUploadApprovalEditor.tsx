@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentBuffer,DocumentSession} from './editor-api.ts';
@@ -29,7 +30,7 @@ export function DocumentUploadApprovalEditor({client,session,buffer,disabled,onC
  async function bind(){if(!a?.requestId||a.commandHash||!start())return;const active=operation();try{const next=await bindDocumentUploadApproval(client,buffer,a.requestId,session,active);if(active())update(b=>b.pending===p?next:b,active);}catch(e){failure(e,active);}finally{end();}}
  function edit(next:ApprovalRequestWork){if(w&&!disabled&&!busy&&!w.pending&&!w.resultId){const active=operation();replace(w,next,active);}}
  if(!p||!matchesDocumentSaveInput(buffer,p,session)||p.save||buffer.ownerUserId!==session.user.id||p.upload.clientId!==session.clientId||buffer.saveUncertain||!a&&(buffer.failure?.code!=='APPROVAL_REQUIRED'||buffer.failure.status!==412))return null;
- return <section aria-label="문서 원문 일회 승인"><h3>문서 원문 업로드 승인</h3><p className="meta">요청·별도 결정·결박 후에도 업로드하지 않습니다. 아래 저장 재개 버튼으로 원문 업로드와 문서 저장을 진행하세요.</p>
+ return <section aria-label="문서 원문 일회 승인"><div className="title-row"><h3>문서 원문 업로드 승인</h3><Help><span>요청·별도 결정·결박 후에도 업로드하지 않습니다.</span><span>아래 저장 재개 버튼으로 원문 업로드와 문서 저장을 진행하세요.</span></Help></div>
  {!w?<button type="button" disabled={disabled||busy} onClick={()=>void begin()}>문서 원문 승인 요청 준비</button>:<>
  <details><summary>원문 업로드 명령·해시</summary><pre>{JSON.stringify(w.candidate,null,2)}</pre></details>
  <fieldset disabled={disabled||busy||!!w.pending||!!w.resultId||!!a?.commandHash}><legend>문서 원문 승인 요청</legend>

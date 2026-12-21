@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {VersionRef} from '../../../../../contracts/generated-types.ts';
@@ -21,7 +22,7 @@ function Original({client,projectId,expected,isCurrent,onClose,onAuthenticationL
  },[client,projectId,expected]);
  const value=result?.value,snapshot=value?.snapshot,selected=snapshot?.graph.nodes.find(n=>n.nodeId===nodeId)??snapshot?.graph.nodes.find(n=>n.nodeId===snapshot.graph.entryNodeId);
  const explicit=!!nodeId&&selected?.nodeId===nodeId;
- return <section aria-label="현재 적용 절차 원문"><button type="button" onClick={onClose}>적용 절차 원문 닫기</button><p className="meta">조회한 적용 세대의 고정 정의입니다. 편집 후보와 별개이며 현재 단계 진행·도구 배정·권한·실제 실행은 확인하지 않습니다.</p>
+ return <section aria-label="현재 적용 절차 원문"><button type="button" onClick={onClose}>적용 절차 원문 닫기</button><Help showLabel>조회한 적용 세대의 고정 정의입니다. 편집 후보와 별개이며 현재 단계 진행·도구 배정·권한·실제 실행은 확인하지 않습니다.</Help>
   {result?.error?<p role="alert">{result.error.code} · 적용 절차 원문 미확인. 목록을 갱신해 적용 참조를 확인하세요.</p>:snapshot&&selected?<><h4>{snapshot.name}</h4><p>{snapshot.purpose}</p><p className="meta">원본 방법론 {snapshot.sourceRef.id} · v{snapshot.sourceRef.version} · {snapshot.sourceRef.contentHash} · 관측 {value?.observedAt}</p>
    <MethodGraphCanvas graph={snapshot.graph} selectedId={selected.nodeId} onSelect={select} label="고정 적용 방법론 흐름"/>
    <label>적용본 단계 선택<select value={selected.nodeId} onChange={e=>select(e.target.value)}>{snapshot.graph.nodes.map(n=><option key={n.nodeId} value={n.nodeId}>{n.nodeId} · {n.name}</option>)}</select></label>

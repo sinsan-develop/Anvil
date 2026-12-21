@@ -1,5 +1,6 @@
 import{ConversationUploadApprovalEditor}from'./ConversationUploadApprovalEditor.tsx';
 import{matchesConversationInput}from'./conversation-upload-approval.ts';
+import { Help } from '../../shell/Help.ts';
 import type{SetStateAction}from'react';
 import{QuarantinedOriginalNotice}from'../design-trace/QuarantinedOriginalNotice.tsx';
 import{useEffect,useRef,useState}from'react';
@@ -75,7 +76,7 @@ export function ConversationPanel({client,projectId,session,buffer,onChange,onAu
   }catch(e){if(!active())return;const a=e instanceof ApiError?e:new ApiError('RESPONSE_INVALID');current={...current,failure:documentFailure(a),uncertain:isConfirmedArtifactQuarantine(a)?false:current.uncertain||a.code!=='CONVERSATION_CONTINUATION_PAUSED'&&!isKnownDocumentRejection(a)};managedChange(current);fail(a);}finally{locked.current=false;if(alive.current)setWorking(false);}
  }
  function close(){if(!work||working||approvalBusy||work.uncertain||work.pending&&!isKnownDocumentRejection(work.failure))return;if((work.dirty||work.pending)&&!confirm('미저장 대화 입력과 명확히 거절된 명령만 닫을까요? 저장된 원문은 삭제하지 않습니다.'))return;onChange(null);}
- return<section aria-label="프로젝트 대화 원문"><header><h3>프로젝트 대화 원문</h3><button type="button" disabled={!!buffer||working} onClick={()=>void start()}>새 프로젝트 대화</button><span title="프로젝트 공통 사용자 발언의 원문 보관입니다. 역할/Agent 연결·전달·실행은 아직 하지 않습니다."> ⓘ</span></header>
+ return<section aria-label="프로젝트 대화 원문"><header><div className="title-row"><h3>프로젝트 대화 원문</h3><Help>프로젝트 공통 사용자 발언의 원문 보관입니다. 역할/Agent 연결·전달·실행은 아직 하지 않습니다.</Help></div><button type="button" disabled={!!buffer||working} onClick={()=>void start()}>새 프로젝트 대화</button></header>
  {buffer&&!work?<p role="alert">다른 사용자·기기의 대화 입력은 열거나 전송하지 않습니다.</p>:null}
  {work?<section aria-label="대화 작성"><p>{work.conversationId?'기존 대화에 새 발언':'새 프로젝트 공통 대화'}{work.replyTo?' · 답글 대상 '+work.replyTo.id+' · '+work.replyTo.contentHash:''}{work.supersedesInstructionRef?' · 앞 지시를 보존한 정정':''}</p><fieldset disabled={working||!!work.pending||!!work.result}><label>발언 종류<select aria-label="발언 종류" value={work.kind} disabled={!!work.supersedesInstructionRef} onChange={e=>edit({kind:e.target.value as ConversationBuffer['kind']})}><option value="USER_MESSAGE">사용자 발언</option><option value="USER_INSTRUCTION">사용자 지시</option></select></label><label>대화 원문<textarea aria-label="대화 원문" rows={6} value={work.body} onChange={e=>edit({body:e.target.value})}/></label></fieldset>
  <ConversationUploadApprovalEditor key={epoch.current} client={client} session={session} buffer={work} disabled={working} onChange={managedChange} onBusy={setApprovalBusy} onAuthenticationLost={onAuthenticationLost}/><button type="button" disabled={working||approvalBusy||!!work.result||!work.body.trim()||!!work.pending?.uploadApproval&&!work.pending.uploadApproval.commandHash} onClick={()=>void save()}>{work.pending?.uploadApproval?.commandHash&&!work.pending.append&&!work.uncertain?'승인 결박된 원문으로 같은 발언 저장 재개':work.pending?'같은 발언 명령 결과 확인':'원문 발언 저장'}</button><button type="button" disabled={working||approvalBusy||work.uncertain||!!work.pending&&!isKnownDocumentRejection(work.failure)} onClick={close}>대화 작성 닫기</button>

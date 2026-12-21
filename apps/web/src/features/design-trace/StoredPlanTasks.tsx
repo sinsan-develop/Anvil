@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useId,useState} from 'react';
 import type {TaskCard} from '../../../../server/modules/traceability/work-plan-card.ts';
 
@@ -32,7 +33,7 @@ export function StoredPlanTasks({tasks}:{tasks:TaskCard[]}){
   return <section aria-label="보관 계획 업무 검색">
     <label htmlFor={id+'-type'}>업무 유형</label><select id={id+'-type'} value={type} onChange={event=>setType(event.target.value as TaskType)}>{types.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</select>
     <label htmlFor={id+'-query'}>업무 ID·제목·목적 찾기</label><input id={id+'-query'} type="search" value={query} onChange={event=>setQuery(event.target.value)}/>
-    <p className="meta">업무 카드의 ID·제목·목적만 검색합니다. 아래 원문 참조와 검토·확정 이력은 전체 계획 기준이며, 실행 상태를 뜻하지 않습니다.</p>
+    <Help showLabel>업무 카드의 ID·제목·목적만 검색합니다. 아래 원문 참조와 검토·확정 이력은 전체 계획 기준이며, 실행 상태를 뜻하지 않습니다.</Help>
     <StoredPlanTaskList tasks={tasks} query={query} type={type}/>
   </section>;
 }

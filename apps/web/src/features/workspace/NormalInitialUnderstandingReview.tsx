@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {documentControl,type DocumentSession} from '../design-trace/editor-api.ts';
@@ -197,13 +198,13 @@ export function NormalInitialUnderstandingReview({client,session,request,prepara
  }
  const locked=busy||working;
  if(mountOwner.current!==epoch)return null;
- return <section aria-label={'정상 '+prefix+' 이해 검토'}><h5>{prefix} 사람 이해 검토</h5><p>선택한 같은 세션의 고정 부분만 대조합니다. 저장한 판단과 별도 승인은 현재 실행 허가가 아닙니다.</p>
+ return <section aria-label={'정상 '+prefix+' 이해 검토'}><div className="title-row"><h5>{prefix} 사람 이해 검토</h5><Help><span>선택한 같은 세션의 고정 부분만 대조합니다.</span><span>저장한 판단과 별도 승인은 현재 실행 허가가 아닙니다.</span></Help></div>
  <button type="button" disabled={locked} onClick={()=>void run('HISTORY')}>정상 이해 검토 이력 확인</button>
  {notice?<p role="alert">{notice} · 입력과 고정 명령을 보존합니다.</p>:null}{follow&&b?.failure?.code==='UNDERSTANDING_NORMAL_FIRST_REQUIRED'?<p role="status">서버가 최초 검토만 허용하여 후속 저장을 거절했습니다. 기존 입력·명령·승인은 보존됩니다.</p>:null}
  {shown?<>{shown.items.length===0?<p>보관된 최초 검토 없음</p>:shown.items.map(row=><article key={row.ref.contentHash}><h6>보관된 {row.ref.version===1?'최초':'후속'} 검토 · v{row.ref.version} · {row.snapshot.outcome==='ACCEPTED'?'보관 당시 적합':'보관 당시 미수용'}</h6><p>현재 기준·허가 미재검산 · {row.snapshot.recordedAt}</p><p>{row.snapshot.input.reason}</p><ul>{row.snapshot.input.items.map(item=><li key={item.code}>{understandingLabels[item.code]} · {item.judgement}<pre>{item.reason}</pre></li>)}</ul></article>)}</>:null}
  {choice&&selectionHistory.current?.value===shown&&selectionHistory.current.epoch===selectionRoute.current&&selectionHistory.current.route===globalThis.location?.hash?<p>조회 시 최신 적합 판단 <code>{ordered(choice.workCandidate.reviewRef)}</code> <button type="button" disabled={locked} onClick={chooseWorkReview}>이 적합 판단을 WORK 준비 후보로 선택</button></p>:null}
  {candidates.length>1?<div aria-label="보존된 정상 검토 초안">{candidates.map(([k,v])=><button type="button" key={k} disabled={locked} onClick={()=>{if(current()&&storage.read(k)===v){setSelected({owner,key:k});setAck(false);}}}>{v!.previousReviewRef?'후속':'최초'} 초안 · {v!.stored?'저장 v'+v!.stored.ref.version:v!.uncertain?'결과 미확인':v!.pending?'고정 명령 보존':'입력 중'}{v!.pending?' · '+v!.pending.commandId:''}</button>)}</div>:null}
- {unresolved()?<p role="status">같은 실행의 미확정 명령 또는 승인 요청을 원 요청에서 먼저 재확인하세요. 새 후속 명령을 만들지 않습니다.</p>:null}
+ {unresolved()?<p role="status">같은 실행의 미확정 명령 또는 승인 요청을 원 요청에서 먼저 재확인하세요. <Help>새 후속 명령을 만들지 않습니다.</Help></p>:null}
  {basis&&shown?.items.length&&!unresolved()?<button type="button" disabled={locked} onClick={()=>void run('FOLLOW_BEGIN')}>후속 이해 검토 입력 준비</button>:null}
  {follow&&head&&!same(head,b?.previousReviewRef)&&!b?.stored?<p role="status">최신 검토 버전이 바뀌었습니다. 이전 입력·원명령·승인은 보존하며 새 입력 준비는 명시적으로 수행합니다.</p>:null}
  {!b&&basis&&shown?.items.length===0&&candidates.length===0?<button type="button" disabled={locked} onClick={()=>void run('BEGIN')}>최초 이해 검토 입력 준비</button>:null}
@@ -221,6 +222,6 @@ export function NormalInitialUnderstandingReview({client,session,request,prepara
  {!b.uncertain&&(draftAvailable||!!b.approval)?<section aria-label={'정상 '+prefix+' 검토 별도 승인'}><h6>정확 원명령의 별도 승인</h6>{!b.approval?<button type="button" disabled={locked||b.pending.approvalRef!==null||!draftAvailable||unresolved()} onClick={()=>void run('APPROVAL_BEGIN')}>{prefix+' 이해 검토 승인 요청 준비'}</button>:null}
  {b.approval?.work?(()=>{const w=b.approval.work;return <><fieldset disabled={locked||!!w.pending||!!w.resultId||w.uncertain}><label>승인 요청 이유<textarea aria-label={prefix+' 이해 승인 요청 이유'} value={w.details.reason} onChange={e=>{const reason=e.target.value;update({...b,approval:{...b.approval!,work:{...w,details:{...w.details,reason}}}},b);}}/></label><label>승인 기한<input aria-label={prefix+' 이해 승인 기한'} value={w.details.expiresAt} onChange={e=>{const expiresAt=e.target.value;update({...b,approval:{...b.approval!,work:{...w,details:{...w.details,expiresAt}}}},b);}}/></label></fieldset>{!w.resultId?<button type="button" disabled={locked} onClick={()=>void run('APPROVAL_SEND')}>{w.uncertain?'같은 '+prefix+' 이해 승인 요청 재확인':prefix+' 이해 승인 요청 보관'}</button>:null}{w.failure?<p role="alert">{w.failure.code}</p>:null}</>;})():null}
  {b.approval?.requestId?<><a href={approvalRequestHref(request.projectId,b.approval.requestId)}>UI08에서 전체 {prefix} 판단을 보고 별도 결정</a><button type="button" disabled={locked} onClick={()=>void run('BIND')}>{'같은 '+prefix+' 원명령에 결정 결박'}</button></>:null}</section>:null}</>:null}
- {b.stored?<><p role="status">{prefix} 이해 검토 보관 확인 · v{b.stored.ref.version} · {b.stored.snapshot.outcome==='ACCEPTED'?'보관 당시 적합':'보관 당시 미수용'} · 현재 실행 허가가 아닙니다.</p>{b.previousReviewRef&&!same(b.previousReviewRef,b.stored.snapshot.previousRef)?<p role="status">화면에서 확인한 이전 v{b.previousReviewRef.version} · 서버가 저장한 이전 v{b.stored.snapshot.previousRef?.version}. 원 명령의 저장은 확인됐으며 취소나 새 승인으로 바꾸지 않습니다.</p>:null}</>:null}</>:null}
+ {b.stored?<><p role="status">{prefix} 이해 검토 보관 확인 · v{b.stored.ref.version} · {b.stored.snapshot.outcome==='ACCEPTED'?'보관 당시 적합':'보관 당시 미수용'} <Help>현재 실행 허가가 아닙니다.</Help></p>{b.previousReviewRef&&!same(b.previousReviewRef,b.stored.snapshot.previousRef)?<p role="status">화면에서 확인한 이전 v{b.previousReviewRef.version} · 서버가 저장한 이전 v{b.stored.snapshot.previousRef?.version}. <Help>원 명령의 저장은 확인됐으며 취소나 새 승인으로 바꾸지 않습니다.</Help></p>:null}</>:null}</>:null}
  </section>;
 }

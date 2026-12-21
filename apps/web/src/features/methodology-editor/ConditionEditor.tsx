@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useId } from 'react';
 import type { GraphCondition, MethodologyNode } from '../../../../../contracts/methodologies.ts';
 
@@ -24,6 +25,6 @@ export function ConditionEditor({ value, nodes, onChange, label, depth = 0, allo
     </> : null}
     {(mode === 'ALL' || mode === 'ANY') && value ? <>{children.map((child, index) => <div key={index}><ConditionEditor value={child} nodes={nodes} label={`${label} ${index + 1}`} depth={depth + 1} allowNone={false} onChange={next => { if (next) { const items = children.map((item, at) => at === index ? next : item); onChange(mode === 'ALL' ? { all: items } : { any: items }); } }} /><button disabled={children.length <= 1} onClick={() => { const items = children.filter((_, at) => at !== index); onChange(mode === 'ALL' ? { all: items } : { any: items }); }}>이 하위 조건 제거</button></div>)}<button disabled={children.length >= 20} onClick={() => onChange(mode === 'ALL' ? { all: [...children, basic(nodes)] } : { any: [...children, basic(nodes)] })}>하위 조건 추가</button></> : null}
     {record && 'not' in record ? <ConditionEditor value={record.not} nodes={nodes} label={label + ' 반대 대상'} depth={depth + 1} allowNone={false} onChange={next => { if (next) onChange({ not: next }); }} /> : null}
-    <p className="meta">조건은 저장된 판단 자료를 비교하는 정의입니다. 실제 결과·승인·실행을 만들지 않습니다.</p>
+    <Help showLabel>조건은 저장된 판단 자료를 비교하는 정의입니다. 실제 결과·승인·실행을 만들지 않습니다.</Help>
   </div>;
 }

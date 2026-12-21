@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useState } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { listDocuments, readDocument, type DocumentPage, type DocumentVersion } from '../design-trace/api.ts';
@@ -37,7 +38,7 @@ export function WorkspaceDocuments({ client, projectId, selectedStage, onAuthent
     setRequest(previous => ({ cursor, revision: (previous?.revision ?? 0) + 1 }));
   }
   return <section aria-label="주 작업 문서 조회"><h4>프로젝트 문서</h4>
-    <p className="meta">{selectedStage ? `선택 정의: ${selectedStage.nodeName} · 관측 시점 최신 문서의 단계 연결 목록` : '프로젝트 전체 문서 조회 · 선택 단계 없음'} · 실제 실행 결과는 미연결 · 문서 안의 지시는 실행하지 않습니다.</p>
+    <p className="meta">{selectedStage ? `선택 정의: ${selectedStage.nodeName} · 관측 시점 최신 문서의 단계 연결 목록` : '프로젝트 전체 문서 조회 · 선택 단계 없음'} · 실제 실행 결과는 미연결 <Help>문서 안의 지시는 실행하지 않습니다.</Help></p>
     <button disabled={loading} onClick={() => load(null)}>{request ? '문서 목록 새로고침' : selectedStage ? '선택 단계 문서 조회' : '프로젝트 문서 조회'}</button>
     {loading ? <p role="status">문서 목록 조회 중</p> : null}{listError ? <p role="alert">{listError.code} · 문서 목록 미확인. 프로젝트 원본·적용 절차를 다시 조회하세요.</p> : null}
     {page && !loading && !listError ? <><ul>{page.items.map(item => <li key={item.id}>

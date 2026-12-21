@@ -4,7 +4,7 @@ async function installWorkspaceBundle(page:Page){
  const root=process.env.ANVIL_UI14_QA_DIST;
  if(root!=='D:/tmp/anvil-v3-stage-b/ui14-in-app-notifications-20261027-01/bundle')throw Error('UI14_QA_ROOT_UNREGISTERED');
  const files=new Map<string,{body:Buffer;contentType:string}>();files.set('/',{body:await readFile(root+'/index.html'),contentType:'text/html'});
- for(const name of await readdir(root+'/assets')){if(!/^index-[A-Za-z0-9_-]+\.(js|css)$/.test(name))throw Error('UI14_QA_ASSET_UNEXPECTED');files.set('/assets/'+name,{body:await readFile(root+'/assets/'+name),contentType:name.endsWith('.js')?'text/javascript':'text/css'});}
+ for(const name of await readdir(root+'/assets')){if(!/^(?:index-[A-Za-z0-9_-]+\.(?:js|css)|PretendardVariable-[A-Za-z0-9_-]+\.woff2)$/.test(name))throw Error('UI14_QA_ASSET_UNEXPECTED');files.set('/assets/'+name,{body:await readFile(root+'/assets/'+name),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.woff2')?'font/woff2':'text/css'});}
  await page.route(/^https:\/\/localhost:3830\/(?:$|\?qa-notification-denied=404$|assets\/)/,r=>{const file=files.get(new URL(r.request().url()).pathname);return r.request().method()==='GET'&&file?r.fulfill({status:200,...file}):r.abort();});
 }
 import {notificationIds as i,notificationAt as at,notificationFixture} from './project-notifications-harness.tsx';

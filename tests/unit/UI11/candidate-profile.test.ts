@@ -17,11 +17,11 @@ test('도구 후보의 제공·빈 값·미제공과 기록시각/조회시각�
  const {CandidateProfile}=await import(path),view=await fixture('CONNECTION_CANDIDATE',{toolProduct:'도구 <선언>',toolVersion:''}),before=structuredClone(view);
  const html=renderToStaticMarkup(createElement(CandidateProfile,{view}));
  for(const text of ['도구 &lt;선언&gt;','빈 값으로 제공','미제공',view.createdAt,view.observedAt,view.recordedBy,'실제 설치·연결·능력·현재 권한 확인이 아닙니다'])assert.ok(html.includes(text),text);
- assert.deepEqual(view,before);assert.doesNotMatch(html,/<button|<input|<form|<선언>/);
+ assert.deepEqual(view,before);assert.doesNotMatch(html,/<button(?! type="button" class="help-tip-trigger)|<input|<form|<선언>/);
 });
 test('환경 후보는 미제공과 명시 빈 목록을 구분하고 비밀은 고정 참조로만 표시한다',async()=>{
  const {CandidateProfile}=await import(path),view=await fixture('ENVIRONMENT_CANDIDATE',{targetHostRefs:[],secretRefs:[ref],executionHostRef:ref}),before=structuredClone(view);
  const html=renderToStaticMarkup(createElement(CandidateProfile,{view}));
  for(const text of ['시험·배포 대상','명시적 빈 목록','소스 참조','미제공','비밀 참조',ref.contentHash,'v1','비밀값을 읽거나 표시하지 않습니다'])assert.ok(html.includes(text),text);
- assert.deepEqual(view,before);assert.doesNotMatch(html,/<button|<input|<form/);
+ assert.deepEqual(view,before);assert.doesNotMatch(html,/<button(?! type="button" class="help-tip-trigger)|<input|<form/);
 });

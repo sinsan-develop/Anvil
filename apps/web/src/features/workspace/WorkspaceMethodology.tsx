@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import type { VersionRef } from '../../../../../contracts/generated-types.ts';
@@ -104,19 +105,16 @@ export function WorkspaceMethodology({ client, projectId, expectedRef, handoff, 
     {notice?<p role="status">{notice}</p>:null}
     {error ? <p role="alert">{error.code} · 적용 절차 미확인. 상단 프로젝트 원본을 새로고침한 뒤 다시 조회하세요.</p> : null}
     {value && !pending && !error ? snapshot && graph ? <>
-      <h4>{snapshot.name}</h4><p>{snapshot.purpose}</p><p className="meta">정의 조회 · 실제 실행 상태 미연결 · 적용 세대 {value.applicationRef!.version} · 관측 {value.observedAt}</p>
-      <p className="meta">원 정의 {snapshot.sourceRef.id} v{snapshot.sourceRef.version}. 적용 참조와 별개입니다. 목록 순서는 실행 순서가 아니며 연결 조건을 확인하세요.</p>
+      <div className="title-row"><h4>{snapshot.name}</h4><Help><span>원 정의 {snapshot.sourceRef.id} v{snapshot.sourceRef.version}. 적용 참조와 별개입니다.</span><span>목록 순서는 실행 순서가 아니며 연결 조건을 확인하세요.</span></Help></div><p>{snapshot.purpose}</p><p className="meta">정의 조회 · 실제 실행 상태 미연결 · 적용 세대 {value.applicationRef!.version} · 관측 {value.observedAt}</p>
       <div className="methodology-flow">{graph.nodes.map(node => <button key={node.nodeId} aria-label={`절차 정의: ${node.name}`} aria-pressed={selectedId === node.nodeId} onClick={() => { if(!isProjectCurrent())return;setSelectedId(node.nodeId); onStageChange({ applicationId: value.applicationRef!.id, nodeId: node.nodeId, nodeName: node.name, requiredCapabilities: node.requirements?.capabilities.slice() ?? [] }); }}>{node.name}{node.nodeId === graph.entryNodeId ? ' · 시작 정의' : graph.terminalNodeIds.includes(node.nodeId) ? ' · 종료 정의' : ''}</button>)}</div>
-      {selected ? <section aria-label="선택한 절차 정의"><h4>{selected.name}</h4><p>{selected.purpose}</p>
-        <p>{kindLabel[selected.kind]} · {roleLabel[selected.role]} · {selected.mode === 'AUTO' ? '정의상 자동 방식' : '정의상 건별 방식'}</p><p className="meta">책임 세션·도구 배정/시작 권한이 아니며 선택해도 실행하지 않습니다.</p>
+      {selected ? <section aria-label="선택한 절차 정의"><div className="title-row"><h4>{selected.name}</h4><Help><span>책임 세션·도구 배정/시작 권한이 아니며 선택해도 실행하지 않습니다.</span><span>현재 시도 횟수·조건 충족·선행 완료·실행 권한은 미연결입니다.</span><span>고정 양식 참조이며 현재 양식 원문 접근/유효성이나 단계별 실제 문서·실행 결과는 별도 확인이 필요합니다.</span></Help></div><p>{selected.purpose}</p>
+        <p>{kindLabel[selected.kind]} · {roleLabel[selected.role]} · {selected.mode === 'AUTO' ? '정의상 자동 방식' : '정의상 건별 방식'}</p>
         <JoinDefinition node={selected} nodes={graph.nodes} />
-        <p className="meta">현재 시도 횟수·조건 충족·선행 완료·실행 권한은 미연결입니다.</p>
         <StageRequirements requirements={selected.requirements} limitPolicyRef={selected.limitPolicyRef} />
         <dl>{([['허용 업무', selected.taskScope.included], ['제외 업무', selected.taskScope.excluded], ['완료조건', selected.completionCriteria], ['승인 경계', selected.approvalBoundary], ['상황 기록', selected.recordRequirements]] as const).map(([title, texts]) => <div key={title}><dt>{title}</dt><dd>{texts.length ? <ul>{texts.map((text, index) => <li key={index}>{text}</li>)}</ul> : '정의 없음'}</dd></div>)}</dl>
         <DeclaredDocuments key={selectedId + ':input'} title="입력 산출물 양식" items={selected.inputs} client={client} onAuthenticationLost={onAuthenticationLost} /><DeclaredDocuments key={selectedId + ':output'} title="출력 산출물 양식" items={selected.outputs} client={client} onAuthenticationLost={onAuthenticationLost} />
-        <p className="meta">고정 양식 참조이며 현재 양식 원문 접근/유효성이나 단계별 실제 문서·실행 결과는 별도 확인이 필요합니다.</p>
         <h5>선행·후속 연결 정의</h5><ul>{graph.edges.filter(edge => edge.fromNodeId === selectedId || edge.toNodeId === selectedId).map(edge => <li key={edge.edgeId}>{names.get(edge.fromNodeId)} → {names.get(edge.toNodeId)} · {edgeLabel[edge.kind]} · {edge.reason}{edge.condition !== null ? <pre className="document-plain">{JSON.stringify(edge.condition, null, 2)}</pre> : <p className="meta">연결 조건 정의 없음</p>}<RetryDefinition edge={edge} /></li>)}</ul>
       </section> : null}
-    </> : <p>조회된 적용본 없음 · 실행 상태는 미연결입니다.</p> : null}
+    </> : <p>조회된 적용본 없음 <Help>실행 상태는 미연결입니다.</Help></p> : null}
   </section>;
 }

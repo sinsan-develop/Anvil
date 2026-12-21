@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {readWorkspaceProject,readWorkspaceMethodology,type WorkspaceMethodology} from '../workspace/api.ts';
@@ -18,7 +19,7 @@ export function KnowledgeSearchScopePicker({client,projectId,contextKey,scope,on
   }catch(e){if(active()){const a=e instanceof ApiError?e:new ApiError('RESPONSE_INVALID');setState({epoch,busy:false,error:a.code});if(a.status===401)onAuthenticationLost();}}
  }
  const base=scope??{stageRef:null,taskRef:null,includeProjectWide:false};
- return <section aria-label="지식 검색 관련성"><h3>단계·업무로 검색</h3><span title="관련성은 접근 권한이나 실행 허가가 아닙니다. 선택 단계 또는 업무를 포함하며 프로젝트 공통은 명시 선택합니다.">ⓘ</span>
+ return <section aria-label="지식 검색 관련성"><div className="title-row"><h3>단계·업무로 검색</h3><Help>관련성은 접근 권한이나 실행 허가가 아닙니다. 선택 단계 또는 업무를 포함하며 프로젝트 공통은 명시 선택합니다.</Help></div>
  <button type="button" disabled={shown?.busy} onClick={()=>void load('STAGE')}>검색 단계 조회</button><button type="button" disabled={shown?.busy} onClick={()=>void load('PLAN')}>검색 업무 계획 조회</button>
  <label><input type="checkbox" checked={!!scope?.includeProjectWide} disabled={!scope} onChange={e=>{if(scope)select({...scope,includeProjectWide:e.target.checked});}}/>프로젝트 공통 지식 포함</label>
  {scope?.stageRef?<p>선택 단계 {scope.stageRef.nodeId} · 적용본 v{scope.stageRef.applicationRef.version} · {scope.stageRef.applicationRef.contentHash}<button type="button" onClick={()=>select(scope.taskRef?{...scope,stageRef:null}:null)}>검색 단계 해제</button></p>:null}

@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ordered} from '../knowledge/review-view.ts';
 import {validateStoredResultReview} from './stored-result-reviews-api.ts';
@@ -51,7 +52,7 @@ export function StoredResultReworkHistory({client,result,assignment,review,isSou
  },[selection,shown?.value]);
  const pageItems=shown?.value?.items.filter(item=>!review||ordered(item.reviewRef)===ordered(review.ref))??[];
  function close(){sequence.current++;detailSequence.current++;flight.current=null;latest.current=null;setTarget(null);setLoaded(null);setSelection(null);setOriginal(null);setPosition(null);}
- return <section className="status-card" aria-label={review?"선택 검수의 보관 보완 이력":"보관 보완 이력"}><h5>{review?"선택 검수의 보관 보완 이력":"보관 보완 이력"}</h5><button type="button" disabled={busy} onClick={()=>load(null,0,[null])}>{review?(target?'이 검수의 보완 목록 다시 조회':'이 검수의 보완 목록 조회'):(target?'보관 보완 목록 다시 조회':'보관 보완 목록 조회')}</button>{review&&target?<button type="button" onClick={close}>보관 보완 이력 닫기</button>:null}<p>보관 초안만 찾습니다. 최신 자동선택·현재 예약/권한 확인·실제 배정/실행은 하지 않습니다.</p>
+ return <section className="status-card" aria-label={review?"선택 검수의 보관 보완 이력":"보관 보완 이력"}><div className="title-row"><h5>{review?"선택 검수의 보관 보완 이력":"보관 보완 이력"}</h5><Help><span>보관 초안만 찾습니다.</span><span>최신 자동선택·현재 예약/권한 확인·실제 배정/실행은 하지 않습니다.</span></Help></div><button type="button" disabled={busy} onClick={()=>load(null,0,[null])}>{review?(target?'이 검수의 보완 목록 다시 조회':'이 검수의 보완 목록 조회'):(target?'보관 보완 목록 다시 조회':'보관 보완 목록 조회')}</button>{review&&target?<button type="button" onClick={close}>보관 보완 이력 닫기</button>:null}
   {busy?<p role="status">보관 보완 목록 조회 중 · 이전 원문은 숨깁니다.</p>:null}{shown?.error?<p role="alert">{shown.error} · 보완 이력 미확인</p>:null}
   {shown?.value?<><p>보관 보완 {pageNumber}페이지 · {pageItems.length}개 · 현재 배정 미선택</p>{pageItems.length?<ul>{pageItems.map(i=><li key={i.ref.id}><button type="button" aria-pressed={selected?.ref.id===i.ref.id} onClick={()=>select(i)}>보관 보완 원문 {i.ref.id}</button><p>검수 {i.reviewRef.id} · 요청자 {i.requestedBy.userId} · <time dateTime={i.requestedAt}>{i.requestedAt}</time></p><p>보완 조건: {i.missingItems.join(', ')} · Anvil 예약 세션 {i.stageSessionRef.id}</p></li>)}</ul>:review?<p>현재 페이지에 이 검수의 보완 없음 · 전체 이력 부재나 완료 판정 아님</p>:<p>보관 보완 없음 · 완료/정상 판정 아님</p>}{shown.value.nextCursor?<button type="button" disabled={busy} onClick={()=>load(shown.value!.nextCursor,nav!.index+1,nav!.history)}>더 이전 보완 목록 조회</button>:null}</>:null}
   {nav&&(nav.index>0||shown?.error&&target&&target.index>nav.index)?<button type="button" disabled={busy} onClick={()=>{const index=shown?.error&&target&&target.index>nav.index?nav.index:nav.index-1;load(nav.history[index]!,index,nav.history);}}>더 최근 보완 목록 조회</button>:null}

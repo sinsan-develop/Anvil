@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { getForm, listForms, type FormsPage, type FormVersion } from './forms-api.ts';
@@ -50,7 +51,7 @@ export function FormsCatalog({ client, session, buffer, onChange, onAuthenticati
     return () => { current = false; };
   }, [client, selected?.ref.id, selected?.ref.version, selected?.ref.contentHash, detailRetry]);
   return <section className="status-card" aria-label="공식 양식 조회">
-    <h2>공식 산출물 양식 · 작성 기준</h2>
+    <div className="title-row"><h2>공식 산출물 양식 · 작성 기준</h2><Help><span>양식 복사·항목 개정·초안 저장은 문서 작성·내용 검토·확정이나 Agent 실행이 아닙니다.</span><span>방법론 단계 연결과 산출물 편집·확정은 아직 연결 전입니다.</span></Help></div>
     <div className="project-toolbar"><label htmlFor={selectId}>공식 산출물 양식</label><select id={selectId} value={selectedId} onChange={event => { setSelectedId(event.target.value); setDetail(null); setError(null); }}>
       {page?.items.map(item => <option value={item.ref.id} key={item.ref.id}>{item.formCode} {item.name}</option>)}
     </select><button disabled={pending} onClick={() => selected ? setDetailRetry(value => value + 1) : setListRetry(value => value + 1)}>양식 다시 조회</button></div>
@@ -73,6 +74,5 @@ export function FormsCatalog({ client, session, buffer, onChange, onAuthenticati
     {detail && !pending && !error && selected?.ref.id === detail.ref.id && selected.ref.version === detail.ref.version && selected.ref.contentHash === detail.ref.contentHash ? <FormVersionComparison key={[session.user.id,session.clientId,detail.ref.id,detail.ref.version,detail.ref.contentHash].join(':')} client={client} base={detail} onAccessLost={failure} copyAccess={{context,current:contextCurrent,disabled:copyLocked,onSelect:selectHistorical,onInvalidate:()=>setHistoricalCopy(null)}} /> : null}
     <CommonFormEditor copySelection={historicalCopy&&historicalCurrent()?{source:historicalCopy.source,current:historicalCurrent,clear:()=>setHistoricalCopy(null)}:undefined} client={client} session={session} source={!pending && !error ? detail : null} buffer={buffer} onChange={onChange} onAuthenticationLost={onAuthenticationLost} onSaved={() => setListRetry(value => value + 1)} />
     {detail && !pending && !error ? <FormReviewPanel client={client} session={session} source={detail} buffer={buffer} onChange={onChange} onVerified={setDetail} onAuthenticationLost={onAuthenticationLost} /> : null}
-    <p className="meta">양식 복사·항목 개정·초안 저장은 문서 작성·내용 검토·확정이나 Agent 실행이 아닙니다. 방법론 단계 연결과 산출물 편집·확정은 아직 연결 전입니다.</p>
   </section>;
 }

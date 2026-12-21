@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentBuffer,DocumentSession} from './editor-api.ts';
@@ -28,7 +29,7 @@ export function ImportUploadApprovalEditor({client,session,buffer,disabled,onCha
  async function bind(){if(!a?.requestId||!start())return;const active=operation();try{const next=await bindImportUploadApproval(client,buffer,a.requestId,session,active);if(active())update((b,current)=>current===p?next:b,active);}catch(e){failure(e,active);}finally{end();}}
  function edit(next:ApprovalRequestWork){if(w&&!disabled&&!busy&&!w.pending&&!w.resultId){const active=operation();replace(w,next,active);}}
  if(!p||!matchesImportApprovalInput(buffer,session)||p.record||p.candidate||p.uncertain||!a&&(p.failure?.code!=='APPROVAL_REQUIRED'||p.failure.status!==412))return null;
- return <section aria-label="가져오기 원본 일회 승인"><h3>가져오기 업로드 승인</h3><p className="meta">승인 요청·별도 결정·결박만으로 업로드하지 않습니다. 같은 업로드를 별도로 재개하세요. 이 승인은 가져오기 후보 생성이나 문서 저장에 전파되지 않습니다.</p>
+ return <section aria-label="가져오기 원본 일회 승인"><div className="title-row"><h3>가져오기 업로드 승인</h3><Help><span>승인 요청·별도 결정·결박만으로 업로드하지 않습니다.</span><span>같은 업로드를 별도로 재개하세요.</span><span>이 승인은 가져오기 후보 생성이나 문서 저장에 전파되지 않습니다.</span></Help></div>
  {!w?<button type="button" disabled={disabled||busy} onClick={()=>void begin()}>가져오기 승인 요청 준비</button>:<>
  <details><summary>가져오기 업로드 명령·해시</summary><pre>{JSON.stringify(w.candidate,null,2)}</pre></details>
  <fieldset disabled={disabled||busy||!!w.pending||!!w.resultId||!!a?.commandHash}><legend>가져오기 승인 요청</legend>

@@ -1,3 +1,4 @@
+import {Help} from '../../shell/Help.ts';
 import {createElement as h} from 'react';
 
 const progressLabels={NOT_STARTED:'시작 전',IN_PROGRESS:'작업 중',REVIEW:'검토',TESTING:'테스트',REWORK:'보완 필요',COMPLETED:'완료'};
@@ -43,12 +44,12 @@ export function WorkStatusAxes({value,expected}:{value:unknown;expected:unknown}
  let v:ReturnType<typeof read>;
  try{v=read(value,expected);}catch{return h('p',{role:'alert'},'표시 자료를 확인하지 못했습니다. 실제 상태·검수는 미확인입니다.');}
  return h('section',{'aria-label':'업무 상태축 표시 후보',className:'status-card'},
-  h('h3',null,`${v.taskCode} · 상태 기록`),
-  h('p',{className:'meta'},'읽기 전용 표시 후보입니다. 전달된 기록의 표시이며 실제 상태·검수는 미확인입니다.'),
+  h('div',{className:'title-row'},h('h3',null,`${v.taskCode} · 상태 기록`),h(Help,null,h('span',null,'읽기 전용 표시 후보입니다. 전달된 기록의 표시이며 실제 상태·검수는 미확인입니다.'),h('span',null,'업무 진행·기능 사용 가능성·검증 결과는 별도 기록입니다. 이 표시로 완료·인수·실행을 결정하지 않습니다.'))),
+  null,
   h('p',{className:'meta'},`고정 계획 ${v.planRef.id} v${v.planRef.version}`),
   h('dl',null,h('dt',null,'업무 진행'),h('dd',null,v.progress),h('dt',null,'기능 사용 가능성'),h('dd',null,v.feature),h('dt',null,'검증 결과'),h('dd',null,v.verification)),
   h('p',null,`검증 범위: ${v.scope}`),h('p',null,`환경: ${v.environment}`),
   v.evidenceRefs.length>0?h('details',null,h('summary',null,`연결 근거 ${v.evidenceRefs.length}건 · 진위 미확인`),h('ul',null,...v.evidenceRefs.map(r=>h('li',{key:JSON.stringify(r)},`${r.id} v${r.version} · SHA256 ${r.contentHash}`)))):h('p',{role:'status'},'연결 근거 없음 · 실제 검증 미확인'),
   v.unverified.length>0?h('section',{'aria-label':'미확인 항목'},h('h4',null,'미확인 항목'),h('ul',null,...v.unverified.map((s,i)=>h('li',{key:i},s)))):h('p',{className:'meta'},'미확인 항목이 제공되지 않았습니다. 확인이 끝난 것으로 판단하지 않습니다.'),
-  h('p',{className:'meta'},'업무 진행·기능 사용 가능성·검증 결과는 별도 기록입니다. 이 표시로 완료·인수·실행을 결정하지 않습니다.'));
+  null);
 }

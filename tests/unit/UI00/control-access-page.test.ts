@@ -45,7 +45,7 @@ test('인계 메뉴는 기존 제어 조회를 제공하되 열기만으로 조�
  const html=await render('11111111-1111-4111-8111-111111111111');
  for(const text of ['작업 권한 인계','선택 프로젝트 제어·준비 상태 조회','명시적으로 수락합니다','조회는 인수 요청·수락·새 권한 발급이 아닙니다'])assert.ok(html.includes(text),text);
  // UI12 adds explicit FN15 queries and a preserved SELF form; opening still sends nothing.
- assert.equal((html.match(/<button/g)??[]).length,6);
+ assert.equal((html.match(/<button(?! type="button" class="help-tip-trigger)/g)??[]).length,6);
  assert.equal((html.match(/<textarea/g)??[]).length,1);assert.equal((html.match(/<input/g)??[]).length,1);assert.doesNotMatch(html,/<form/);
  for(const label of ['현재 제어 조회','인수 요청 이유','요청 만료 시각','내 요청 목록 조회','현재 제어자 요청 목록 조회','인수 수락 명령 보존','실제 보호 근거가 없으면 수락할 수 없습니다.']) assert.ok(html.includes(label),label);
  assert.match(html,/<button[^>]*disabled[^>]*>인수 수락 명령 보존<\/button>/);

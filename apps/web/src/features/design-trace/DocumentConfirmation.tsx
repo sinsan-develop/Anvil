@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import type { DocumentSession } from './editor-api.ts';
@@ -25,11 +26,10 @@ export function DocumentConfirmation({ client, session, buffer, onChange, onConf
     } finally { running.current = false; if (mounted.current) setBusy(false); }
   }
   return <section className="status-card definition-editor" aria-label="문서 별도 확정">
-    <h2>문서 별도 확정</h2><p>{buffer.title} · 버전 {buffer.ref.version}</p><p className="meta">SHA256 {buffer.ref.contentHash} · 내용 검토 {buffer.reviewRefs[0]!.id}</p>
-    <p>표시된 버전과 검토를 확인한 뒤 별도로 확정합니다. 작업 시작·배포·Agent 실행을 승인하지 않습니다.</p>
+    <div className="title-row"><h2>문서 별도 확정</h2><Help><span>표시된 버전과 검토를 확인한 뒤 별도로 확정합니다.</span><span>작업 시작·배포·Agent 실행을 승인하지 않습니다.</span></Help></div><p>{buffer.title} · 버전 {buffer.ref.version}</p><p className="meta">SHA256 {buffer.ref.contentHash} · 내용 검토 {buffer.reviewRefs[0]!.id}</p>
     {buffer.saved ? <p role="status">문서 확정 저장 확인 · Agent 실행 아님</p> : null}
     {buffer.failure ? <p role="alert">{new ApiError(buffer.failure.code, buffer.failure.status).message} · {buffer.failure.code} · 대상과 기존 명령을 보존했습니다.</p> : null}
-    {buffer.pending ? <p>결과가 확인되지 않아 다른 버전/검토로 교체하지 않습니다. 자동 재전송하지 않습니다.</p> : null}
+    {buffer.pending ? <p>결과가 확인되지 않아 다른 버전/검토로 교체하지 않습니다. <Help>자동 재전송하지 않습니다.</Help></p> : null}
     {retireError ? <p role="alert">{retireError.message} · {retireError.code}</p> : null}
     {buffer.rejectedAttempts?.length ? <details open><summary>거절된 확정 대상 보관</summary><pre className="document-original" aria-label="거절된 확정 명령 이력">{JSON.stringify(buffer.rejectedAttempts,null,2)}</pre></details> : null}
     {buffer.pending && !buffer.uncertain && isKnownDocumentRejection(buffer.failure) ? <button disabled={busy} onClick={() => { try { const next=retireRejectedDocumentConfirmation(buffer,session); onChange(p => p?.pending?.commandId === buffer.pending?.commandId ? next : p); setRetireError(null); } catch(e) { setRetireError(e instanceof ApiError ? e : new ApiError('RESPONSE_INVALID')); } }}>거절된 확정 명령 보관하고 대상 다시 선택</button> : null}

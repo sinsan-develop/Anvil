@@ -1,3 +1,4 @@
+import { Help } from './Help.ts';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ApiClient, ApiError } from '../api/client.ts';
 import { readCandidatePermissionPolicy, type CandidatePermissionPolicy } from '../features/connections/candidate-policy-api.ts';
@@ -62,15 +63,14 @@ export function ProjectPermissionPolicyView({ client, projectId, onAuthenticatio
   }
 
   return <section className="status-card" role="region" aria-label="현재 프로젝트 권한 정책">
-    <h2>현재 프로젝트 권한 정책</h2>
-    <p>선택한 프로젝트 {projectId}의 저장된 정책 정의 전체를 읽습니다. 조회는 정책을 변경하지 않습니다.</p>
+    <div className="title-row"><h2>현재 프로젝트 권한 정책</h2><Help><span>선택한 프로젝트 {projectId}의 저장된 정책 정의 전체를 읽습니다.</span><span>조회는 정책을 변경하지 않습니다.</span></Help></div>
     <button type="button" disabled={view.kind === 'loading'} onClick={() => void read()}>현재 권한 정책 조회</button>
     {view.kind !== 'closed' ? <button type="button" onClick={close}>현재 권한 정책 닫기</button> : null}
     {view.kind === 'loading' ? <p role="status">현재 권한 정책 조회 중</p> : null}
     {view.kind === 'empty' ? <p>현재 권한 정책이 설정되지 않았습니다.</p> : null}
     {view.kind === 'error' ? <p role="alert">현재 권한 정책을 확인하지 못했습니다. 다시 조회해 주세요.</p> : null}
     {view.kind === 'ready' ? <section role="region" aria-label="저장된 현재 권한 정책">
-      <h3>저장된 현재 권한 정책</h3>
+      <div className="title-row"><h3>저장된 현재 권한 정책</h3><Help><span>저장된 정의상 허용·거절·별도 승인 표시는 현재 행동을 허용한다고 판정하지 않습니다.</span><span>실행 시 현재 조건을 다시 검사합니다.</span></Help></div>
       <dl>
         <dt>정책 ID</dt><dd>{view.policy.ref.id}</dd>
         <dt>버전</dt><dd>{view.policy.ref.version}</dd>
@@ -80,7 +80,6 @@ export function ProjectPermissionPolicyView({ client, projectId, onAuthenticatio
         <dt>조회 완료 시각</dt><dd>{view.observedAt}</dd>
         <dt>검토 참조</dt><dd>{view.policy.reviewRefs.length ? JSON.stringify(view.policy.reviewRefs) : '0건'}</dd>
       </dl>
-      <p>저장된 정의상 허용·거절·별도 승인 표시는 현재 행동을 허용한다고 판정하지 않습니다. 실행 시 현재 조건을 다시 검사합니다.</p>
       {view.policy.rules.map((rule, index) => <details key={rule.ruleId + ':' + index}>
         <summary>{rule.ruleId} · {definedDisposition(rule)}</summary>
         <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify(rule, null, 2)}</pre>

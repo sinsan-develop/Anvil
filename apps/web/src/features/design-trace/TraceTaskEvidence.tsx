@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {TraceRef} from './trace-api.ts';
@@ -22,6 +23,6 @@ export function TraceTaskEvidence({client,projectId,target,context,onAuthenticat
  return <section aria-label={`${target.localCode} 결과·검수 근거 연결`}><button type="button" disabled={loading} onClick={begin}>{owned?'같은 확정 배정 다시 확인':'결과·검수·원문 조회 연결 확인'}</button>
   {loading?<p role="status">고정 계획·업무의 확정 배정 확인 중</p>:null}
   {error?<p role="alert">{error} · 다른 배정으로 대체하지 않습니다.</p>:null}
-  {value?.state==='MATCHED'&&value.assignmentRef&&value.draftRef?<><p>고정 계획 fullref와 업무 코드에 정확히 일치하는 확정 배정 1건입니다.</p><a href={traceTaskEvidenceHref(value)} onClick={event=>{if(!active()||requestRef.current!==owned||client.transport!==owned?.transport)event.preventDefault();}}>기존 결과·검수·원문 보호 조회 열기</a><p className="meta">확정 배정 {value.assignmentRef.id} · v{value.assignmentRef.version} · {value.assignmentRef.contentHash}</p><p className="meta">초기 상세 원문 {value.draftRef.id} · v{value.draftRef.version} · {value.draftRef.contentHash}</p></>:value?<p>{reasons[value.state]}</p>:null}
+  {value?.state==='MATCHED'&&value.assignmentRef&&value.draftRef?<><Help showLabel>고정 계획 fullref와 업무 코드에 정확히 일치하는 확정 배정 1건입니다.</Help><a href={traceTaskEvidenceHref(value)} onClick={event=>{if(!active()||requestRef.current!==owned||client.transport!==owned?.transport)event.preventDefault();}}>기존 결과·검수·원문 보호 조회 열기</a><p className="meta">확정 배정 {value.assignmentRef.id} · v{value.assignmentRef.version} · {value.assignmentRef.contentHash}</p><p className="meta">초기 상세 원문 {value.draftRef.id} · v{value.draftRef.version} · {value.draftRef.contentHash}</p></>:value?<p>{reasons[value.state]}</p>:null}
  </section>;
 }

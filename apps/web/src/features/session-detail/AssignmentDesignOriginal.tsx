@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {DesignAnchorOriginal} from '../design-trace/DesignAnchorOriginal.tsx';
@@ -33,7 +34,7 @@ export function AssignmentDesignOriginal({client,detail,plan,isPlanCurrent,onAut
    if(error.status===401)onAuthenticationLost();
   }
  }
- return <section aria-label="고정 임무 설계 원문"><h4>임무의 원 설계서</h4><p>확정 임무와 원초안에 고정된 설계 버전만 읽습니다. 현재 기준 적용·권한·실행 준비 확인이 아닙니다.</p>
+ return <section aria-label="고정 임무 설계 원문"><div className="title-row"><h4>임무의 원 설계서</h4><Help><span>확정 임무와 원초안에 고정된 설계 버전만 읽습니다.</span><span>현재 기준 적용·권한·실행 준비 확인이 아닙니다.</span></Help></div>
   <button type="button" onClick={()=>void open()}>{request?'고정 설계 원문 다시 조회':'고정 설계 원문 보기'}</button>
   {request?<button type="button" onClick={close}>설계 원문 조회 닫기</button>:null}
   {request&&!shown?<p role="status">고정 설계 원문 확인 중</p>:null}

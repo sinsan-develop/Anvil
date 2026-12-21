@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {sessionDetailHref} from '../../shell/routes.ts';
@@ -45,10 +46,10 @@ export function ProjectAssignmentDrafts({client,projectId,name,disabled,onAuthen
     <p className="meta">고정 계획 {item.taskRef.planRef.id} · v{item.taskRef.planRef.version} · SHA256 {item.taskRef.planRef.contentHash}</p>
     <p className="meta">단계 정의 {item.taskRef.applicationRef.id} · v{item.taskRef.applicationRef.version} · SHA256 {item.taskRef.applicationRef.contentHash} · nodeId {item.taskRef.nodeId}</p>
     <p className="meta">초안 변경 {item.updatedAt} · 목록 metadata, 원문 무결성/현재 준비 미확인</p><a href={sessionDetailHref(projectId,item.ref)}>저장 임무 v{item.ref.version} 상세 조회</a>
-   </li>)}</ul>:<p>이 페이지에 저장 임무 초안 없음 · 실행/결과 이력 없음이라는 뜻은 아닙니다.</p>}
+   </li>)}</ul>:<p>이 페이지에 저장 임무 초안 없음 <Help>실행/결과 이력 없음이라는 뜻은 아닙니다.</Help></p>}
    {successful.history.length?<button type="button" disabled={disabled||pending} onClick={()=>start({cursor:successful.history.at(-1)!,history:successful.history.slice(0,-1)})}>저장 임무 이전 페이지</button>:null}
    {v.hasMore?<button type="button" disabled={disabled||pending} onClick={()=>start({cursor:v.nextCursor,history:[...successful.history,successful.cursor]})}>저장 임무 다음 페이지</button>:null}
-   <p>상세 이동은 고정 원문을 다시 조회합니다. 확정·책임자 배정·Agent 시작은 하지 않습니다.</p>
+   <Help showLabel>상세 이동은 고정 원문을 다시 조회합니다. 확정·책임자 배정·Agent 시작은 하지 않습니다.</Help>
   </>:null}
  </section>;
 }

@@ -167,7 +167,7 @@ test('FN09 원문은 행별 원 textBytes와 조회 전 mono 기한도 독립 �
 });
 
 // Run the real click handlers in memory; the fixture owns hook state/effect cleanup and opens no browser.
-const reactMemory='data:text/javascript,'+encodeURIComponent(`
+const reactMemory='data:text/javascript,'+encodeURIComponent(`import React from ${JSON.stringify(import.meta.resolve('react'))};export const createElement=React.createElement;export function useId(){return 'help';}
  let cursor=0,slots=[],effects=new Map(),pending=[];
  const roots=new Map();
  export function useState(initial){

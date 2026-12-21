@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {WorkPlanView} from '../design-trace/work-plan-api.ts';
@@ -31,7 +32,7 @@ export function AssignmentPlanOriginal({client,detail,onAuthenticationLost,trace
    if(error.status===401)onAuthenticationLost();
   }
  }
- return <section aria-label="고정 임무 계획 업무 원문" className="status-card"><h3>임무의 원 작업계획 업무</h3><p>임무 확정에 연결된 원초안의 카드 hash를 대조합니다. 현재 계획·선행 완료·실행 허가 확인은 아닙니다.</p>
+ return <section aria-label="고정 임무 계획 업무 원문" className="status-card"><div className="title-row"><h3>임무의 원 작업계획 업무</h3><Help><span>임무 확정에 연결된 원초안의 카드 hash를 대조합니다.</span><span>현재 계획·선행 완료·실행 허가 확인은 아닙니다.</span></Help></div>
   <button type="button" onClick={()=>void open()}>{visible?'고정 계획 업무 원문 다시 조회':'고정 계획 업무 원문 보기'}</button>
   {visible?<button type="button" onClick={close}>계획 업무 조회 닫기</button>:null}
   {visible&&!shown?<p role="status">고정 계획과 업무 원문 확인 중</p>:null}

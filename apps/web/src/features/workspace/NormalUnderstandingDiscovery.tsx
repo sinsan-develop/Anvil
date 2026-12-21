@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {readBoundedUnderstandingHistoryJson as boundedRangeJson} from './claim-understanding-history.ts';
 import {NormalUnderstandingRangeHistory} from './NormalUnderstandingRangeHistory.tsx';
 import {NormalInitialUnderstandingReview,type WorkReviewSelection} from './NormalInitialUnderstandingReview.tsx';
@@ -669,7 +670,7 @@ export function NormalUnderstandingDiscovery({reviewStorage,workSelection,client
    {typeof view==='object'&&view?.status==='PENDING_SOURCE'?<p role="status">선택 원문 보관 대기</p>:null}
    {typeof view==='object'&&(view?.status==='CURRENT_UNAVAILABLE'||view?.status==='RANGE_STORED'&&!source)?<p role="status">현재 원문 조회 불가</p>:null}
    {source?<div aria-label="보관된 선택 원문"><p role="status">선택 원문 보관 확인 · 결과 {source.responseRef.id} · 관측 {source.observedAt}</p>
-    <p>같은 세션의 고정 출력 순번 {source.body.firstSequence}–{source.body.lastSequence} · 전체 대화가 아닙니다. 고정 지점 이후 출력은 포함하지 않습니다. 이 조회는 검토·승인·작업 실행을 뜻하지 않습니다.</p>
+    <p>같은 세션의 고정 출력 순번 {source.body.firstSequence}–{source.body.lastSequence} · 전체 대화가 아닙니다. <Help>고정 지점 이후 출력은 포함하지 않습니다. 이 조회는 검토·승인·작업 실행을 뜻하지 않습니다.</Help></p>
     {source.body.parts.map((part,index)=><div key={source.partRefs[index]!.id}><p>출력 순번 {part.sequence} · 텍스트 {part.blockIndex+1}</p><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{part.text}</pre></div>)}
     <button type="button" onClick={cancelRange}>원문 닫기</button>
    </div>:null}

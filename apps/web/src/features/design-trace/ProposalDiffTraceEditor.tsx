@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useLayoutEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentBuffer,DocumentSession} from './editor-api.ts';
@@ -49,7 +50,7 @@ export function ProposalDiffTraceEditor({client,session,buffer,onChange,onAuthen
  }
  function editAfterReadClear(original:DocumentBuffer){update(original,t=>({...t,planRef:null,taskCode:'',designRef:null,failure:null}));}
  const canClose=!working&&(!trace.pending||!!trace.result||!!trace.failure&&!trace.uncertain);
- return <section aria-label="문서 제안 diff와 고정 업무 연결"><h2>문서 제안 diff와 고정 업무 연결</h2><p>서버가 생성한 문서 변경 구간을 사람이 고정 계획 업무에 연결합니다. 실제 Git diff·시험 출처·구현 완료의 증거가 아닙니다.</p>
+ return <section aria-label="문서 제안 diff와 고정 업무 연결"><div className="title-row"><h2>문서 제안 diff와 고정 업무 연결</h2><Help><span>서버가 생성한 문서 변경 구간을 사람이 고정 계획 업무에 연결합니다.</span><span>실제 Git diff·시험 출처·구현 완료의 증거가 아닙니다.</span></Help></div>
  {eligible&&denied!==scope?<><p>제안 {trace.source.proposalId} · 기준 문서 v{trace.source.baseRef.version}</p><p>diff {trace.source.diffRef.artifactId} · SHA256 {trace.source.diffRef.contentHash}</p><pre aria-label="연결할 서버 생성 diff">{JSON.stringify(state.comparison?.diff,null,2)}</pre>
  {!blocked?<><button disabled={working} onClick={()=>void action('LIST')}>고정 계획 목록 조회</button>{plans?<><label>연결할 계획<select aria-label="연결할 고정 계획" disabled={working} value={selected?.id??''} onChange={e=>{setSelection({scope,id:e.target.value,version:''});setRead(null);edit({planRef:null,taskCode:'',designRef:null});}}><option value="">계획 선택</option>{plans.items.map(p=><option key={p.ref.id} value={p.ref.id}>{p.title} · 관측 v{p.ref.version}</option>)}</select></label><label>고정 버전<input aria-label="연결할 계획 버전" type="number" min="1" max={plans.items.find(p=>p.ref.id===selected?.id)?.ref.version} disabled={working||!selected?.id} value={selected?.version??''} onChange={e=>{if(!selected)return;setSelection({...selected,version:e.target.value});setRead(null);edit({planRef:null,taskCode:'',designRef:null});}}/></label><button disabled={working||!selected?.id||!selected.version} onClick={()=>void action('READ')}>선택한 계획 버전 읽기</button>{plans.hasMore?<button disabled={working} onClick={()=>void action('MORE')}>다음 고정 계획 더 보기</button>:null}</>:null}
  {plan?<><p>읽은 계획 {plan.ref.id} · v{plan.ref.version} · SHA256 {plan.ref.contentHash}</p><label>고정 업무<select aria-label="연결할 고정 업무" disabled={working} value={trace.taskCode} onChange={e=>edit({taskCode:e.target.value})}><option value="">업무 선택</option>{plan.tasks.map((t,n)=><option key={t.taskCode+':'+n} value={t.taskCode} disabled={plan.tasks.filter(v=>v.taskCode===t.taskCode).length!==1}>{t.taskCode} · {t.title}</option>)}</select></label></>:null}

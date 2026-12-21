@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 // 소스 색 코드 기준 대비다. 실제 렌더링 대비(opacity·글꼴·겹침)는 브라우저 검수로 별도 확인한다.
-const css = (name: string) => readFileSync(new URL('../../../apps/web/src/styles/' + name, import.meta.url), 'utf8');
+const css = (name: string) => readFileSync(new URL('../../../apps/web/src/styles/' + name, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const rules = [...(css('tokens.css') + '\n' + css('app.css')).matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
   selectors: selector!.split(',').map(s => s.trim()),
   declarations: new Map(body!.split(';').map(d => d.split(':')).filter(p => p.length >= 2).map(([k, ...v]) => [k!.trim(), v.join(':').trim()])),
@@ -30,15 +30,15 @@ function ratio(a: string, b: string) {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-const surfaces = { bg: color('var(--bg)'), panel: color('var(--panel)'), sidebar: color('var(--sidebar)') };
+const surfaces = Object.fromEntries(['--color-bg', '--color-bg-soft', '--color-surface', '--color-surface-alt'].map(name => [name, color(`var(${name})`)]));
 const text = color(declaration(':root', 'color'));
 
 test('본문·보조·링크·경고 글자와 버튼 글자는 4.5:1 이상이다', () => {
-  const foregrounds = { text, muted: color('var(--muted)'), link: color(declaration('a', 'color')), warn: color('var(--warn)') };
+  const foregrounds = { text, muted: color('var(--color-text-muted)'), link: color(declaration('a', 'color')), accent: color('var(--color-accent)'), success: color('var(--color-success)'), warning: color('var(--color-warning)'), danger: color('var(--color-danger)') };
   for (const [fg, fgColor] of Object.entries(foregrounds))
     for (const [bg, bgColor] of Object.entries(surfaces))
       assert(ratio(fgColor, bgColor) >= 4.5, `${fg} ${fgColor} / ${bg} ${bgColor} = ${ratio(fgColor, bgColor).toFixed(2)}`);
-  const buttons = { button: color(declaration('button', 'background')), hover: color(declaration('button:hover', 'background')), primary: color(declaration('.primary', 'background')) };
+  const buttons = { button: color(declaration('button', 'background')), hover: color(declaration('button:hover', 'background')), primary: color(declaration('.primary', 'background')), 'primary hover': color(declaration('.primary:hover', 'background')) };
   for (const [name, background] of Object.entries(buttons))
     assert(ratio(text, background) >= 4.5, `버튼 글자 / ${name} ${background} = ${ratio(text, background).toFixed(2)}`);
 });
@@ -46,7 +46,8 @@ test('본문·보조·링크·경고 글자와 버튼 글자는 4.5:1 이상이�
 test('버튼·도움말 경계와 초점 표시는 배경에 대해 3:1 이상이다', () => {
   const boundaries = {
     'button border': lineColor(declaration('button', 'border')),
-    '.help summary border': lineColor(declaration('.help summary', 'border')),
+    '도움말 ⓘ 아이콘': color(declaration('.help-tip .help-tip-trigger', 'color')),
+    '풍선 도움말 border': lineColor(declaration('.help-tip-bubble', 'border')),
     'button focus': lineColor(declaration('button:focus-visible', 'outline')),
     'summary focus': lineColor(declaration('summary:focus-visible', 'outline')),
   };

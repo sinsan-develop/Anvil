@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {readProjectSetupCopy,readSetupCopyRefs,type SetupCopyRef,type SetupCopyRead,type CommonSetupSession} from './common-setup-api.ts';
@@ -9,7 +10,7 @@ export function ProjectSetupCopies({client,session,projectId,initialRefs,disable
  let fromReceipt:SetupCopyRef[]|undefined;try{if(initialRefs!==undefined)fromReceipt=readSetupCopyRefs(initialRefs);}catch{return <p role="alert">사본 참조 응답이 유효하지 않습니다. 원 생성 결과는 보존합니다.</p>;}
  const visible=refs?.scope===scope.current?refs.value:fromReceipt,copy=body?.scope===scope.current&&!disabled?body.value:null;
  async function run(action:(active:()=>boolean,captured:object)=>Promise<void>){if(disabled||pending)return;const captured=scope.current,attempt=++generation.current,active=()=>mounted.current&&scope.current===captured&&generation.current===attempt;setPending(true);setError(null);try{await action(active,captured);}catch(cause){if(active()){const e=cause instanceof ApiError?cause:new ApiError('RESPONSE_INVALID');setError(e.code);setBody(null);if(e.status===401)onAuthenticationLost();}}finally{if(active())setPending(false);}}
- return <section aria-label="프로젝트 설정 사본"><h3>프로젝트 도구·환경 사본</h3><p className="meta">UNBOUND · 실행 권한 없음. 조회 권한 준비 여부와 프로젝트 생성 성공은 별개입니다.</p>
+ return <section aria-label="프로젝트 설정 사본"><div className="title-row"><h3>프로젝트 도구·환경 사본</h3><Help>UNBOUND · 실행 권한 없음. 조회 권한 준비 여부와 프로젝트 생성 성공은 별개입니다.</Help></div>
  <button type="button" disabled={disabled||pending} onClick={()=>void run(async(active,captured)=>{const value=await readProjectSetupRefs(client,projectId,active);if(active()){setRefs({scope:captured,value});setBody(null);}})}>저장된 사본 참조 조회</button>
  {!disabled&&visible?.length?<ul>{visible.map(ref=><li key={ref.id}>{ref.slot} · {ref.id} · v1 · SHA256 {ref.contentHash}<button type="button" disabled={pending} onClick={()=>void run(async(active,captured)=>{const value=await readProjectSetupCopy(client,projectId,ref,active);if(active())setBody({scope:captured,value});})}>사본 원문 조회 · {ref.slot}</button></li>)}</ul>:!disabled&&refs?.scope===scope.current?<p>이 프로젝트에 선택한 설정 사본이 없습니다.</p>:null}
  {pending?<p role="status">보호된 프로젝트 설정을 확인하고 있습니다.</p>:null}{error?<p role="alert">{error} · 조회 준비가 필요합니다. 저장된 사본 참조와 생성 결과는 보존합니다.</p>:null}

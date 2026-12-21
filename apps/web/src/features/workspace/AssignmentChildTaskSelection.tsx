@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useRef, useState } from 'react';
 import { ApiClient } from '../../api/client.ts';
 import type { DocumentSession } from '../design-trace/editor-api.ts';
@@ -20,8 +21,7 @@ export function AssignmentChildTaskSelection({ client, buffer, session, locked, 
     const value = await readWorkPlan(client, projectId, ref);
     if (alive.current) { setSource({ projectId, plan: value }); setTaskCode(buffer.input.definition.taskRef.taskCode); }
   }
-  return <section aria-label="하위 초안 계획 업무 선택"><h5>하위 초안의 고정 계획 업무</h5>
-    <p>부모와 같은 계획의 업무를 선택합니다. 업무 코드만 바꾸며 작성한 목적·목표·산출물과 부모 범위는 그대로입니다. 계획 원문의 현재 확정·권한은 저장 시 서버가 다시 확인합니다.</p>
+  return <section aria-label="하위 초안 계획 업무 선택"><div className="title-row"><h5>하위 초안의 고정 계획 업무</h5><Help><span>부모와 같은 계획의 업무를 선택합니다.</span><span>업무 코드만 바꾸며 작성한 목적·목표·산출물과 부모 범위는 그대로입니다.</span><span>계획 원문의 현재 확정·권한은 저장 시 서버가 다시 확인합니다.</span></Help></div>
     <button type="button" disabled={locked || buffer.uncertain} onClick={() => run(load)}>하위 초안의 고정 계획 조회</button>
     {source ? <>
       <label>하위 초안의 계획 업무<select aria-label="하위 초안의 계획 업무" disabled={locked || buffer.uncertain} value={taskCode} onChange={event => setTaskCode(event.target.value)}>

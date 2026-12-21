@@ -9,8 +9,8 @@ async function installWorkspaceBundle(page:Page){
  const files=new Map<string,{body:Buffer;contentType:string}>();
  files.set('/',{body:await readFile(root+'/index.html'),contentType:'text/html'});
  for(const name of await readdir(root+'/assets')){
-  if(!/^index-[A-Za-z0-9_-]+\.(js|css)$/.test(name))throw Error('UI11_NOTIFICATION_POLICY_QA_ASSET_UNEXPECTED');
-  files.set('/assets/'+name,{body:await readFile(root+'/assets/'+name),contentType:name.endsWith('.js')?'text/javascript':'text/css'});
+  if(!/^(?:index-[A-Za-z0-9_-]+\.(?:js|css)|PretendardVariable-[A-Za-z0-9_-]+\.woff2)$/.test(name))throw Error('UI11_NOTIFICATION_POLICY_QA_ASSET_UNEXPECTED');
+  files.set('/assets/'+name,{body:await readFile(root+'/assets/'+name),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.woff2')?'font/woff2':'text/css'});
  }
  await page.route(/^https:\/\/localhost:3830\/(?:$|assets\/)/,route=>{
   const url=new URL(route.request().url()),file=files.get(url.pathname);

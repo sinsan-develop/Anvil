@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useLayoutEffect,useMemo,useRef,useState,type MouseEvent} from 'react';
 import {documentVersionHref} from '../../shell/routes.ts';
 import {ApiClient,ApiError} from '../../api/client.ts';
@@ -44,7 +45,7 @@ export function StoredChangeComparison({client,projectId,change,isCurrent,onAuth
   if(!current()||request.current!==shown?.ticket)return;
   request.current=null;setRead(null);
  }
- return <section aria-label="보관 변경 전후 비교"><h3>변경 전후 원문·diff</h3><p className="meta">저장된 요청의 정확 제안·기준 버전만 읽습니다. 현재 최신 설계/적용 상태는 미확인이며, 이 조회는 제안 선택·승인·확정·기준 적용을 하지 않습니다.</p>
+ return <section aria-label="보관 변경 전후 비교"><div className="title-row"><h3>변경 전후 원문·diff</h3><Help><span>저장된 요청의 정확 제안·기준 버전만 읽습니다.</span><span>현재 최신 설계/적용 상태는 미확인이며, 이 조회는 제안 선택·승인·확정·기준 적용을 하지 않습니다.</span></Help></div>
   <button disabled={busy} onClick={()=>void load()}>보관 변경 전후 원문·diff 조회</button>
   {busy?<p role="status">보관 변경 원문·diff 확인 중</p>:null}{error?<p role="alert">{error.code} · 앞선 전후 원문은 숨겼습니다.</p>:null}
   {value?<><p className="meta">설계 {value.proposal.baseRef.id} · v{value.proposal.baseRef.version} · {value.proposal.baseRef.contentHash}<br/>수정 제안 {value.proposal.id} · 작성자 {value.proposal.proposedBy} · {value.proposal.createdAt}</p><p>제안 이유: {value.proposal.reason}</p>

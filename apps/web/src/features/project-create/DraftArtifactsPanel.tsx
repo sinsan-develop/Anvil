@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { readProjectDraft, type DraftEditorState } from './api.ts';
@@ -81,7 +82,7 @@ export function DraftArtifactsPanel({ protectedRecords, onMetadata, client, sess
     onChange(previous => previous.draftId !== buffer.draftId || previous.upload || previous.pendingAction || previous.pendingCommand ? previous : { ...previous, dirty: true, input: { ...previous.input, artifactRefs: selected ? [...previous.input.artifactRefs.filter(r => r.artifactId !== record.ref.artifactId), record.ref] : previous.input.artifactRefs.filter(r => r.artifactId !== record.ref.artifactId) } });
   }
   const visibleRaw = raw?.key === binding && raw.client === client && metadataAllowed ? raw : null;
-  return <section aria-label="초안 원문 자료"><h3>원문 자료</h3>
+  return <section aria-label="초안 원문 자료"><div className="title-row"><h3>원문 자료</h3><Help>업로드와 첨부 선택·중간 저장·프로젝트 생성은 각각 별도 동작입니다.</Help></div>
     {!buffer.draftId ? <p>먼저 중간 저장으로 초안 ID를 만든 뒤 원문을 보관하세요.</p> : <p>보관 대상: 초안 {buffer.draftId} · 저장 버전 {buffer.version}</p>}
     {!metadataAllowed && buffer.draftId && own ? <p>현재 보호 자료 목록을 확인하기 전에는 이전 원문 참조와 명령 결과를 표시하지 않습니다.</p> : null}
     {buffer.draftId && own ? <button type="button" disabled={disabled} onClick={() => { void refreshMetadata(); }}>보호 자료 목록 다시 조회</button> : null}
@@ -91,7 +92,6 @@ export function DraftArtifactsPanel({ protectedRecords, onMetadata, client, sess
       {pending.uncertain ? <p role="alert">결과 미확인입니다. 원 바이트와 명령을 유지하며 자동 재전송하지 않습니다.</p> : null}
       {!pending.attempted || error && !pending.uncertain ? <button type="button" disabled={disabled} onClick={() => { if (confirm('이 탭의 업로드 입력만 분리할까요? 서버 자료와 명령 이력은 삭제하지 않습니다.')) onChange(previous => previous.upload?.command.commandId === pending.command.commandId ? { ...previous, upload: null, uploadHistory: [...(previous.uploadHistory ?? []), pending] } : previous); }}>이 업로드 입력 분리</button> : null}
     </section> : null}
-    <p>업로드와 첨부 선택·중간 저장·프로젝트 생성은 각각 별도 동작입니다.</p>
     {records.length ? <ul>{records.map(record => <li key={record.commandId}>
       <label><input type="checkbox" checked={buffer.input.artifactRefs.some(r => r.artifactId === record.ref.artifactId)} disabled={writesBlocked || !!pending || record.state !== 'FINALIZED' || record.artifactState !== 'READY' || !!record.projectId} onChange={e => choose(record, e.target.checked)} />초안에 첨부할 자료 선택</label>
       <p>{record.ref.artifactId} · {record.ref.bytes} bytes · {record.ref.mediaType} · SHA256 {record.ref.contentHash}</p><p>{record.artifactState === 'QUARANTINED' ? '격리 보관 · 읽기/첨부 불가' : record.state === 'FINALIZED' ? '원문 보관 완료' : `${record.state} · 복구 확인 필요`}</p>

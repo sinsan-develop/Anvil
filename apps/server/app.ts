@@ -90,7 +90,7 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('cache-control', 'no-store');
     reply.header('x-content-type-options', 'nosniff');
-    reply.header('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    reply.header('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     return payload;
   });
   if(normalPages)registerNormalCommandPages(app,normalPages);
@@ -129,10 +129,10 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
     app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(await readFile(new URL('index.html', webRoot))));
     app.get<{ Params: { name: string } }>('/assets/:name', async (request, reply) => {
       const { name } = request.params;
-      if (!/^[a-zA-Z0-9_-]+\.(js|css)$/.test(name)) return reply.callNotFound();
+      if (!/^[a-zA-Z0-9_-]+\.(js|css|woff2)$/.test(name)) return reply.callNotFound();
       try {
         const body = await readFile(new URL('assets/' + name, webRoot));
-        return reply.type(name.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8').send(body);
+        return reply.type(name.endsWith('.js') ? 'text/javascript; charset=utf-8' : name.endsWith('.css') ? 'text/css; charset=utf-8' : 'font/woff2').send(body);
       } catch { return reply.callNotFound(); }
     });
   }

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {ApiError,type ApiClient} from '../api/client.ts';
 import {readProjectAccessSummary,type ProjectAccessSummaryView} from '../features/projects/project-access-summary.ts';
+import { Help } from './Help.ts';
 import { routeHref, screenTitles, type Route, type Screen } from './routes.ts';
 
 const projectScreens: Screen[] = ['workspace', 'methodologies', 'session', 'documents', 'knowledge', 'approvals', 'changes', 'transfers', 'connections', 'control', 'mobile'];
@@ -61,7 +62,7 @@ function ProjectShellAccess({projectId,client,session,onAuthenticationLost}:Proj
     }
   }
 
-  return <div aria-label="프로젝트 접근 상태">
+  return <div className="access-state" aria-label="프로젝트 접근 상태">
     <button type="button" disabled={shown?.kind==='loading'} onClick={()=>{void checkAccess();}}>프로젝트 접근 상태 확인</button>
     <div role="status" aria-live="polite">
       {!shown?<span className="badge">제어권 미확인 · 실행 불가</span>:null}
@@ -69,7 +70,7 @@ function ProjectShellAccess({projectId,client,session,onAuthenticationLost}:Proj
       {shown?.kind==='error'?<span>{shown.message}</span>:null}
       {shown?.kind==='ready'?<div>
         <span>{participationLabels[shown.value.participation]} · {controlLabels[shown.value.control]}</span>
-        <small>브라우저 수신 시각 <time dateTime={shown.value.receivedAt}>{new Date(shown.value.receivedAt).toLocaleString('ko-KR')}</time> · 명령 권한은 별도로 확인합니다.</small>
+        {' '}<Help label="접근 상태 설명">브라우저 수신 시각 <time dateTime={shown.value.receivedAt}>{new Date(shown.value.receivedAt).toLocaleString('ko-KR')}</time> · 명령 권한은 별도로 확인합니다.</Help>
       </div>:null}
     </div>
   </div>;
@@ -116,8 +117,8 @@ export function AppShell({ route, displayName, onLogout, endingSession, projectA
       </nav>
     </aside>
     <div className="main-frame">
-      <header className="topbar"><span>{screenTitles[route.screen]}</span><div className="identity"><span>{displayName ?? '접근 확인 전'}</span>{route.projectId&&projectAccess?<ProjectShellAccess projectId={route.projectId} {...projectAccess}/>:<span className="badge">제어권 미확인 · 실행 불가</span>}{onLogout ? <button onClick={onLogout} disabled={endingSession}>로그아웃</button> : null}</div></header>
-      <main ref={mainRef} id="main-content" className={route.screen==='mobile'?'mobile-content':undefined} tabIndex={-1}><div className="page-heading"><div><p className="eyebrow">개발 절차와 작업 공간</p><h1>{screenTitles[route.screen]}</h1></div><details className="help"><summary aria-label="화면 도움말">i</summary><p>Anvil이 프로젝트와 기준·지식을 보관하고 기존 코딩 Agent에 작업을 맡깁니다. 화면 이동은 실행을 시작하지 않습니다.</p></details></div>{children}</main>
+      <header className="topbar"><span className="context">{route.projectId ? '프로젝트 작업 공간' : '개인 공간'}</span><div className="identity"><span>{displayName ?? '접근 확인 전'}</span>{route.projectId&&projectAccess?<ProjectShellAccess projectId={route.projectId} {...projectAccess}/>:<span className="badge">제어권 미확인 · 실행 불가</span>}{onLogout ? <button onClick={onLogout} disabled={endingSession}>로그아웃</button> : null}</div></header>
+      <main ref={mainRef} id="main-content" className={route.screen==='mobile'?'mobile-content':undefined} tabIndex={-1}><div className="page-heading"><h1>{screenTitles[route.screen]}</h1><Help label="화면 도움말">Anvil이 프로젝트와 기준·지식을 보관하고 기존 코딩 Agent에 작업을 맡깁니다. 화면 이동은 실행을 시작하지 않습니다.</Help></div><div className="page-body">{children}</div></main>
     </div>
   </div>;
 }

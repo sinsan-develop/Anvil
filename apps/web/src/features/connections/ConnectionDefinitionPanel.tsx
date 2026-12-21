@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentSession} from '../design-trace/editor-api.ts';
@@ -35,8 +36,8 @@ export function ConnectionDefinitionPanel({onTransferTarget,onHumanReport,client
  function edit(field:string,value:any){if(!b||locked)return;setShown(null);try{replace(b,field==='reason'?editDefinition(b,{reason:value}):editDefinition(b,{definition:{...b.definition,[field]:value}}));}catch(e){setError({owner:scope,value:e instanceof ApiError?e.code:'CONNECTION_DEFINITION_INPUT_INVALID'});}}
  function jsonField(field:string,raw:string){const values={...(jsonState?.values??{}),[field]:raw};try{const value=JSON.parse(raw);setJsonDraft({owner:scope,values,invalid:(jsonState?.invalid??[]).filter(k=>k!==field)});edit(field,value);}catch{setJsonDraft({owner:scope,values,invalid:[...new Set([...(jsonState?.invalid??[]),field])]});setShown(null);}}
  async function save(){if(!b)return;await run(async check=>{let work=markDefinitionUnknown(b);replace(b,work);let applied=false;try{const stored=await sendDefinition(client,session,work,check);if(!check())return;replace(work,stored);work=stored;applied=true;const value=await readDefinition(client,projectId,stored.pending!.receipt.data.ref,check);if(check())setShown({owner:scope,view:value});}catch(e){if(!check())return;const next=failDefinition(work,e,applied);replace(work,next);throw e;}});}
- return <section aria-label="연결 정의 설정"><h3>연결 정의 설정</h3><p>명시 설정 저장만 지원합니다. NOT_READY · 실제 연결·계정·능력 미검증 · 실행 허가 false</p>
- {!b?<>{buffer?<p>원래 연결 문맥의 원명령을 보존했습니다. 해당 문맥에서 재확인하세요.</p>:<button type="button" onClick={()=>replace(null,newDefinition(client,session,projectId))}>새 연결 정의 작성</button>}</>:<>
+ return <section aria-label="연결 정의 설정"><div className="title-row"><h3>연결 정의 설정</h3><Help><span>명시 설정 저장만 지원합니다.</span><span>NOT_READY · 실제 연결·계정·능력 미검증 · 실행 허가 false</span></Help></div>
+ {!b?<>{buffer?<p>원래 연결 문맥의 원명령을 보존했습니다. <Help>해당 문맥에서 재확인하세요.</Help></p>:<button type="button" onClick={()=>replace(null,newDefinition(client,session,projectId))}>새 연결 정의 작성</button>}</>:<>
  <fieldset disabled={locked||busy}><legend>별도 설정 원형</legend>{(['label','toolProduct','toolVersion','adapterKind'] as const).map(k=><label key={k}>{k}<input aria-label={'연결 정의 '+k} value={b.definition[k]} onChange={e=>edit(k,e.target.value)}/></label>)}
  <label>설정 이유<textarea aria-label="연결 정의 이유" value={b.reason} onChange={e=>edit('reason',e.target.value)}/></label>
  <label>모델 옵션 JSON<textarea aria-label="연결 정의 모델 옵션" value={jsonState?.values.modelOptions??JSON.stringify(b.definition.modelOptions)} onChange={e=>jsonField('modelOptions',e.target.value)}/></label>

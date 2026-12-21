@@ -1,3 +1,5 @@
+import { Help } from '../../shell/Help.ts';
+import { PaneTabs } from '../../shell/PaneTabs.tsx';
 import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { FormsCatalog } from '../methodologies/FormsCatalog.tsx';
@@ -64,7 +66,9 @@ export function MethodologyEditorPage({ client, session, buffer, onChange, formB
   const node = version?.graph.nodes.find(item => item.nodeId === nodeId);
   const formAccess = version && node && !pending && !error ? { client, onAuthenticationLost, contextKey: JSON.stringify([session.user.id, session.clientId, version.ref, node.nodeId]) } : undefined;
   return <>
-    <section aria-label="방법론 원본 조회"><h2>절차·문서·검수 기준</h2>
+    <section className="tab-page" aria-label="방법론 원본 조회"><div className="title-row"><h2>절차·문서·검수 기준</h2><Help><span>내 공통 방법론의 공간형·단계/문서/조건 편집과 내용 검토·별도 확정을 연결했습니다.</span><span>프로젝트 적용·실제 Agent·환경·한도 연결은 아직 미완료입니다.</span><span>화면 조회나 확정으로 Agent를 시작하지 않습니다.</span></Help></div>
+      <PaneTabs label="방법론 작업" tabs={[
+      {id:'browse',label:'조회',content:<div className={version ? 'split-view' : undefined}><div>
       <form className="definition-editor" onSubmit={event => { event.preventDefault(); setFilters(filterInput); resetList(); }}><label htmlFor={filterId + '-name'}>방법론 이름 검색</label><input id={filterId + '-name'} maxLength={200} value={filterInput.name} onChange={event => setFilterInput(previous => ({ ...previous, name: event.target.value }))} />
         <label htmlFor={filterId + '-scope'}>방법론 범위</label><select id={filterId + '-scope'} value={filterInput.scope} onChange={event => setFilterInput(previous => ({ ...previous, scope: event.target.value }))}><option value="">전체 허가 범위</option><option value="SYSTEM">시스템 기본본</option><option value="USER_COMMON">내 공통본</option></select>
         <label htmlFor={filterId + '-status'}>방법론 확정 상태</label><select id={filterId + '-status'} value={filterInput.status} onChange={event => setFilterInput(previous => ({ ...previous, status: event.target.value }))}><option value="">전체 상태</option><option value="DRAFT">초안·미확정</option><option value="CONFIRMED">확정</option></select><button disabled={pending} type="submit">방법론 검색 적용</button></form>
@@ -76,6 +80,7 @@ export function MethodologyEditorPage({ client, session, buffer, onChange, formB
       {pending ? <p role="status">방법론을 조회하고 있습니다.</p> : null}
       {error ? <p role="alert">{error.message}{version ? ' 앞선 그래프는 오래된 자료입니다.' : ''}</p> : null}
       {page && !page.items.length ? <p>조회 가능한 방법론이 없습니다.</p> : null}
+      </div>
       {version ? <section className="status-card" aria-label="선택 방법론 원본"><h3>{version.systemCode ?? '사용자 정의'} {version.name}</h3>
         <p className="meta">버전 {version.ref.version} · {version.ref.contentHash}</p>
         <p>실제 Agent·환경·한도 연결 전 · 실행 불가</p><p>{version.confirmation ? '이 버전의 사람 확정 이력 있음 · 프로젝트 적용은 별도' : 'Anvil 안의 사람 확정 이력 없음'}</p>
@@ -89,11 +94,18 @@ export function MethodologyEditorPage({ client, session, buffer, onChange, formB
         </section> : null}
         <details><summary>구조 검사 결과 · 실제 실행 검증 아님</summary><StoredMethodValidation graph={version.graph} validation={version.validation} onSelect={setNodeId} /></details>
       </section> : null}
+      </div>},
+      {id:'edit',label:'작성·개정',content:
       <CommonMethodEditor copySelection={historicalCopy?{source:historicalCopy.source,current:historicalCurrent,clear:()=>setHistoricalCopy(null)}:undefined} client={client} session={session} source={!pending && !error ? version : null} buffer={buffer} onChange={onChange} onAuthenticationLost={onAuthenticationLost} onSaved={resetList} />
+      },
+      {id:'review',label:'비교·검토',content:<>
+      {!version ? <p>조회에서 방법론을 선택하세요.</p> : null}
       {version && selected && !pending && !error ? <CommonMethodVersionComparison key={`${session.user.id}:${session.clientId}:${version.ref.id}:${version.ref.version}:${version.ref.contentHash}`} client={client} selected={selected} base={version} copyAccess={{context,current:contextCurrent,disabled:copyLocked,onSelect:selectHistorical,onInvalidate:()=>setHistoricalCopy(null)}} onAuthenticationLost={onAuthenticationLost} /> : null}
       {version && !pending && !error ? <MethodReviewPanel client={client} session={session} source={version} buffer={buffer} onChange={onChange} onVerified={setVersion} onAuthenticationLost={onAuthenticationLost} /> : null}
-      <p className="meta">내 공통 방법론의 공간형·단계/문서/조건 편집과 내용 검토·별도 확정을 연결했습니다. 프로젝트 적용·실제 Agent·환경·한도 연결은 아직 미완료입니다. 화면 조회나 확정으로 Agent를 시작하지 않습니다.</p>
-    </section>
+      </>},
+      {id:'forms',label:'공식 양식',content:
     <FormsCatalog client={client} session={session} buffer={formBuffer} onChange={onFormChange} onAuthenticationLost={onAuthenticationLost} />
+      }]}/>
+    </section>
   </>;
 }

@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentSession} from '../design-trace/editor-api.ts';
@@ -40,7 +41,7 @@ export function ProjectWaitingQueuePreview({client,projectId,name,session,disabl
    <p className="meta">이번 응답 {view.items.length}건 · WAITING_ONLY · 서버 관측 <time dateTime={view.observedAt}>{new Date(view.observedAt).toLocaleString('ko-KR')}</time></p>
    {!view.items.length?<p>이번 응답에 저장된 단계 시작 대기 요청이 없습니다.</p>:null}
    <ul>{view.items.map(item=><li key={item.requestRef.id}><dl><dt>서버 순번</dt><dd>{item.sequence}</dd><dt>요청 참조</dt><dd>{item.requestRef.id} · v{item.requestRef.version} · {item.requestRef.contentHash}</dd><dt>저장된 사유</dt><dd>{item.reasonCodes.map(reason=><span key={reason}>{reasons[reason]} · {reason}<br/></span>)}</dd></dl></li>)}</ul>
-   <p className="meta">저장된 대기 요청만 표시합니다. 취소 이력·현재 실행 단계·실제 담당·다음 행동은 확인하지 않았습니다. 예약·실행 허가·전달 수행을 뜻하지 않습니다.</p>
+   <p className="meta">취소 이력·현재 실행 단계·실제 담당·다음 행동은 확인하지 않았습니다. <Help>저장된 대기 요청만 표시합니다. 예약·실행 허가·전달 수행을 뜻하지 않습니다.</Help></p>
   </>:null}
  </section>;
 }

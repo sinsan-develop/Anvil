@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useRef, useState } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import type { DocumentSession } from '../design-trace/editor-api.ts';
@@ -46,7 +47,7 @@ export function AssignmentSourceSelection({client,buffer,session,locked,update,r
       </li>)}</ul>:<p>선택할 수 있는 정상 관측 파일이 없습니다.</p>}
       <button type="button" disabled={locked||!Object.keys(selected).length} onClick={()=>run(async()=>apply())}>선택 파일을 임무 초안에 반영</button>
     </>:null}
-    {buffer.input.definition.allowedScopes.length?<pre aria-label="선택한 임무 소스 범위">{JSON.stringify(buffer.input.definition.allowedScopes,null,2)}</pre>:<p>범위 미선택 · 빈 범위를 임의 허가로 바꾸지 않습니다.</p>}
+    {buffer.input.definition.allowedScopes.length?<pre aria-label="선택한 임무 소스 범위">{JSON.stringify(buffer.input.definition.allowedScopes,null,2)}</pre>:<p>범위 미선택 <Help>빈 범위를 임의 허가로 바꾸지 않습니다.</Help></p>}
     <AssignmentScopeReduction buffer={buffer} session={session} locked={locked} update={update} run={run}/>
   </section>;
 }
