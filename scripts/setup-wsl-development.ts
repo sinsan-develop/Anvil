@@ -53,7 +53,7 @@ COMMIT;`);
 }
 
 /** 순서표 이후에 확인된 결함 보완. 순서표는 고정 기준선이라 바꾸지 않고 여기서 이어 적용한다. */
-const followUps = ['0115_understanding_complete_alias_fix', '0116_storage_complete_alias_fix'];
+const followUps = ['0115_understanding_complete_alias_fix', '0116_storage_complete_alias_fix', '0117_policy_and_source_link_alias_fix'];
 
 /** 순서표의 정식(.sql) 구간을 적용한다. 미승격(.sql.pending)은 includePending일 때만 이어서 적용한다. */
 async function applySchema(includePending: boolean) {
