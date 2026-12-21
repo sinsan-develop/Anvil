@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {lstat,mkdir,readdir,realpath,readFile,writeFile,unlink,rmdir} from 'node:fs/promises';
@@ -13,7 +14,7 @@ import {SyntheticPrimaryFileStartStore} from '../../../apps/connector/runtime/pr
 import {SyntheticPrimaryStartTransport} from '../../../apps/connector/adapters/primary/start-transport.ts';
 import {Codex0161Codec} from '../../../apps/connector/adapters/primary/codec.ts';
 const root='D:\\tmp\\anvil-v3-stage-b\\start-options-chain-01',hash=(v:unknown)=>contentHash(canonicalJson(v)),frame=(v:unknown)=>Buffer.from(canonicalJson(v)+'\n'),at=Date.parse('2026-10-20T00:00:00.000Z');
-test('실제inbox/두원장재열기→정확START옵션codec·permit1/wire1·부분/변조/만료전접근0',async()=>{
+windowsTest('실제inbox/두원장재열기→정확START옵션codec·permit1/wire1·부분/변조/만료전접근0',async()=>{
  assert.equal(process.platform,'win32');await assert.rejects(lstat(root),(e:NodeJS.ErrnoException)=>e.code==='ENOENT');assert.equal((await realpath('D:\\tmp\\anvil-v3-stage-b')).toUpperCase(),'D:\\TMP\\ANVIL-V3-STAGE-B');await mkdir(root,{mode:0o700});const identity=await lstat(root),names=['inbox','receiver','primary'];
  try{
   for(const name of names)await mkdir(join(root,name),{mode:0o700});

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {windowsTest} from '../../support/windows-test.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -17,21 +18,21 @@ $out=@();foreach($value in $values){$out+=Read-Ix01IdentityPathSyntax $value};Co
  const r=spawnSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command','$s=[Console]::In.ReadToEnd(); & ([scriptblock]::Create($s))'],{input:script,encoding:'utf8',timeout:20000,maxBuffer:65536,windowsHide:true});
  assert.equal(r.error,undefined);assert.equal(r.status,0,`RAM PowerShell exit ${r.status}`);return JSON.parse(r.stdout.trim());
 }
-test('IX01 IdentityFile syntax: 정적 Windows drive·인용 공백·tilde 원문 반환0',()=>{
+windowsTest('IX01 IdentityFile syntax: 정적 Windows drive·인용 공백·tilde 원문 반환0',()=>{
  const inputs=[String.raw`C:\Users\PRIVATE\id`, 'D:/PRIVATE/id','"C:/PRIVATE USER/id"',String.raw`"C:\PRIVATE USER\id"`,'~/.ssh/PRIVATE','"~/.ssh/PRIVATE KEY"','"C:/한글/키 이름"'];
  const rows=ram(inputs);
  rows.forEach((r:any,i:number)=>{assert.equal(r.status,'CLASSIFIED');assert.equal(r.kind,i===4||i===5?'TILDE_PATH':'WINDOWS_DRIVE_PATH');assert.equal(r.reference,'LITERAL');assert.equal(r.readiness,'UNCONFIRMED');assert.deepEqual(Object.keys(r).sort(),['kind','quoted','readiness','reference','schemaVersion','status'].sort());});
  assert.deepEqual(rows.map((r:any)=>r.quoted),[false,false,true,true,false,true,true]);
  assert(!JSON.stringify(rows).includes('PRIVATE'));assert(!JSON.stringify(rows).includes('한글'));assert(!JSON.stringify(rows).includes('C:'));
 });
-test('IX01 IdentityFile syntax: token/env·UNC·상대·drive 상대·named home 분리, 확장0',()=>{
+windowsTest('IX01 IdentityFile syntax: token/env·UNC·상대·drive 상대·named home 분리, 확장0',()=>{
  const rows=ram(['~/.ssh/%h','C:/${HOME}/id','~/${NAME}/%Z','C:/%%/id',String.raw`\\server\share\id`,'//server/share/id','id_key','C:id_key','/id_key','~other/.ssh/id','none','C:/a/../id']);
  assert.deepEqual(rows.map((r:any)=>r.kind),['TILDE_PATH','WINDOWS_DRIVE_PATH','TILDE_PATH','WINDOWS_DRIVE_PATH','UNC_PATH','UNC_PATH','RELATIVE_PATH','DRIVE_RELATIVE_PATH','ROOTED_PATH','NAMED_TILDE_PATH','NONE_LITERAL','DOT_SEGMENT_PATH']);
  assert.deepEqual(rows.slice(0,4).map((r:any)=>r.reference),['TOKEN_SYNTAX','ENVIRONMENT_SYNTAX','MIXED_SYNTAX','TOKEN_SYNTAX']);
  for(const r of rows){assert.equal(r.status,'CLASSIFIED');assert.equal(r.readiness,'UNCONFIRMED');}
  assert(!JSON.stringify(rows).includes('server'));assert(!JSON.stringify(rows).includes('HOME'));
 });
-test('IX01 IdentityFile syntax: 불명 인용/escape·동적 형상·control·상한·장치 경로 거절',()=>{
+windowsTest('IX01 IdentityFile syntax: 불명 인용/escape·동적 형상·control·상한·장치 경로 거절',()=>{
  const cases:[unknown,string][]=[
   [null,'INPUT_UNCONFIRMED'],[42,'INPUT_UNCONFIRMED'],['','INPUT_UNCONFIRMED'],['x'.repeat(16385),'INPUT_UNCONFIRMED'],['가'.repeat(5462),'INPUT_UNCONFIRMED'],
   ['"C:/PRIVATE','QUOTING_UNCONFIRMED'],["'C:/PRIVATE KEY'",'QUOTING_UNCONFIRMED'],['C:/PRIVATE KEY','QUOTING_UNCONFIRMED'],

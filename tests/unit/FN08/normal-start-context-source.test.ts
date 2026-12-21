@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { journey } from './normal-request-challenge-fixture.ts';
@@ -59,7 +60,7 @@ test('실제 reader와 resolve 구현 고정: 가짜 reader·옵션·메서드 �
  } finally {await h.app.close();}
 });
 
-async function ready(check:()=>boolean) { for(let n=0;n<100&&!check();n++)await tick();assert.equal(check(),true); }
+async function ready(check:()=>boolean) { for(const within=waitLimit();!check()&&within();)await tick();assert.equal(check(),true); }
 
 test('grant/hash/실행/세대/등록묶음/bytes/기한 변조는 원문 읽기 전에 거절한다',async(t)=>{
  const h=await journey();

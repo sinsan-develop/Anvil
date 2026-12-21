@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -50,7 +51,7 @@ async function fixture(){
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(name:string)=>{const b=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);assert(b,name);return b;};
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let i=0;i<100&&!check();i++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(name:string)=>{const b=button(name);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0}));await settle();};
  const input=async(name:string,value:any)=>{const n=nodes().find(n=>n.getAttribute('aria-label')===name);assert(n,name);const props=(n as any)[Object.keys(n).find(k=>k.startsWith('__reactProps'))!];await ui.React.act(async()=>props.onChange({target:{value,checked:value}}));await settle();};
  await ui.React.act(async()=>render());

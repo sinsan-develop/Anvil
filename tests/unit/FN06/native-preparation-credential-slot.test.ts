@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {NativePreparationClient} from '../../../apps/connector/runtime/native-preparation-client.ts';
@@ -18,7 +19,7 @@ function connected(autoAccept=true){const f=fixture();const calls:{origin:string
 test('실제 NativeClient→slot accept→기존 HTTPS→원 journal/fakefactory1이며 ACK·평문API가 없다',async()=>{const f=connected();try{assert.equal(f.state.requests,0);assert.equal(f.state.reads,0);assert.equal(f.state.signs,0);const channel=f.slot.getChannel();assert.equal(channel,f.slot.getChannel());assert.equal((await f.client!.run(f.authority,id(30))).state,'CREATED_OBSERVED');assert.equal(f.nativeCalls.filter(x=>x==='factory').length,1);assert.equal(f.records().length,2);assert.equal(f.calls.filter(x=>x.path.endsWith('/consume')).length,1);for(const c of f.calls)assert.equal(c.headers.authorization,'Bearer '+'Z'.repeat(43));assert.equal(f.slot.accept(f.metadata,Buffer.from('Z'.repeat(43))),undefined);assert.equal(f.slot.getChannel(),channel);assert(!JSON.stringify(f.slot).includes('Z'.repeat(43)));assert.equal((f.slot as any).plaintextRead,undefined);assert.equal((f.slot as any).ackRef,undefined);}finally{f.slot.dispose();assert.equal(f.timers.size,0);}});
 
 const settle=()=>new Promise<void>(r=>setImmediate(r));
-async function entered(predicate:()=>boolean){for(let n=0;n<100&&!predicate();n++)await settle();assert(predicate(),'SLOT_STAGE_NOT_ENTERED');}
+async function entered(predicate:()=>boolean){for(const within=waitLimit();!predicate()&&within();)await settle();assert(predicate(),'SLOT_STAGE_NOT_ENTERED');}
 
 test('원 opaque·metadata alias를 복사하고 정확 중복은 같은 channel·timer·기한을 유지한다',async()=>{const f=connected(false);try{const metadata=structuredClone(f.metadata),secret=Buffer.from(f.secret);assert.equal(f.slot.accept(metadata,secret),undefined);const channel=f.slot.getChannel(),timers=[...f.timers.keys()];metadata.authorityRef.contentHash='f'.repeat(64);metadata.expiresAt=new Date(f.clock.wall()+110000).toISOString();secret.fill(88);assert.equal(f.slot.accept(f.metadata,Buffer.from('Z'.repeat(43))),undefined);assert.deepEqual([...f.timers.keys()],timers);assert.equal(channel,f.slot.getChannel());await channel.current(f.authority.ref,new AbortController().signal);assert.equal(f.calls[0]!.headers.authorization,'Bearer '+'Z'.repeat(43));assert(secret.every(x=>x===88));assert(!JSON.stringify(f.slot).includes('Z'.repeat(43)));}finally{f.slot.dispose();assert.equal(f.timers.size,0);}});
 

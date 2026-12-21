@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import test from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -95,7 +96,7 @@ async function mount(mode:'page'|'picker'|'review'='page',failRead=false,loseRep
   return mode==='page'?ui.React.createElement(ui.DocumentsPage,{client,projectId:view.projectId,session:view.session,buffer:b,onChange:(edit:any)=>setB((previous:any)=>{const next=typeof edit==='function'?edit(previous):edit;return rejectCompletion&&next?.savedRef&&!previous?.savedRef?previous:next;}),review:null,onReviewChange:()=>{},confirmation:null,onConfirmationChange:()=>{},onAuthenticationLost:()=>{auth++;}}):ui.React.createElement(ui.DocumentSourceRefs,{client,projectId:view.projectId,session:view.session,generation:1,value:b.content.sourceRefs,disabled:view.disabled,onChange:(refs:any)=>setB((p:any)=>({...p,content:{...p.content,sourceRefs:refs}})),onAuthenticationLost:()=>{auth++;}});
  }
  const flush=()=>ui.React.act(async()=>{await new Promise(resolve=>setImmediate(resolve));});
- const wait=async(check:()=>boolean)=>{for(let n=0;n<150&&!check();n++)await flush();assert.ok(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await flush();assert.ok(check(),container.textContent);};
  const button=(text:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===text);
  const click=async(text:string)=>{const target=button(text);assert.ok(target,'버튼 없음: '+text);assert.equal(target.disabled,false,text);await ui.React.act(async()=>target.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const change=async(label:string,value:string)=>{const target=nodes().find(n=>n.getAttribute('aria-label')===label);assert.ok(target,label);await ui.React.act(async()=>{target.value=value;target.dispatchEvent({type:'change',bubbles:true});});};

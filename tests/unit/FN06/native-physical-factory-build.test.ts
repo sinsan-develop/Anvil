@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {desktopTest} from '../../support/desktop-test.ts';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
@@ -34,11 +35,11 @@ export function cliFixture(parent=basis(),mode='NORMAL'):Buffer{
  const pe=Buffer.alloc(0x1200);pe.write('MZ');pe.writeUInt32LE(0x80,60);pe.write('PE\0\0',0x80);pe.writeUInt16LE(0x8664,0x84);pe.writeUInt16LE(1,0x86);pe.writeUInt16LE(240,0x94);pe.writeUInt16LE(0x22,0x96);const opt=0x98;pe.writeUInt16LE(0x20b,opt);pe.writeUInt32LE(0x2000,opt+32);pe.writeUInt32LE(0x200,opt+36);pe.writeUInt32LE(0x4000,opt+56);pe.writeUInt32LE(0x200,opt+60);pe.writeUInt32LE(16,opt+108);pe.writeUInt32LE(0x2000,opt+112+14*8);pe.writeUInt32LE(72,opt+116+14*8);const sec=0x188;pe.write('.text',sec);pe.writeUInt32LE(4096,sec+8);pe.writeUInt32LE(0x2000,sec+12);pe.writeUInt32LE(4096,sec+16);pe.writeUInt32LE(512,sec+20);pe.writeUInt32LE(0x60000020,sec+36);
  const cli=0x200;pe.writeUInt32LE(72,cli);pe.writeUInt16LE(2,cli+4);pe.writeUInt16LE(5,cli+6);pe.writeUInt32LE(0x2200,cli+8);pe.writeUInt32LE(off,cli+12);pe.writeUInt32LE(1,cli+16);pe.writeUInt32LE(mode==='ENTRY'?0x06000002:0x06000001,cli+20);const raw=Buffer.from(JSON.stringify(parent,Object.keys(parent).sort()));pe.writeUInt32LE(0x2a00,cli+24);pe.writeUInt32LE(raw.length+4,cli+28);meta.copy(pe,0x400,0,off);pe.writeUInt32LE(raw.length,0xc00);raw.copy(pe,0xc04);return pe;
 }
-test('합성 CLI의 private embedded basis와 managed entry를 읽고 전체 hash만 반환한다',async()=>{
+desktopTest('합성 CLI의 private embedded basis와 managed entry를 읽고 전체 hash만 반환한다',async()=>{
  const bytes=cliFixture(),r=await verify.verifyNativePhysicalFactory(bytes,basis());assert.equal(r.helperHash,hash(bytes));assert.deepEqual(r.parentBasis,basis());assert.equal(r.compilerExecuted,false);assert.equal(r.nativeAdmissionVerified,false);
 });
 for(const mode of ['PUBLIC','LINKED','ENTRY'])test('출력 '+mode+'는 거절한다',async()=>{await assert.rejects(()=>verify.verifyNativePhysicalFactory(cliFixture(basis(),mode),basis()),/NATIVE_FACTORY_/);});
-test('basis 변조·잘림·외부 field·caller alias는 거절하거나 분리한다',async()=>{const b=basis();await assert.rejects(()=>verify.verifyNativePhysicalFactory(cliFixture({...b,parentExeHash:'d'.repeat(64)}),b));await assert.rejects(()=>verify.verifyNativePhysicalFactory(cliFixture().subarray(0,500),b));await assert.rejects(()=>verify.verifyNativePhysicalFactory(cliFixture(),{...b,extra:true}));const bytes=cliFixture(),r=await verify.verifyNativePhysicalFactory(bytes,b);bytes.fill(0);b.parentExeHash='d'.repeat(64);assert.equal(r.parentBasis.parentExeHash,'a'.repeat(64));assert.notEqual(r.helperHash,hash(bytes));});
+desktopTest('basis 변조·잘림·외부 field·caller alias는 거절하거나 분리한다',async()=>{const b=basis();await assert.rejects(()=>verify.verifyNativePhysicalFactory(cliFixture({...b,parentExeHash:'d'.repeat(64)}),b));await assert.rejects(()=>verify.verifyNativePhysicalFactory(cliFixture().subarray(0,500),b));await assert.rejects(()=>verify.verifyNativePhysicalFactory(cliFixture(),{...b,extra:true}));const bytes=cliFixture(),r=await verify.verifyNativePhysicalFactory(bytes,b);bytes.fill(0);b.parentExeHash='d'.repeat(64);assert.equal(r.parentBasis.parentExeHash,'a'.repeat(64));assert.notEqual(r.helperHash,hash(bytes));});
 test('source14·고정 compile argv를 생산하고 QA source·hash 변경·키/response 입력을 거절한다',()=>{
  const sources=build.SOURCE_FILES.map((path:string)=>({path,sha256:hash(path)})),tool={path:'C:\\Framework\\csc.exe',sha256:'d'.repeat(64)},references=build.REFERENCE_FILES.map((name:string)=>({path:'C:\\Framework\\'+name,sha256:hash(name)}));
  const input={repoRoot:'C:\\Source',factoryId:basis().factoryId,factoryVersion:1,compiler:tool,references,sources,outputPath:'C:\\Build\\NativeOwner.exe',basisPath:'C:\\Build\\parent-basis.json'};

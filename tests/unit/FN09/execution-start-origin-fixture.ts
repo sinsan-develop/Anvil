@@ -6,8 +6,8 @@ import {nodeDecisionFixture,H,id,artifactCalls} from '../FN10/node-decision-fixt
 export {H,id,artifactCalls};
 export {installNodeDecisionMemoryFS as installExecutionStartOriginMemoryFS} from '../FN10/node-decision-fixture.ts';
 /** 기존 순수 fixture의 실제 ArtifactStore/문서·계획을 재사용한다. 성공 보호 메서드는 바꾸지 않는다. */
-export async function executionStartOriginFixture(options:{normalStopPolicy?:boolean;normalExecutionId?:string;unrelatedStageBaseline?:boolean;clockOffsetMs?:number;budgetElapsedMs?:number;connectorEnvironment?:boolean;richContext?:boolean;environmentDependencies?:boolean;constitutionContext?:boolean;approvedContext?:boolean;snapshotRoot?:boolean;originRequestStorage?:boolean;originConsumptionStorage?:boolean}={}){
- const f=await nodeDecisionFixture(),{db,access,documents,pid,uid,cid}=f,raw=db.query;
+export async function executionStartOriginFixture(options:{normalStopPolicy?:boolean;normalExecutionId?:string;unrelatedStageBaseline?:boolean;clockOffsetMs?:number;sessionMs?:number;budgetElapsedMs?:number;connectorEnvironment?:boolean;richContext?:boolean;environmentDependencies?:boolean;constitutionContext?:boolean;approvedContext?:boolean;snapshotRoot?:boolean;originRequestStorage?:boolean;originConsumptionStorage?:boolean}={}){
+ const f=await nodeDecisionFixture({sessionMs:options.sessionMs}),{db,access,documents,pid,uid,cid}=f,raw=db.query;
  if(options.clockOffsetMs)f.advance(options.clockOffsetMs);
  const {documentOperations,persistProjectReceipt,currentPolicy,ProjectPolicyRepository}=await import('../../../apps/server/modules/access/project-command.ts');
  const {ProjectMethodologies}=await import('../../../apps/server/modules/methodologies/project-methodologies.ts'),{ProjectWorkPlans}=await import('../../../apps/server/modules/traceability/work-plans.ts');

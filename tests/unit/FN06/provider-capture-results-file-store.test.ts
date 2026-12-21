@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import {test} from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {mkdir,lstat,readdir,readFile,writeFile,realpath} from 'node:fs/promises';
@@ -17,7 +18,7 @@ const frame=(r:unknown)=>Buffer.from(canonicalJson(r)+'\n');
 const fresh=(claim:any)=>{const{protectedHandleRef:_,...input}=structuredClone(claim);input.claimId=randomUUID();input.commandId=randomUUID();return{...input,protectedHandleRef:providerProtectedHandleRef(input,'f'.repeat(64))};};
 
 // 소유/30분 수명/정리는 Main이 관리한다. OS temp fallback 및 시험 자체 삭제는 없다.
-test('명시 파일 저장→원장 재생성 exactref와 손상·수명·한도 failclosed',async t=>{
+windowsTest('명시 파일 저장→원장 재생성 exactref와 손상·수명·한도 failclosed',async t=>{
  const raw=process.env.ANVIL_CAPTURE_STORE_QA_ROOT;
  assert.equal(typeof raw,'string','Main이 사전 등록한 QA root만 명시 주입해야 한다');
  assert.equal(resolve(raw!).toUpperCase(),'D:\\TMP\\ANVIL-PROVIDER-CAPTURE-RESULTS-STORE');

@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -82,7 +83,7 @@ test('실제 App의 보관 보고 GET→명시 선택→hash 이동→UI04 원 �
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(name:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let i=0;i<150&&!check();i++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(name:string)=>{const b=button(name);assert(b,name);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0}));await settle();};
  const change=async(name:string,value:string|boolean)=>{const n=nodes().find(n=>n.getAttribute('aria-label')===name);assert(n,name);const key=Object.keys(n).find(k=>k.startsWith('__reactProps'));assert(key);await ui.React.act(async()=>(n as any)[key].onChange({target:{value,checked:value}}));await settle();};
  const go=async(hash:string,link=false)=>{if(link)assert(nodes().some(n=>n.tagName==='A'&&n.getAttribute('href')===hash),'실제 화면 링크');await ui.React.act(async()=>{location.hash=hash;for(const f of events.get('hashchange')??[])f();});await settle();};
@@ -109,7 +110,7 @@ test('같은 실제 App에서 UI11 v2 보호 보고를 명시 선택해 UI04 등
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(name:string,within=container)=>nodes(within).find(n=>n.tagName==='BUTTON'&&n.textContent===name);
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let i=0;i<150&&!check();i++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(name:string,within=container)=>{const b=button(name,within);assert(b,name);assert(!b.disabled,name);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0}));await settle();};
  const change=async(name:string,value:string|boolean,within=container)=>{const n=nodes(within).find(n=>n.getAttribute('aria-label')===name);assert(n,name);const key=Object.keys(n).find(k=>k.startsWith('__reactProps'));assert(key);await ui.React.act(async()=>(n as any)[key].onChange({target:{value,checked:value}}));await settle();};
  const reportPath='/api/v1/projects/'+pid+'/definition-capability-reports/'+report.ref.id+'/versions/1';
@@ -160,7 +161,7 @@ test('실제 App의 등록 정의 명시 선택은 기존 임무 상세를 거�
  const container=document.createElement('main');document.body.appendChild(container);const root=ui.createRoot(container);
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],button=(name:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let i=0;i<150&&!check();i++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(name:string)=>{const b=button(name);assert(b,name);assert(!b.disabled,name);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0}));await settle();};
  const change=async(name:string,value:string)=>{const n=nodes().find(n=>n.getAttribute('aria-label')===name);assert(n,name);const key=Object.keys(n).find(k=>k.startsWith('__reactProps'))!;await ui.React.act(async()=>(n as any)[key].onChange({target:{value}}));await settle();};
  const go=async(hash:string,link=false)=>{if(link)await wait(()=>nodes().some(n=>n.tagName==='A'&&n.getAttribute('href')===hash));await ui.React.act(async()=>{const oldURL=location.origin+location.hash;location.hash=hash;for(const listener of events.get('hashchange')??[])listener({oldURL,newURL:location.origin+hash});});await settle();};

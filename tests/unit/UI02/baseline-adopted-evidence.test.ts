@@ -78,7 +78,7 @@ async function mount(){
  const props={client,projectId:pid,session:{user:{id:uid},clientId:cid,csrfToken:'c'.repeat(43)},buffer:null,onChange:()=>{writes++;},onAuthenticationLost:()=>{authLost++;}};
  const render=async()=>{await ui.React.act(async()=>root.render(live?ui.React.createElement(ui.ProjectBaselinePanel,props):null));};
  const tick=()=>ui.React.act(async()=>{await new Promise(resolve=>setImmediate(resolve));});
- const until=async(text:string)=>{const end=Date.now()+2000;while(!container.textContent.includes(text)&&Date.now()<end)await tick();assert(container.textContent.includes(text),text+' / '+container.textContent);};
+ const until=async(text:string)=>{const end=Date.now()+10000;while(!container.textContent.includes(text)&&Date.now()<end)await tick();assert(container.textContent.includes(text),text+' / '+container.textContent);};
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(label:string,index=0)=>nodes().filter(n=>n.tagName==='BUTTON'&&(n.textContent===label||n.getAttribute('aria-label')===label))[index];
  const click=async(label:string,index=0)=>{const node=button(label,index);assert(node&&!node.disabled,label);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0}));};

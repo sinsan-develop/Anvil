@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import {test} from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {mkdir,lstat,readdir,readFile,writeFile,realpath} from 'node:fs/promises';
@@ -18,7 +19,7 @@ const frame=(value:unknown)=>Buffer.from(canonicalJson(value)+'\n');
 const fresh=(claim:ProviderSessionClaim)=>{const{protectedHandleRef:_,...input}=structuredClone(claim);input.claimId=randomUUID();input.commandId=randomUUID();return{...input,protectedHandleRef:providerProtectedHandleRef(input,'f'.repeat(64))};};
 // SYNTHETIC_ONLY metadata/인증·pipe fixture와 실제 file I/O 증거를 구별한다.
 // Main 소유 30분 수명·정확 정리. OS temp fallback/시험 자체 삭제는 없다.
-test('준비 파일원장·기존 START bridge와 결과파일 명시 연결 및 failclosed',async t=>{
+windowsTest('준비 파일원장·기존 START bridge와 결과파일 명시 연결 및 failclosed',async t=>{
  const raw=process.env.ANVIL_CAPTURE_PREPARATION_STORE_QA_ROOT;
  assert.equal(typeof raw,'string','Main이 등록한 QA root를 명시해야 한다');
  assert.equal(resolve(raw!).toUpperCase(),'D:\\TMP\\ANVIL-PROVIDER-CAPTURE-PREPARATION-STORE');

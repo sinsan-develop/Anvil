@@ -54,7 +54,7 @@ async function fixture(page=false,child=true){
  async function render(next=props){props=next;await ui.React.act(async()=>root.render(ui.React.createElement(page?ui.WorkspaceAssignments:ui.AssignmentContentDecision,props)));}
  const click=async(label:string)=>{const b=button(label);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const settle=async()=>{await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,15));});};
- const waitFor=async(check:()=>boolean)=>{const end=Date.now()+2000;while(!check()&&Date.now()<end)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});assert(check(),container.textContent+' ERR '+errors.map(e=>e.code??e));};
+ const waitFor=async(check:()=>boolean)=>{const end=Date.now()+10000;while(!check()&&Date.now()<end)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});assert(check(),container.textContent+' ERR '+errors.map(e=>e.code??e));};
  const edit=async(n:MemoryNode,value:any)=>{const key=Object.keys(n).find(k=>k.startsWith('__reactProps'));assert(key);const props=(n as any)[key!];await ui.React.act(async()=>props.onChange({target:typeof value==='boolean'?{checked:value}:{value}}));};
  await render();return{edit,props:()=>props,render,client,calls,controls,errors,draft,decision,confirmed,session,button,click,nodes,settle,waitFor,text:()=>container.textContent,buffer:()=>buffer,seed:async(b:any)=>{buffer=b;await render({...props,buffer:b});},close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }

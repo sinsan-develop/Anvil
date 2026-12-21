@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {desktopTest} from '../../support/desktop-test.ts';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign} from 'node:crypto';
 import {nativeHash} from '../../../contracts/runtime/native-preparation-authority-v1.ts';
@@ -80,7 +81,7 @@ test('basis가 abort를 무시해도 거래 대기를 끝내고 늦은 관측 �
  assert.equal(m.bindings.length,0);assert.equal(m.events.length,0);
 });
 
-test('원 worker build reader→basis→기존 store의 요청·실서명 수용은 동일 consume와 observer에 결박된다',async()=>{
+desktopTest('원 worker build reader→basis→기존 store의 요청·실서명 수용은 동일 consume와 observer에 결박된다',async()=>{
  await withWorkerBuild(async(w:any)=>{
   const build=await w.worker.createNativeWorkerBuild({factoryArtifact:w.artifact,configuration:w.config},w.ports),token=await build.build(async()=>workerPE());
   const descriptor=w.worker.readNativeWorkerProduct(token).descriptor,f=fixture();

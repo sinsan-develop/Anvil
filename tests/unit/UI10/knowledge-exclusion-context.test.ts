@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -71,7 +72,7 @@ async function fixture(){
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(name:string)=>{const b=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);assert(b,name+' / '+container.textContent);return b;};
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let n=0;n<100&&!check();n++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(name:string)=>{const b=button(name);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const change=async(value:string)=>{const n=nodes().find(n=>n.getAttribute('aria-label')==='지식 제외 사유')!;const k=Object.keys(n).find(k=>k.startsWith('__reactProps'))!;await ui.React.act(async()=>{(n as any)[k].onChange({target:{value}});});};
  await ui.React.act(async()=>render());
@@ -158,7 +159,7 @@ for(const mode of ['편집','닫기']as const)test('실제 App 제외 CAS · dig
  const originalUi=ui;ui=new Function(uiCode)();
  const window=document.defaultView,oldLocation=window.location,oldAdd=window.addEventListener,oldRemove=window.removeEventListener;window.location=location;window.addEventListener=addEventListener;window.removeEventListener=removeEventListener;window.matchMedia=()=>({matches:false});document.getElementById=()=>null;
  const container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);
- const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));}),wait=async(check:()=>boolean)=>{for(let n=0;n<100&&!check();n++)await settle();assert(check(),container.textContent);};
+ const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));}),wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(name:string)=>{const b=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);assert(b,name);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const nav=async(hash:string)=>{await ui.React.act(async()=>{location.hash=hash;for(const fn of events.get('hashchange')??[])fn();});};
  let digest:ReturnType<typeof holdDigest>|null=null;
@@ -201,7 +202,7 @@ async function correctionFixture(){
  const render=()=>root.render(ui.React.createElement(ui.KnowledgePage,{client,projectId,session:currentSession,buffer:null,onChange(){},conversationBuffer:null,onConversationChange(){},exclusion:null,onExclusionChange(){},correction,onCorrectionChange:(v:any)=>{correction=typeof v==='function'?v(correction):v;render();},decision:null,onDecisionChange(){},onAuthenticationLost(){lost++;}}));
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],find=(label:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===label);
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let n=0;n<150&&!check();n++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(label:string)=>{const button=find(label);assert(button&&!button.disabled,label);await ui.React.act(async()=>button.dispatchEvent({type:'click',button:0}));};
  await ui.React.act(async()=>render());
  return{calls,writes,controls,find,nodes,click,wait,settle,stored:()=>stored,buffer:()=>correction,lost:()=>lost,text:()=>container.textContent,replace:async(b:any)=>{correction=b;await ui.React.act(async()=>render());},context:async(s:typeof session,p=pid)=>{currentSession=s;projectId=p;await ui.React.act(async()=>render());},close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
@@ -293,7 +294,7 @@ async function shareRecoveryFixture(){
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(name:string)=>{const b=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);assert(b,name);return b;};
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let n=0;n<100&&!check();n++)await settle();assert(check(),container.textContent.slice(-1200));};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent.slice(-1200));};
  const click=async(name:string)=>{const b=button(name);assert(!b.disabled,name);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const input=async(node:MemoryNode,value:any)=>{const k=Object.keys(node).find(k=>k.startsWith('__reactProps'))!;await ui.React.act(async()=>{(node as any)[k].onChange({target:value});});};
  await ui.React.act(async()=>render());await wait(()=>nodes().some(n=>n.tagName==='BUTTON'&&n.textContent==='지식 원문 보기'));

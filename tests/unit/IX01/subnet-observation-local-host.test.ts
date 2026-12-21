@@ -1,14 +1,14 @@
 import test from 'node:test';
+import {subnetObservationSource} from '../../support/subnet-observation-source.ts';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {readFileSync} from 'node:fs';
 const epoch=1800000000000,head='3ee214fcbc8b0beacb346ab085ce1e0b80a9ed4d';
 const identity={imageSha256:'d'.repeat(64),configurationSha256:'e'.repeat(64),knownHostsSha256:'f'.repeat(64)};
 const input=()=>({proof:{attemptId:'11111111-1111-4111-8111-111111111111',helperHash:'e1228af0d86c599de9dd8439c809667b68f6bed842df304d12178746e525a8f4',approvalHash:'c'.repeat(64)},window:{issuedAt:epoch,expiresAt:epoch+60000},location:'USR_SBIN'});
 function row(q:ReturnType<typeof input>){return {schemaVersion:1,purpose:'IX01_SUBNET_IP_MEASUREMENT',basis:'FIXED_NODE_PATH_METADATA',...q.proof,...q.window,measuredAt:epoch+5000,location:q.location,measurement:{sha256:'a'.repeat(64),bytes:4096,metadata:{kind:'file',dev:'1',ino:'2',uid:0,gid:0,mode:0o100755,nlink:1,size:4096,rdev:'0',mtimeNs:'1',ctimeNs:'1'}}};}
 class Child extends EventEmitter{stdin=new EventEmitter();stdout=new EventEmitter();constructor(){super();this.on('error',()=>{});this.stdin.on('error',()=>{});this.stdout.on('error',()=>{});}}
 let built:Promise<{meta:Uint8Array;observation:Uint8Array}>|undefined;
-function bundles(){return built??=(async()=>{const m=await import('../../../scripts/qa-ix01-subnet-observation-bundle.ts'),read=(p:string)=>readFileSync(new URL('../../../'+p,import.meta.url));return {meta:(await m.buildSubnetPreflightBundle(read)).bytes,observation:(await m.buildSubnetObservationNativeBundle(read)).bytes};})();}
+function bundles(){return built??=(async()=>{const m=await import('../../../scripts/qa-ix01-subnet-observation-bundle.ts'),read=subnetObservationSource;return {meta:(await m.buildSubnetPreflightBundle(read)).bytes,observation:(await m.buildSubnetObservationNativeBundle(read)).bytes};})();}
 async function fixture(mode='normal'){
  const m=await import('../../../scripts/qa-ix01-subnet-observation-local-host.ts'),b=await bundles(),q=input(),prepared=m.prepareSubnetObservationLocal(b.meta,b.observation,q,head,identity);
  let wall=epoch,mono=1,serial=0,starts=0,sends=0,records=0,checks=0;

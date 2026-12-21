@@ -1,5 +1,6 @@
 
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import test,{before,after} from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -42,7 +43,7 @@ async function mount(options:{postHold?:boolean;provided?:boolean}={}){
  const click=async(text:string)=>{const matches=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===text);assert.equal(matches.length,1,text);assert.equal(matches[0]!.disabled,false,text+' 활성');await ui.React.act(async()=>matches[0]!.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const change=async(label:string,value:any)=>{const node=nodes().find(n=>n.getAttribute('aria-label')===label);assert(node,label+' / '+container.textContent.slice(0,500));const key=Object.keys(node).find(k=>k.startsWith('__reactProps$'));assert(key);await ui.React.act(async()=>{(node as any)[key].onChange({target:typeof value==='boolean'?{checked:value}:{value}});});};
  const flush=async()=>{await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});};
- const wait=async(check:()=>boolean)=>{for(let n=0;n<100&&!check();n++)await flush();assert(check(),'메모리 async 정착 / '+container.textContent.slice(0,500));};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await flush();assert(check(),'메모리 async 정착 / '+container.textContent.slice(0,500));};
  const freeze=async()=>{await click('새 실행 의도 준비');await wait(()=>buffer!==null);await change('준비 예약binding',f.binding.ref.id);await change('준비 맥락',f.context.ref.id);await click('이 능력 참조 명시 선택');await change('준비 범위 src/main.ts READ',true);await change('준비 mode','CONTEXT_REVIEW');await change('준비 이유','등록 정의의 원 Options 보관');await click('선택 원형 재조회');await wait(()=>!!buffer.sources);assert.match(container.textContent,/REGISTERED_DEFINITION_ONLY/);await click('의도 준비·입력 확인');await wait(()=>!!buffer.pending);assert.equal(buffer.pending.payload.connectionKind,'REGISTERED_DEFINITION');assert.equal(Object.keys(buffer.pending.payload).length,13);await change('준비 보관 확인',true);};
  await render();return{f,q,container,props,render,click,change,flush,wait,freeze,buffer:()=>buffer,enteredPost:()=>enteredPost,releasePost:()=>releasePost?.(),close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }

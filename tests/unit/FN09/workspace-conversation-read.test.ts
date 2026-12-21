@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {createElement} from 'react';
@@ -156,7 +157,7 @@ async function withWorkspaceDOM(run:(fixture:{ui:any;root:any;container:MemoryNo
   const nodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(nodes)];
   const button=(label:string)=>nodes(container).find(n=>n.tagName==='BUTTON'&&n.textContent===label);
   const click=async(label:string)=>{const b=button(label);assert.ok(b&&!b.disabled,label);await ui.React.act(async()=>{b.dispatchEvent({type:'click',button:0,bubbles:true});});};
-  async function until(check:()=>boolean){for(let i=0;i<100&&!check();i++)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});assert.ok(check(),container.textContent);}
+  async function until(check:()=>boolean){for(const within=waitLimit();!check()&&within();)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});assert.ok(check(),container.textContent);}
   await run({ui,root,container,button,click,until});
  }finally{
   if(root)await ui.React.act(async()=>root.unmount());doc.body.removeChild(container);

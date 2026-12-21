@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {test,before,after} from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -15,7 +16,7 @@ function jobFor(mode='OK',attachment=false){
  return{ref:{id:id(attachment?21:20),version:1,contentHash:contentHash(canonicalJson(manifest))},manifest,sourceAvailability:mode==='BLOCKED'?'BLOCKED':'READY'};
 }
 const nodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(nodes)];
-async function settle(check:()=>boolean){for(let i=0;i<80;i++){if(check())return;await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}assert.fail('RAM 정착 실패');}
+async function settle(check:()=>boolean){for(const within=waitLimit();within();){if(check())return;await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}assert.fail('RAM 정착 실패');}
 async function fixture(receiptMode='OK',browse=false){
  const session={user:{id:uid},clientId:cid,csrfToken:'C'.repeat(43)},calls:{path:string;method:string;body?:string}[]=[];
  let mode='503',listMode='MISSING',release=()=>{},waiting=false,lost=0;

@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -51,7 +52,7 @@ async function mount(){
  const props={client,assignment:f.sources.assignment,result:f.sources.result,review:f.sources.review,responsibleState:{roles:[f.sources.role],bindings:[binding]},session:{user:{id:id(6)},clientId:id(24),csrfToken:'C'.repeat(43)},onAuthenticationLost:()=>lost++,onAccessUnavailable:()=>unavailable++};
  const nodes=(n=container):MemoryNode[]=>[n,...n.childNodes.flatMap((c:MemoryNode)=>nodes(c))];
  async function flush(){await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}
- async function waitFor(check:()=>boolean){for(let n=0;n<100&&!check();n++)await flush();assert(check(),'유한 실제 React 관측');}
+ async function waitFor(check:()=>boolean){for(const within=waitLimit();!check()&&within();)await flush();assert(check(),'유한 실제 React 관측');}
  async function change(label:string,value?:string){const node=nodes().find(n=>n.attributes.get('aria-label')===label);assert(node,label);const key=Object.keys(node).find(k=>k.startsWith('__reactProps$'));assert(key);const handler=(node as any)[key].onChange;assert.equal(typeof handler,'function');await ui.React.act(async()=>handler({target:{value}}));}
  async function click(text:string){const node=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===text);assert(node,text);assert(!node.disabled);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0,bubbles:true}));}
  await ui.React.act(async()=>root.render(ui.React.createElement(ui.ResultReworkEditor,props)));

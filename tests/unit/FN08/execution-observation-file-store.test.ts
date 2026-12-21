@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {lstat,mkdir,readdir,realpath,readFile,writeFile,open,unlink,rmdir} from 'node:fs/promises';
@@ -6,7 +7,7 @@ import {join} from 'node:path';
 import {SyntheticObservationSpool} from '../../../apps/connector/runtime/execution-observation-spool.ts';
 const m:any=await import('../../../apps/connector/runtime/execution-observation-file-store.ts').catch((e:NodeJS.ErrnoException)=>{if(e.code==='ERR_MODULE_NOT_FOUND')return{};throw e;});
 const root='D:\\tmp\\anvil-v3-stage-b\\observation-spool-file-01',at=Date.parse('2026-10-20T00:00:00.000Z');
-test('관측실파일sync/재열기·원순번/중복0·부분/lock/수명/진행IO/용량/불명보존',async()=>{
+windowsTest('관측실파일sync/재열기·원순번/중복0·부분/lock/수명/진행IO/용량/불명보존',async()=>{
  assert.equal(process.platform,'win32');await assert.rejects(lstat(root),(e:NodeJS.ErrnoException)=>e.code==='ENOENT');assert.equal(typeof m.SyntheticFileObservationSpoolStore,'function');assert.equal((await realpath('D:\\tmp\\anvil-v3-stage-b')).toUpperCase(),'D:\\TMP\\ANVIL-V3-STAGE-B');await mkdir(root,{mode:0o700});const identity=await lstat(root),names=['normal','partial','lock','lifecycle','inflight','quota','sync'],ids=new Map<string,{dev:number;ino:number}>();let syncPrototype:any,oldSync:PropertyDescriptor|undefined;
  try{
   for(const name of names){await mkdir(join(root,name),{mode:0o700});ids.set(name,await lstat(join(root,name)));}

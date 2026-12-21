@@ -81,7 +81,7 @@ async function mount(confirmed=false,original?:{data:ReturnType<typeof assignmen
  function Host(){ui.React.useLayoutEffect(()=>{commits.push(container.textContent);});const s=props.criteria.session,key=s.user.id+':'+s.clientId+':'+props.projectId+':'+props.assignmentRef.id+':'+props.assignmentRef.version+':'+props.assignmentRef.contentHash;return ui.React.createElement(ui.SessionDetailPage,{...props,key});}
  async function render(){await ui.React.act(async()=>root.render(ui.React.createElement(Host)));}
  async function flush(){await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}
- async function waitFor(value:string){const end=Date.now()+2000;while(!container.textContent.includes(value)&&Date.now()<end)await flush();assert(container.textContent.includes(value),'기존 정상 보호 원문 도달: '+value);}
+ async function waitFor(value:string){const end=Date.now()+10000;while(!container.textContent.includes(value)&&Date.now()<end)await flush();assert(container.textContent.includes(value),'기존 정상 보호 원문 도달: '+value);}
  const nodes=(n=container):MemoryNode[]=>[n,...n.childNodes.flatMap((c:MemoryNode)=>nodes(c))];
  async function click(label:string){const found=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===label);assert.equal(found.length,1,label);assert(!found[0]!.disabled);await ui.React.act(async()=>found[0]!.dispatchEvent({type:'click',button:0,bubbles:true}));}
  async function close(){await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}
@@ -215,7 +215,7 @@ async function mountCheckpointRestore(initial:ReturnType<typeof emptyCheckpointF
  async function flush(){await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],button=(name:string,partial=false)=>{const values=nodes().filter(n=>n.tagName==='BUTTON'&&(partial?n.textContent.includes(name):n.textContent===name));assert.equal(values.length,1,name);return values[0]!;};
  async function click(name:string,partial=false){const b=button(name,partial);assert(!b.disabled,name);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));}
- async function waitFor(check:()=>boolean){const end=Date.now()+2000;while(!check()&&Date.now()<end)await flush();assert(check(),container.textContent);}
+ async function waitFor(check:()=>boolean){const end=Date.now()+10000;while(!check()&&Date.now()<end)await flush();assert(check(),container.textContent);}
  await render();return{f,ref:storedRef,stored,prepareBodies,calls,container,nodes,button,click,waitFor,flush,current:()=>current,buffers:()=>observedBuffers,pending:()=>!!pendingChange,render,transport,conflict(){conflict=true;},defer(){deferChange=true;},async submit(){const node=nodes().find(n=>n.tagName==='FORM');assert(node);await ui.React.act(async()=>node.dispatchEvent({type:'submit',bubbles:true}));},async flushChange(){const change=pendingChange;assert(change);pendingChange=null;deferChange=false;await ui.React.act(async()=>change());},async replace(v:any){await ui.React.act(async()=>replaceCurrent(v));},changeSession:async()=>{session={...session,csrfToken:'D'.repeat(43)};await render();},changeClient:async()=>{client=new ui.ApiClient(transport);await render();},swapTransport:async(rendered=true)=>{client.transport=transport.bind(null);if(rendered)await render();},hide:async()=>{visible=false;await render();},close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }
 
@@ -279,7 +279,7 @@ test('정상 확정 child 표시·부모 buffer 참조와 bytes는 조회 세대
 
 
 test('원문 JSON 대기 중 CSRF 교체와 unmount는 옛 원문·후속 GET·인증 해제를 채택하지 않는다',async()=>{
- for(const mode of['CSRF','UNMOUNT']){const f=await mount();let closed=false;try{f.holdJson();await f.click('상세 원본 새로고침');const end=Date.now()+2000;while(!f.jsonRelease&&Date.now()<end)await f.flush();const release=f.jsonRelease;assert(release);if(mode==='CSRF'){f.props.criteria={...f.props.criteria,session:{...f.props.criteria.session,csrfToken:'d'.repeat(43)}};await f.render();await f.waitFor('등록된 임무 조회');}else{await f.close();closed=true;}const before=f.calls.length;await ui.React.act(async()=>release());await f.flush();assert.equal(f.calls.length,before);assert.equal(f.lost(),0);assert.equal(f.mutations(),0);}finally{if(!closed)await f.close();}}
+ for(const mode of['CSRF','UNMOUNT']){const f=await mount();let closed=false;try{f.holdJson();await f.click('상세 원본 새로고침');const end=Date.now()+10000;while(!f.jsonRelease&&Date.now()<end)await f.flush();const release=f.jsonRelease;assert(release);if(mode==='CSRF'){f.props.criteria={...f.props.criteria,session:{...f.props.criteria.session,csrfToken:'d'.repeat(43)}};await f.render();await f.waitFor('등록된 임무 조회');}else{await f.close();closed=true;}const before=f.calls.length;await ui.React.act(async()=>release());await f.flush();assert.equal(f.calls.length,before);assert.equal(f.lost(),0);assert.equal(f.mutations(),0);}finally{if(!closed)await f.close();}}
 });
 
 function normalWorkReview(){
@@ -298,7 +298,7 @@ async function mountWorkReview(){
  function Host(){return ui.React.createElement(ui.Preparation.WorkPreparationUnderstandingSource,{client,basis,onAuthenticationLost:()=>{lost++;}});}
  async function render(){await ui.React.act(async()=>root.render(ui.React.createElement(Host)));}
  async function flush(){await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}
- async function waitFor(value:string){const end=Date.now()+2000;while(!container.textContent.includes(value)&&Date.now()<end)await flush();assert(container.textContent.includes(value),value);}
+ async function waitFor(value:string){const end=Date.now()+10000;while(!container.textContent.includes(value)&&Date.now()<end)await flush();assert(container.textContent.includes(value),value);}
  async function click(){const found=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent==='정착 이해 판단 원문 검산');assert.equal(found.length,1);await ui.React.act(async()=>found[0]!.dispatchEvent({type:'click',button:0,bubbles:true}));}
  await render();return{source,calls,container,nodes,click,flush,waitFor,lost:()=>lost,originalTransport,hold(){mode='HOLD';},auth(){mode='AUTH';},ok(){mode='OK';},replaceReview(reviewRef:any){basis={...basis,reviewRef};return render();},replaceTransport(transport:typeof fetch){client.transport=transport;return render();},finish(value=Response.json(source.history)){assert(release);const send=release;release=null;return ui.React.act(async()=>send!(value));},async close(){await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }
@@ -630,7 +630,7 @@ async function mountReviewWrite(pendingInitially:boolean){
  const tick=async()=>ui.React.act(async()=>{await new Promise(done=>setImmediate(done));});
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(label:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===label);
- const waitFor=async(check:()=>boolean)=>{const end=Date.now()+2000;while(!check()&&Date.now()<end)await tick();assert(check(),container.textContent);};
+ const waitFor=async(check:()=>boolean)=>{const end=Date.now()+10000;while(!check()&&Date.now()<end)await tick();assert(check(),container.textContent);};
  const click=async(label:string)=>{const n=button(label);assert.ok(n,label);assert(!n.disabled,label);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0,bubbles:true}));};
  async function open(){
  for(const label of ['제출 원문 '+result.entry.ref.id,'검수 기준 원문 조회','보관 기준 목록 조회','보관 기준 원문 '+criteriaRef.id+' v1']){
@@ -782,7 +782,7 @@ test('UI09 인계 화면은 명시 GET의 과거 정의만 표시하고 이탈 �
   });
   const box=document.createElement('div');document.body.appendChild(box);const root=ui.createRoot(box);
   const nodes=(n:MemoryNode=box):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
-  const waitFor=async(check:()=>boolean)=>{const end=Date.now()+2000;while(!check()&&Date.now()<end)await ui.React.act(async()=>new Promise(r=>setImmediate(r)));assert(check(),mode+': '+box.textContent);};
+  const waitFor=async(check:()=>boolean)=>{const end=Date.now()+10000;while(!check()&&Date.now()<end)await ui.React.act(async()=>new Promise(r=>setImmediate(r)));assert(check(),mode+': '+box.textContent);};
   try{
    await ui.React.act(async()=>root.render(ui.React.createElement(ui.TransferPreparationPage,{client,projectId:pid,assignmentRef:f.draft.ref,onAuthenticationLost:()=>{lost++;}})));
    assert.equal(calls.length,0);

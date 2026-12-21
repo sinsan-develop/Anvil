@@ -43,10 +43,10 @@ export async function nodeDecisionTransport(f:Awaited<ReturnType<typeof nodeDeci
 }
 import {documentReceiptRows,seedDocumentReceipt,stageProofQuery} from '../FN03/document-stage-receipt-fixture.ts';
 export {memoryFS as installNodeDecisionMemoryFS};
-export async function nodeDecisionFixture(){
+export async function nodeDecisionFixture(options:{sessionMs?:number}={}){
  await memoryFS();const {ProjectDocuments}=await import('../../../apps/server/modules/documents/project-documents.ts'),{ArtifactStore}=await import('../../../apps/server/storage/artifact-store.ts'),{AccessRepository}=await import('../../../apps/server/modules/access/repository.ts'),{workPlanReviewCriteria}=await import('../../../apps/server/modules/traceability/work-plan-reviews.ts');
  const pid=randomUUID(),uid=id(2),cid=id(3),sessionId=id(4),token='a'.repeat(43),csrf='b'.repeat(43),at=new Date();let clock=at.getTime(),active=false,tx=0;
- const parent=new Date(clock+60000),actor={actorId:uid,clientId:cid,credentialGeneration:3,serverOwner:false,reauthUntil:null,authSession:{id:sessionId,idleExpiresAt:parent.toISOString(),absoluteExpiresAt:parent.toISOString()}};
+ const parent=new Date(clock+(options.sessionMs??600000)),actor={actorId:uid,clientId:cid,credentialGeneration:3,serverOwner:false,reauthUntil:null,authSession:{id:sessionId,idleExpiresAt:parent.toISOString(),absoluteExpiresAt:parent.toISOString()}};
  const state={member:true,participation:'OWNER',quarantined:false,current:true,commit:'NORMAL',settle:'NORMAL',readAllowed:true,hook:null as null|((sql:string)=>void),unsupported:[] as string[],effects:[] as string[],transactions:[] as string[]};
  const seeds:{sql:string;args:unknown[]}[]=[];
  const docRows=new Map<string,any>(),forms=new Map<string,any>();dirs.add(join(root,'blobs',pid));

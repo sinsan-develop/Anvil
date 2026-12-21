@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -88,7 +89,7 @@ async function fixture(editReview=false,restorePending=false){
  const render=async(next=props)=>{props=next;await ui.React.act(async()=>root.render(ui.React.createElement(ReviewParent,{pageProps:props})));};
  const click=async(label:string)=>{const b=button(label);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0}));};
  const settle=async()=>{await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,20));});};
- const wait=async(check:()=>boolean)=>{for(let i=0;i<80&&!check();i++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const stored=()=>nodes().find(n=>n.getAttribute('aria-label')==='보관 설계 변경')?.textContent??'';
  await render();return{a,b,gate,calls,auth,effects,controls,client,button,click,settle,wait,stored,render,posts,updates,currentControl,props:()=>props,managed:()=>managedBuffer,
   replaceManaged:async(value:ImpactReviewBuffer|null)=>{await ui.React.act(async()=>replaceManaged(value));},

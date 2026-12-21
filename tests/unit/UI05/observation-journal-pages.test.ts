@@ -49,7 +49,7 @@ async function fixture(stopOnly=false){
  const render=async(next=props)=>{props=next;await ui.React.act(async()=>root.render(ui.React.createElement(ui.ObservationJournalPages,props)));};
  const click=async(text:string)=>{const b=button(text);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0}));};
  const settle=async()=>{await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,15));});};
- const wait=async(check:()=>boolean)=>{const end=Date.now()+2000;while(!check()&&Date.now()<end)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{const end=Date.now()+10000;while(!check()&&Date.now()<end)await settle();assert(check(),container.textContent);};
  await render();return{props:()=>props,render,client,calls,errors,controls,page,button,has,click,settle,wait,text:()=>container.textContent,close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }
 const retry='같은 관측 페이지 재조회';
@@ -82,7 +82,7 @@ test('STOP 표시만 좁힌 페이지도 전달된 hashchange ABA에서 옛 응�
  try{for(const status of [200,401]){
   location.hash=route;const f=await fixture(true),gate=deferred<Response>();
   try{
-   await f.click('STOP 관측 페이지 탐색');await f.wait(()=>f.text().includes('페이지 1'));assert(!f.has('페이지 관측 원문 41'));f.controls.read=()=>gate.promise;await f.click('더 이전 관측 20건');assert.equal(listeners.size,1);
+   await f.click('STOP 관측 페이지 탐색');await f.wait(()=>f.text().includes('페이지 1'));assert(!f.has('페이지 관측 원문 41'));f.controls.read=()=>gate.promise;await f.click('더 이전 관측 20건');await f.wait(()=>f.calls.length===2);assert.equal(listeners.size,1);
    await ui.React.act(async()=>{for(const listener of listeners)listener({oldURL:'https://anvil.invalid/'+route,newURL:'https://anvil.invalid/#/elsewhere'});for(const listener of listeners)listener({oldURL:'https://anvil.invalid/#/elsewhere',newURL:'https://anvil.invalid/'+route});gate.resolve(status===200?Response.json(f.page('page-22')):Response.json({code:'AUTH_REQUIRED'},{status}));await new Promise(r=>setImmediate(r));});await f.settle();
    assert.deepEqual(f.calls,[null,'page-22']);assert(!f.has('페이지 관측 원문 21'));assert.deepEqual(f.errors,[]);assert(f.button('STOP 관측 페이지 새로 조회').disabled);
   }finally{gate.resolve(Response.json({}));await f.close();assert.equal(listeners.size,0);}

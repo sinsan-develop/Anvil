@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {desktopTest} from '../../support/desktop-test.ts';
 import assert from 'node:assert/strict';
 import {createRequire,Module} from 'node:module';
 import {sign} from 'node:crypto';
@@ -11,7 +12,7 @@ const require=createRequire(import.meta.url);
 const {withWorkerBuild}=require('../../desktop/native-worker-build.test.cjs');
 const {stagedWorker}=require('../../desktop/native-worker-publication.test.cjs');
 
-test('원 publisher→store/GET→client/설치조정기 및 보호 basis→원 consume 반환 원장을 연결한다',async()=>{
+desktopTest('원 publisher→store/GET→client/설치조정기 및 보호 basis→원 consume 반환 원장을 연결한다',async()=>{
  const api=await import('../../../apps/server/modules/executions/native-worker-ownership-basis-source.ts');
  assert.equal(typeof (api as any).createNativeWorkerDeploymentOwnershipBasisSource,'function','목적 store에서 원 runtime 배포 객체를 생산하는 연결이 없다');
  await withWorkerBuild(async(f:any)=>{

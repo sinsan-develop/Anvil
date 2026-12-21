@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {test,before,after} from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -9,7 +10,7 @@ const id=(n:number)=>'a6f20071-0000-4000-8000-'+String(n).padStart(12,'0'),pid=i
 const graph={nodes:[],edges:[],entryNodeId:'',terminalNodeIds:[]},sourceRef={id:id(4),version:2,contentHash:contentHash(canonicalJson(graph))};
 const snapshot={name:'확정 방법론',purpose:'별도 적용',graph,sourceRef},receiptRef={id:id(5),version:1,contentHash:contentHash(canonicalJson(snapshot))};
 const nodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(nodes)];
-async function settle(check:()=>boolean){for(let i=0;i<80;i++){if(check())return;await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}assert.fail('RAM 정착 실패');}
+async function settle(check:()=>boolean){for(const within=waitLimit();within();){if(check())return;await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}assert.fail('RAM 정착 실패');}
 async function fixture(start=false){
  const session={user:{id:uid},clientId:cid,csrfToken:'C'.repeat(43)},calls:{path:string;method:string;body?:string}[]=[];
  let mode='PREPARE',release=()=>{},waiting=false,lost=0,applied=0;

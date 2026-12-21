@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {test,after,before} from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -65,7 +66,7 @@ test('요약 30초 기한 경과와 원요청 20분 기한 내를 서버 관측�
 
 
 const allNodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(allNodes)];
-async function settleUi(check:()=>boolean){for(let i=0;i<40;i++){if(check())return;await ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});}assert.fail('유한 React 정착 누락');}
+async function settleUi(check:()=>boolean){for(const within=waitLimit();within();){if(check())return;await ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});}assert.fail('유한 React 정착 누락');}
 const fixedIds={project:'11111111-1111-4111-8111-111111111111',actor:'44444444-4444-4444-8444-444444444444',client:'55555555-5555-4555-8555-555555555555'};
 /** 검산 가능한 합성 wire이며 실제 보호 관측/권한 생산의 증거가 아니다. */
 async function protectedDisplayWire(ready=false){

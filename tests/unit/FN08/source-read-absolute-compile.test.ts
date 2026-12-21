@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 const url=new URL('../../../scripts/source-read-absolute-compile.ts',import.meta.url).href;
@@ -12,7 +13,7 @@ test('절대source library 후보는 source 인자 하나만 바꾸고 compile·
  assert.deepEqual(value.limits,{timeoutMs:15000,combinedOutputBytes:16384,compilerStarts:1,retries:0});assert.equal(value.useShellExecute,false);assert.equal(value.createNoWindow,true);assert.deepEqual(value.childEnvironment,{TMP:'D:\\tmp\\anvil-v3-stage-b\\a3-absolute-source-compile-01\\temp',TEMP:'D:\\tmp\\anvil-v3-stage-b\\a3-absolute-source-compile-01\\temp'});
  assert.equal(value.candidateOnly,true);assert.equal(value.executionAuthorized,false);assert.equal(value.processStarted,false);assert.equal(value.osVerified,false);assert.equal(value.baselineConfirmed,false);assert.equal(value.callerFactsVerified,false);assert.match(value.commandHash,/^[a-f0-9]{64}$/);assert.throws(()=>{value.args[9]='elsewhere.cs';},TypeError);
 });
-test('절대source 후보의 정확 인자는 기존 합성byte 진단에서 절대source로만 분류된다',()=>{
+windowsTest('절대source 후보의 정확 인자는 기존 합성byte 진단에서 절대source로만 분류된다',()=>{
  const value=build(input),absolute=value.args[9],raw=`error CS1504: Source file '${absolute}' could not be opened ('The system cannot find the file specified.')\r\n`;
  const script=String.raw`$ErrorActionPreference='Stop';. (Join-Path (Get-Location).Path 'scripts/source-read-compile-diagnostics.ps1');$v=ConvertFrom-Json -AsHashtable ([Console]::In.ReadToEnd());$bytes=[Text.Encoding]::UTF8.GetBytes($v.raw);$r=Get-A3CompileDiagnostic -Stdout $bytes -Stderr ([byte[]]@()) -ExitCode 1 -Complete $true -ExpectedAbsoluteSource $v.absolute -OsReasons @{};ConvertTo-Json -InputObject $r -Depth 8 -Compress`;
  const wire=execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoProfile','-NonInteractive','-Command',script],{input:JSON.stringify({absolute,raw}),encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:65536}),result=JSON.parse(wire);

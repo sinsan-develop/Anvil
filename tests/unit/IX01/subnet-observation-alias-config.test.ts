@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {windowsTest} from '../../support/windows-test.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
@@ -26,14 +27,14 @@ ConvertTo-Json -InputObject $out -Depth 10 -Compress`;
  return JSON.parse(r.stdout.trim());
 }
 
-test('IX01 alias config RAM: 고정 alias·전역/user/system 첫 값, 출력 권위와 원문0',()=>{
+windowsTest('IX01 alias config RAM: 고정 alias·전역/user/system 첫 값, 출력 권위와 원문0',()=>{
  const [r]=ram([{user:'User fixture\nHost WSL-server\n HostName example.invalid\n Port 2222\nHost *\n User ignored\n Port 22',system:'Host *\n Port 23\n IdentitiesOnly yes'}]);
  assert.equal(r.status,'ALIAS_SUBSET');assert.equal(r.readiness,'UNCONFIRMED');assert.equal(r.userKind,'NON_ROOT_LITERAL');
  assert.deepEqual(r.fields,[{key:'hostname',role:'USER_CONFIG',line:3},{key:'user',role:'USER_CONFIG',line:1},{key:'port',role:'USER_CONFIG',line:4},{key:'identitiesonly',role:'SYSTEM_CONFIG',line:3}]);
  assert(!JSON.stringify(r).includes('fixture'));assert(!JSON.stringify(r).includes('example.invalid'));assert(!JSON.stringify(r).includes('2222'));
 });
 
-test('IX01 alias config RAM: 명시 IdentityFile 분류 연결의 정적 경로와 미확인 경계',()=>{
+windowsTest('IX01 alias config RAM: 명시 IdentityFile 분류 연결의 정적 경로와 미확인 경계',()=>{
  const paths=[String.raw`C:\PRIVATE\id`,'D:/PRIVATE/id','"C:/PRIVATE USER/id"',String.raw`"C:\PRIVATE USER\id"`,'~/.ssh/id','"~/.ssh/PRIVATE KEY"',
   '~/.ssh/%h','C:/${HOME}/id',String.raw`\\PRIVATE_SERVER\PRIVATE\id`,'//PRIVATE_SERVER/PRIVATE/id','PRIVATE/id','C:PRIVATE','~other/id',String.raw`"C:\PRIVATE\ KEY"`];
  const rows=ram(paths.map(path=>({user:`Host WSL-server\n IdentityFile ${path}`,system:null})),true);
@@ -43,7 +44,7 @@ test('IX01 alias config RAM: 명시 IdentityFile 분류 연결의 정적 경로�
  assert(!JSON.stringify(rows).includes('PRIVATE'));assert(!JSON.stringify(rows).includes('HOME'));
 });
 
-test('IX01 alias config RAM: Host 패턴·부정·비대상 무해 값·system scope 초기화',()=>{
+windowsTest('IX01 alias config RAM: Host 패턴·부정·비대상 무해 값·system scope 초기화',()=>{
  const rows=ram([
   {user:'Host other\n IdentityFile C:\\PRIVATE\\key\n Port unsupported\nHost wsl-?erver\n User fixture',system:'Port 22'},
   {user:'Host * !wsl-server\n User root\nHost WSL-SERVER other\n User fixture',system:null},
@@ -62,7 +63,7 @@ test('IX01 alias config RAM: Host 패턴·부정·비대상 무해 값·system s
  assert.equal(rows[6].status,'ALIAS_SUBSET');assert.equal(rows[6].userKind,'NON_ROOT_LITERAL');assert.equal(rows[6].fields[0].line,6);
 });
 
-test('IX01 alias config RAM: 효과·미지원·형상·경로·누적 식별자 구분과 첫 실패',()=>{
+windowsTest('IX01 alias config RAM: 효과·미지원·형상·경로·누적 식별자 구분과 첫 실패',()=>{
  const cases=[
   ['Host other\nInclude PRIVATE','INCLUDE_UNCONFIRMED'],
   ['Host other\nMatch exec PRIVATE','MATCH_UNCONFIRMED'],
@@ -85,7 +86,7 @@ test('IX01 alias config RAM: 효과·미지원·형상·경로·누적 식별자
  rows.forEach((r:any,i:number)=>{assert.equal(r.status,'UNKNOWN');assert.equal(r.code,cases[i]![1]);assert.equal(r.readiness,'UNCONFIRMED');assert(!JSON.stringify(r).includes('PRIVATE'));assert(!Object.hasOwn(r,'fields'));});
 });
 
-test('IX01 alias diagnostic RAM: 일반 미지원 일괄·scope·16개 상한·원문0',()=>{
+windowsTest('IX01 alias diagnostic RAM: 일반 미지원 일괄·scope·16개 상한·원문0',()=>{
  const rows=ram([
   {user:'PRIVATEKEY PRIVATE\nHost other\nOtherPrivate PRIVATE\nHost WSL-server\nThirdPrivate PRIVATE',system:'FourthPrivate PRIVATE'},
   {user:Array.from({length:20},()=> 'PrivateOption PRIVATE').join('\n'),system:null},
@@ -96,7 +97,7 @@ test('IX01 alias diagnostic RAM: 일반 미지원 일괄·scope·16개 상한·�
  assert(!JSON.stringify(rows).includes('PRIVATE'));assert(!JSON.stringify(rows).includes('Private'));assert(!Object.hasOwn(rows[0],'fields'));
 });
 
-test('IX01 alias diagnostic RAM: 고정 scalar 구분은 비교만·기본 거절 보존',()=>{
+windowsTest('IX01 alias diagnostic RAM: 고정 scalar 구분은 비교만·기본 거절 보존',()=>{
  const user='ServerAliveInterval 3\nServerAliveCountMax 2\nLogLevel ERROR';
  const [r]=ram([{user,system:null}],false,true);
  assert.equal(r.status,'COMPARISON_ONLY');assert.equal(r.readiness,'UNCONFIRMED');assert.equal(r.additional,false);
@@ -105,7 +106,7 @@ test('IX01 alias diagnostic RAM: 고정 scalar 구분은 비교만·기본 거�
  const [old]=ram([{user,system:null}]);assert.equal(old.code,'UNSUPPORTED_DIRECTIVE');assert(!Object.hasOwn(old,'diagnostics'));
 });
 
-test('IX01 alias diagnostic RAM: 효과/범위/모호한 값 이후 추론과 system 처리0',()=>{
+windowsTest('IX01 alias diagnostic RAM: 효과/범위/모호한 값 이후 추론과 system 처리0',()=>{
  const stops=[['Include PRIVATE','INCLUDE_UNCONFIRMED'],['Match exec PRIVATE','MATCH_UNCONFIRMED'],['ProxyCommand PRIVATE','EFFECT_UNCONFIRMED'],['HostKeyAlias PRIVATE','CUSTOM_SCOPE_UNCONFIRMED'],['Host [broken]','UNSUPPORTED_HOST_PATTERN'],['ServerAliveInterval "3"','MALFORMED_VALUE'],['ServerAliveCountMax 2147483648','MALFORMED_VALUE'],['LogLevel PRIVATE','MALFORMED_VALUE'],['OtherPrivate "unterminated','MALFORMED_VALUE']] as const;
  const rows=ram(stops.map(([stop])=>({user:'FirstPrivate PRIVATE\n'+stop+'\nLastPrivate PRIVATE',system:'SystemPrivate PRIVATE'})),false,true);
  rows.forEach((r:any,i:number)=>{assert.equal(r.status,'UNKNOWN');assert.equal(r.code,stops[i]![1]);assert.equal(r.role,'USER_CONFIG');assert.equal(r.line,2);assert.equal(r.diagnostics.length,1);assert.equal(r.additional,false);assert(!JSON.stringify(r).includes('PRIVATE'));});

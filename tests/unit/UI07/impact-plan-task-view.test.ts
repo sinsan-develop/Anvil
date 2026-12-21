@@ -1,4 +1,5 @@
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {workspaceTaskHref,parseRoute} from '../../../apps/web/src/shell/routes.ts';
 import test,{before,after} from 'node:test';
 import assert from 'node:assert/strict';
@@ -72,7 +73,7 @@ async function mountTask(projection='STORED',status=200,count=1){
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],button=(text:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===text),link=()=>nodes().find(n=>n.tagName==='A');
  const render=async(value=props)=>{await ui.React.act(async()=>root.render(ui.React.createElement(ui.Component,value)));};
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let i=0;i<150&&!check();i++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(text:string)=>{const node=button(text);assert(node,text);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0}));await settle();};
  await render();return{f,client,calls,container,props,nodes,button,link,render,settle,wait,click,lost:()=>lost,hold:(value:Promise<Response>|null,kind='/design-changes/')=>hold=value?{promise:value,kind}:null,revoke:()=>current=false,close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }

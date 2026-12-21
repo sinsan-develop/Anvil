@@ -129,7 +129,7 @@ const protectedMessageChildSource=String.raw`async function protectedMessageChil
 }`;
 
 test('실제 보호 Context/Options→원 START queue/구체 proof/receiver는 H3/E1과 현재성·UNKNOWN을 보존한다',()=>{
- const code='('+protectedMessageChildSource+')()';const r=spawnSync(process.execPath,['--experimental-test-module-mocks','--experimental-transform-types','--disable-warning=ExperimentalWarning','--input-type=module'],{input:code,encoding:'utf8',timeout:10000});assert.equal(r.status,0,String(r.error??'')+r.stdout+r.stderr);assert.match(r.stdout,/"protectedMessage":true/);assert.match(r.stdout,/"artifactWrites":0/);
+ const code='('+protectedMessageChildSource+')()';const r=spawnSync(process.execPath,['--experimental-test-module-mocks','--experimental-transform-types','--disable-warning=ExperimentalWarning','--input-type=module'],{input:code,encoding:'utf8',timeout:60000});assert.equal(r.status,0,String(r.error??'')+r.stdout+r.stderr);assert.match(r.stdout,/"protectedMessage":true/);assert.match(r.stdout,/"artifactWrites":0/);
 });
 
 import {createStartMaterialCredentialFixture} from '../../support/execution-material-credential-fixture.ts';

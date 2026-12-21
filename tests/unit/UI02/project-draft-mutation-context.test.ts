@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {test,before,after} from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {emptyDraft} from '../../../apps/web/src/features/project-create/api.ts';
 const id=(n:number)=>'a6f20082-0000-4000-8000-'+String(n).padStart(12,'0'),uid=id(1),cid=id(2),did=id(3),pid=id(4);
 const nodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(nodes)];
-async function settle(check:()=>boolean){for(let i=0;i<80;i++){if(check())return;await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}assert.fail('RAM 정착 실패');}
+async function settle(check:()=>boolean){for(const within=waitLimit();within();){if(check())return;await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}assert.fail('RAM 정착 실패');}
 async function fixture(creating:boolean,patch=false){
  const session={user:{id:uid},clientId:cid,csrfToken:'C'.repeat(43)},calls:{path:string;method:string;body?:string}[]=[];
  const input={...emptyDraft().input,name:'원 프로젝트',purpose:'원 목적',desiredOutcome:'원 결과',methodologySelection:{kind:'CONFIRMED_REFERENCE',versionRef:{id:id(5),version:1,contentHash:'a'.repeat(64)}}};

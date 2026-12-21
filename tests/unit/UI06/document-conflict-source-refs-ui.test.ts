@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import test from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -61,7 +62,7 @@ async function mount(manual=false,refs:any[]=sources){
  const client=new ui.ApiClient(transport);
  function Harness(){const[b,setB]=ui.React.useState(()=>({...ui.editDocument(pid,{document:base,body:files.get(base.content.body.artifactId)!.body},uid,1),title:'내 제목',body:'내 미저장 원문',reason:'명시 충돌조정',content:{attachments:[],sections:[{itemId:'INPUT',anchor:'line:1'}],sourceRefs:structuredClone(ownSources)},dirty:true}));const[view,setView]=ui.React.useState(settings);latestBuffer=b;external={setB,setView};return ui.React.createElement(ui.DocumentsPage,{client,projectId:view.projectId,session:view.session,buffer:b,onChange:(edit:any)=>{if(defer){defer=false;queued=edit;}else setB(edit);},review:null,onReviewChange:()=>{},confirmation:null,onConfirmationChange:()=>{},onAuthenticationLost:()=>{auth++;}});}
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],button=(s:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===s),flush=()=>ui.React.act(async()=>{await new Promise(resolve=>setImmediate(resolve));});
- const wait=async(check:()=>boolean)=>{for(let n=0;n<180&&!check();n++)await flush();assert.ok(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await flush();assert.ok(check(),container.textContent);};
  const click=async(text:string)=>{const b=button(text);assert.ok(b,text);assert.equal(b.disabled,false,text);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const ack=async(manual=false)=>{const n=nodes().find(n=>n.tagName==='INPUT'&&n.parentNode?.textContent.includes(manual?'최신 양식·첨부·형식을 유지하고':'양쪽 내용을 비교했고'));assert.ok(n);const p=Object.keys(n).find(k=>k.startsWith('__reactProps$'))!;await ui.React.act(async()=>(n as any)[p].onChange({target:{checked:true}}));};
  await ui.React.act(async()=>root.render(ui.React.createElement(Harness)));

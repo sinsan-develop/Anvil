@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {blankPlanTask} from '../../../apps/web/src/features/design-trace/work-plan-api.ts';
 import assert from 'node:assert/strict';
 import type {PoolClient} from 'pg';
@@ -111,7 +112,7 @@ async function mountSourceUI(extra?: (url:string,init?:RequestInit)=>Response|Pr
  const flush=()=>ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});await flush();
  const click=async(text:string)=>{const node=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===text);assert(node,`버튼 ${text}`);assert.equal(node.disabled,false);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0}));await flush();};
  const change=async(label:string,value:string)=>{const node=nodes().find(n=>n.getAttribute('aria-label')===label);assert(node,label);await ui.React.act(async()=>{node.value=value;node.dispatchEvent({type:'change'});});await flush();};
- const until=async(predicate:()=>boolean,label:string)=>{for(let n=0;n<40&&!predicate();n++)await flush();assert(predicate(),label);};
+ const until=async(predicate:()=>boolean,label:string)=>{for(const within=waitLimit();!predicate()&&within();)await flush();assert(predicate(),label);};
  return{container,state,calls,client,session,nodes,click,change,flush,until,lost:()=>lost,close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }
 test('메모리 React 실제 소스 화면: 명시 새연결 준비는 원문 관측/POST를 자동 시작하지 않는다',async()=>{
@@ -483,7 +484,7 @@ async function mountTraceUI(transport:typeof fetch){
  const props={client:new ui.ApiClient(transport),projectId:pid,designRef:traceDesignA,onAuthenticationLost:()=>lost++};
  const render=()=>ui.React.act(async()=>root.render(ui.React.createElement(ui.TraceViewer,props)));
  const flush=()=>ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});
- const until=async(predicate:()=>boolean)=>{for(let n=0;n<40&&!predicate();n++)await flush();assert(predicate(),'추적 UI 유한 정착');};
+ const until=async(predicate:()=>boolean)=>{for(const within=waitLimit();!predicate()&&within();)await flush();assert(predicate(),'추적 UI 유한 정착');};
  const click=async(label:string)=>{const visit=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(visit)];const button=visit(container).find(n=>n.tagName==='BUTTON'&&n.textContent===label);assert.ok(button,label);assert.equal(button.disabled,false);await ui.React.act(async()=>button.dispatchEvent({type:'click',button:0}));};
  await render();
  return {props,render,flush,until,click,container,lost:()=>lost,close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};

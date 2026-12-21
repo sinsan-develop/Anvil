@@ -213,7 +213,7 @@ test('기존 START의 독립 예약·등록 서명·challenge로 한 번 발급�
   for(let i=0;i<3;i++)await h.newChallenge({...h.request,requestId:randomUUID(),clientNonce:randomBytes(32).toString('base64url')});
   const sixth={...h.request,requestId:randomUUID(),clientNonce:randomBytes(32).toString('base64url')};
   const over=await h.postChallenge(sixth);assert.equal(over.statusCode,429);assert.equal(over.json().code,'EXECUTION_CHALLENGE_RATE_LIMIT');
-  h.store.mode.offset+=120001;
+  h.store.mode.offset+=600001;
   assert.ok(h.store.now().getTime()>=Date.parse(h.f.tables.execution_grants![0]!.snapshot_json.expiresAt));
   const expired=await h.exchange();assert.equal(expired.statusCode,412);assert.equal(expired.json().credential,undefined);
  }finally{await h.app.close();}

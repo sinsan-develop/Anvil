@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import test from 'node:test';
 import {mkdir,lstat,realpath,readdir,readFile,writeFile,open,unlink,rmdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -8,13 +9,13 @@ const m:any=await import('../../../apps/connector/runtime/execution-client-file-
 const root='D:\\tmp\\anvil-v3-c3-client-file-qa-01',id='11111111-1111-4111-8111-111111111111',hash=(v:unknown)=>contentHash(canonicalJson(v)),ref={id,version:1,contentHash:'a'.repeat(64)},now=Date.parse('2026-10-19T12:00:00.000Z'),scope={projectId:id,executionId:id,executionGeneration:1};
 const key={...scope,requestKey:'b'.repeat(64)},limits={maxBytes:1048576,maxRequests:10};
 
-test('client 파일 저장은 잘못된 root/scope·무한 quota를 거절하며 다른 실행에는 파일을 만들지 않는다',async()=>{
+windowsTest('client 파일 저장은 잘못된 root/scope·무한 quota를 거절하며 다른 실행에는 파일을 만들지 않는다',async()=>{
  assert.equal(typeof m.SyntheticFileClientStore,'function');
  for(const [path,s,l] of [['relative',scope,limits],['D:\\',scope,limits],[root,{...scope,executionGeneration:0},limits],[root,scope,{...limits,maxBytes:Infinity}],[root,scope,{...limits,maxRequests:10001}]])assert.throws(()=>new m.SyntheticFileClientStore(path,s,l));
  const store=new m.SyntheticFileClientStore(root,scope,limits);await assert.rejects(store.exclusive({...key,executionGeneration:2},async()=>null),/CLIENT_SCOPE_MISMATCH/);
 });
 
-test('실파일 sync·재열기·불명/부분기록·잠금·quota·sync 오류는 요청 중복 없이 보존된다',async()=>{
+windowsTest('실파일 sync·재열기·불명/부분기록·잠금·quota·sync 오류는 요청 중복 없이 보존된다',async()=>{
  assert.equal(typeof m.SyntheticFileClientStore,'function');assert.equal(process.platform,'win32');
  await assert.rejects(lstat(root),(e:NodeJS.ErrnoException)=>e.code==='ENOENT');assert.equal((await realpath('D:\\tmp')).toUpperCase(),'D:\\TMP');
  await mkdir(root,{mode:0o700});const identity=await lstat(root),names=['normal','lost','partial','lock','scope','quota','sync'];

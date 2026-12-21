@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {NativePreparationClient} from '../../../apps/connector/runtime/native-preparation-client.ts';
 import * as Factory from '../../../apps/connector/runtime/native-preparation-factory-consumer.ts';
@@ -15,7 +16,7 @@ function connected(handler?:(ticket:any,factory:any,state:any)=>Promise<unknown>
 test('실제 NativeClient→발급 ticket→source helper는 원 authority·receipt·record·permit 문맥으로 factory1을 연결한다',async()=>{const f=connected();assert.equal((await f.client.run(f.authority,id(30))).state,'CREATED_OBSERVED');assert.equal(f.state.effects,1);assert.equal(f.records().length,2);assert.equal(f.records()[1].snapshot.state,'FACTORY_ATTEMPTED');await assert.rejects(()=>consumeContext(f.state.ticket,f.factory));assert.equal(f.state.effects,1);});
 
 const settle=()=>new Promise<void>(r=>setImmediate(r));
-async function entered(predicate:()=>boolean){for(let n=0;n<100&&!predicate();n++)await settle();assert(predicate(),'CONTEXT_STAGE_NOT_ENTERED');}
+async function entered(predicate:()=>boolean){for(const within=waitLimit();!predicate()&&within();)await settle();assert(predicate(),'CONTEXT_STAGE_NOT_ENTERED');}
 
 test('임의 consume getter·JSON 복제·상속 ticket·동일값 다른 factory는 실행0이고 실제 ticket만 일회 소비한다',async()=>{let getter=0,fakeCalls=0;const f=connected(async(ticket,factory,state)=>{const fake={get consume(){getter++;return()=>{fakeCalls++;};}};for(const copied of[fake,{},Object.assign({},ticket),Object.create(ticket)])await assert.rejects(()=>consumeContext(copied,factory));const other={...factory,invoke:async()=>{fakeCalls++;return{state:'CREATED_OBSERVED'};}};await assert.rejects(()=>consumeContext(ticket,other));assert.equal(getter,0);assert.equal(fakeCalls,0);assert.throws(()=>JSON.stringify(ticket));state.context=await consumeContext(ticket,factory);assert(Object.isFrozen(state.context.permit.snapshot));state.effects++;await assert.rejects(()=>consumeContext(ticket,factory));await assert.rejects(()=>ticket.consume());return{state:'CREATED_OBSERVED'};});assert.equal((await f.client.run(f.authority,id(30))).state,'CREATED_OBSERVED');assert.equal(f.state.effects,1);});
 

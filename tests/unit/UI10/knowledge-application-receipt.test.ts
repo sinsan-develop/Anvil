@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -67,7 +68,7 @@ async function fixture(){
  const nodes=(predicate:(n:MemoryNode)=>boolean)=>{const all:MemoryNode[]=[];function visit(n:MemoryNode){if(predicate(n))all.push(n);n.childNodes.forEach(visit);}visit(container);return all;};
  const button=(name:string)=>{const b=nodes(n=>n.tagName==='BUTTON'&&n.textContent===name)[0];assert(b,name+' / '+container.textContent);return b;};
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let n=0;n<100&&!check();n++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(name:string)=>{const b=button(name);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  await ui.React.act(async()=>render());
  return{client,writes,packets,gets,receipts,records,responses,defer:()=>{deferChanges=true;},flush:async()=>{deferChanges=false;await ui.React.act(async()=>{for(const apply of queued.splice(0))apply();});},setConstitution:(v:any)=>{constitution=v;},button,click,wait,settle,container,store:()=>store,lost:()=>lost,changes:()=>changes,fail:()=>{fail=true;},hold:()=>{hold=deferred<Response>();return hold;},replace:async(b:any)=>{store={...store,buffers:{...store.buffers,[pid]:b}};await ui.React.act(async()=>render());},route:async(show:boolean)=>{shown=show;await ui.React.act(async()=>render());},context:async(s=session,p=pid)=>{if(s!==currentSession)scope={};currentSession=s;currentProject=p;await ui.React.act(async()=>render());},close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
@@ -182,7 +183,7 @@ test('실제 App의 저장→닫기→다른 화면→재진입은 영수증을 
  const originalUi=ui;ui=new Function(uiCode)();
  const window=document.defaultView,oldLocation=window.location,oldAdd=window.addEventListener,oldRemove=window.removeEventListener;window.location=location;window.addEventListener=addEventListener;window.removeEventListener=removeEventListener;window.matchMedia=()=>({matches:false});document.getElementById=()=>null;
  const container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);
- const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));}),wait=async(check:()=>boolean)=>{for(let n=0;n<100&&!check();n++)await settle();assert(check(),container.textContent);};
+ const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));}),wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(name:string)=>{const b=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);assert(b,name);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const nav=async(hash:string)=>{await ui.React.act(async()=>{location.hash=hash;for(const fn of events.get('hashchange')??[])fn();});};
  try{await ui.React.act(async()=>root.render(ui.React.createElement(ui.App)));await wait(()=>nodes().some(n=>n.tagName==='BUTTON'&&n.textContent==='지식 원문 보기'));

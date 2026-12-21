@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import test,{before,after} from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -79,7 +80,7 @@ async function mounted(transport:typeof fetch,providedSession:any=structuredClon
  function Host(){const [value,set]=ui.React.useState(initialBuffer);buffer=value;setParent=set;return ui.React.createElement(ui.ApprovalsPage,{...props,buffer:value,onChange:(change:any)=>{changes++;if(!parentMode){set(change);return;}set((previous:any)=>{const next=typeof change==='function'?change(previous):change;if(parentMode==='REJECT_FAILURE')return next?.decision?.failure?previous:next;if(next?.decision?.pending&&!previous?.decision?.pending){if(parentMode==='REJECT_PENDING')return previous;return{...previous,decision:{...previous.decision,reason:'부모의 별도 판단',acknowledged:false,pending:null}};}return next;});}});}
  const render=async()=>{await ui.React.act(async()=>root.render(ui.React.createElement(Host)));};
  const flush=async()=>{await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});};
- const wait=async(check:()=>boolean)=>{for(let n=0;n<100&&!check();n++)await flush();assert(check(),'메모리 관측 정착 / '+container.textContent.slice(0,700));};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await flush();assert(check(),'메모리 관측 정착 / '+container.textContent.slice(0,700));};
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const click=async(text:string)=>{const node=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===text);assert(node,text);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const fillDecision=async(reason:string)=>{for(const [kind,target]of[['reason',{value:reason}],['ack',{checked:true}]] as const){const node=kind==='reason'?nodes().find(n=>n.getAttribute('aria-label')==='결정 이유'):nodes().find(n=>n.tagName==='INPUT'&&((n as any).type==='checkbox'||n.getAttribute('type')==='checkbox'));assert(node,'명시 이유/확인 입력');const key=Object.keys(node).find(k=>k.startsWith('__reactProps$'));assert(key);await ui.React.act(async()=>(node as any)[key].onChange({target}));}};

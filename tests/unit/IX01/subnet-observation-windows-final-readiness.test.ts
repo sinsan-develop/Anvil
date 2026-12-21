@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {windowsTest} from '../../support/windows-test.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -53,7 +54,7 @@ ${body}`;
  const r=spawnSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command','$s=[Console]::In.ReadToEnd(); & ([scriptblock]::Create($s))'],{input:script,encoding:'utf8',timeout:20000,maxBuffer:65536,windowsHide:true});
  assert.equal(r.error,undefined);assert.equal(r.status,0,`RAM PowerShell exit ${r.status}`);return JSON.parse(r.stdout.trim());
 }
-test('IX01 final readiness RAM: 8역할 원 순회·config 각각 read1·alias 결합·비교만·원 바이트 소거',()=>{
+windowsTest('IX01 final readiness RAM: 8역할 원 순회·config 각각 read1·alias 결합·비교만·원 바이트 소거',()=>{
  const r=ram(`
 $command=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(command).toString('base64')}'))
 $ct=$null;$ce=$null;$ca=[Management.Automation.Language.Parser]::ParseInput($command,[ref]$ct,[ref]$ce)
@@ -96,7 +97,7 @@ $cleared=$true;foreach($owned in $captured){if(@($owned|Where-Object {$_ -ne 0})
  const other=readSubnetWindowsFinalReadinessResult(encode(changed),expectedBinding);assert.equal(other.status,'COMPARISON_ONLY');if(other.status!=='COMPARISON_ONLY')assert.fail('COMPARISON');
  assert.notEqual(other.identity.configurationSha256,comparison.identity.configurationSha256);assert.equal(other.identity.knownHostsSha256,comparison.identity.knownHostsSha256);
 });
-test('IX01 final readiness RAM: USER 불명·SYSTEM 누적·trust/시한/close 실패 후 후속0 및 소거',()=>{
+windowsTest('IX01 final readiness RAM: USER 불명·SYSTEM 누적·trust/시한/close 실패 후 후속0 및 소거',()=>{
  const rows=ram(String.raw`
 $originalUser=$contents.USER_CONFIG;$originalSystem=$contents.SYSTEM_CONFIG
 $out=@();foreach($mode in @('user','duplicate','trust-link','deadline','close')){
@@ -113,7 +114,7 @@ $out=@();foreach($mode in @('user','duplicate','trust-link','deadline','close'))
  assert(!rows[1].observed.includes('USER_TRUST'));assert.deepEqual(rows[1].result.diagnostic,{role:'SYSTEM_CONFIG',line:1});
  assert(!rows[2].observed.includes('USER_TRUST_2'));assert.equal(rows[3].opens,0);assert(!rows[4].observed.includes('USER_CONFIG'));
 });
-test('IX01 final readiness RAM: config 명시 부재는 read0·UNSET이며 준비 권위로 승격0',()=>{
+windowsTest('IX01 final readiness RAM: config 명시 부재는 read0·UNSET이며 준비 권위로 승격0',()=>{
  const r=ram(String.raw`
 $allObserve=$ports.Observe
 $ports.Observe={param($path,$dir,$leaf) $v=&$allObserve $path $dir $leaf;if($byPath[$path].kind -ceq 'CONFIG'){$v.state='ABSENT'};return $v}

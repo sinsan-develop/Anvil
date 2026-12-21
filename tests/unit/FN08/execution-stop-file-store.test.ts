@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
@@ -8,7 +9,7 @@ import {Codex0161Codec} from '../../../apps/connector/adapters/primary/codec.ts'
 import {SyntheticPrimaryStopTransport} from '../../../apps/connector/adapters/primary/session-transport.ts';
 const mod:any=await import('../../../apps/connector/runtime/execution-stop-file-store.ts').catch((e:NodeJS.ErrnoException)=>{if(e.code==='ERR_MODULE_NOT_FOUND')return{};throw e;});
 const root='D:\\tmp\\anvil-v3-c3-stop-store-qa-01',hash=(v:unknown)=>contentHash(canonicalJson(v)),frame=(v:unknown)=>Buffer.from(canonicalJson(v)+'\n'),at=Date.parse('2026-10-19T12:00:00.000Z');
-test('실제 중지 journal은 sync 뒤 interrupt1회·재열기/응답유실 무재전송과 부분·잠금·quota·비동기 불명을 보존한다',async()=>{
+windowsTest('실제 중지 journal은 sync 뒤 interrupt1회·재열기/응답유실 무재전송과 부분·잠금·quota·비동기 불명을 보존한다',async()=>{
  assert.equal(typeof mod.SyntheticFileStopStore,'function');assert.equal(process.platform,'win32');await assert.rejects(lstat(root),(e:NodeJS.ErrnoException)=>e.code==='ENOENT');assert.equal((await realpath('D:\\tmp')).toUpperCase(),'D:\\TMP');await mkdir(root,{mode:0o700});const identity=await lstat(root),names=['normal','unknown','sync','abandon','quota','partial','lock','lockstat'];let prototype:any,descriptor:PropertyDescriptor|undefined,statDescriptor:PropertyDescriptor|undefined;
  try{
   for(const name of names)await mkdir(join(root,name),{mode:0o700});const id=randomUUID(),ref={id,version:1,contentHash:'a'.repeat(64)},scope={projectId:id,executionId:id,executionGeneration:1},key={...scope,commandId:id};

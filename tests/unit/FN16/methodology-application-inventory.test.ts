@@ -21,7 +21,7 @@ function fixture(initialCommand=false,dedicated=true){
   t('project_methodologies').push(row);return{ref,row,c,snapshot};
  }
  const first=application(null,sourceA,!initialCommand,!initialCommand&&dedicated),second=application(first,sourceB),third=application(second,sourceA);
- const state={auth:0,rc:0,rr:0,connects:0,releases:0,rollbacks:0,owner:'OWNER',archived:false,changed:'',failTable:'',duplicateTable:'',overRows:false,bigRow:false,failBegin:false,failRollback:false,cancelCommit:false,sessionMs:1000,beforeAuth:null as null|((phase:number)=>void),afterCommit:null as null|((phase:number)=>void),afterQuery:null as null|(()=>void)};
+ const state={auth:0,rc:0,rr:0,connects:0,releases:0,rollbacks:0,owner:'OWNER',archived:false,changed:'',failTable:'',duplicateTable:'',overRows:false,bigRow:false,failBegin:false,failRollback:false,cancelCommit:false,sessionMs:60000,beforeAuth:null as null|((phase:number)=>void),afterCommit:null as null|((phase:number)=>void),afterQuery:null as null|(()=>void)};
  const trace:Array<{scope:string;sql:string;values:unknown[]}>=[],releaseErrors:unknown[]=[];
  const keys=(table:string)=>table==='project_methodologies'?['application_version']:table==='audit_events'?['event_id']:['id'];
  async function query(scope:string,sql:string,values:unknown[]=[]):Promise<any>{

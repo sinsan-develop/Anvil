@@ -1,6 +1,6 @@
 import test from 'node:test';
+import {subnetObservationSource} from '../../support/subnet-observation-source.ts';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {createContext,SourceTextModule,SyntheticModule,Script} from 'node:vm';
 import {createRequire} from 'node:module';
@@ -8,7 +8,7 @@ const digest=(v:string|Uint8Array)=>createHash('sha256').update(v).digest('hex')
 const epoch=1800000000000;
 const input=()=>({proof:{attemptId:'11111111-1111-4111-8111-111111111111',helperHash:'e1228af0d86c599de9dd8439c809667b68f6bed842df304d12178746e525a8f4',approvalHash:'c'.repeat(64)},window:{issuedAt:epoch,expiresAt:epoch+60000},location:'USR_SBIN'});
 function row(q:any){return {schemaVersion:1,purpose:'IX01_SUBNET_IP_MEASUREMENT',basis:'FIXED_NODE_PATH_METADATA',...q.proof,...q.window,measuredAt:epoch+5000,location:q.location,measurement:{sha256:'a'.repeat(64),bytes:4096,metadata:{kind:'file',dev:'1',ino:'2',uid:0,gid:0,mode:0o100755,nlink:1,size:4096,rdev:'0',mtimeNs:'1',ctimeNs:'1'}}};}
-const read=(p:string)=>readFileSync(new URL('../../../'+p,import.meta.url));
+const read=subnetObservationSource;
 let built:Promise<any>|undefined;
 async function bundle(){const m=await import('../../../scripts/qa-ix01-subnet-observation-preflight-carrier.ts');return built??=m.buildSubnetPreflightBundle(read);}
 async function evaluate(text:string,mode='normal'){

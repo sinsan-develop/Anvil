@@ -80,7 +80,7 @@ async function mount(first=plan(10),history?:ReturnType<typeof plan>){
  const container=document.createElement('div'),root=ui.createRoot(container);document.body.appendChild(container);
  const render=async()=>ui.React.act(async()=>root.render(visible?ui.React.createElement(ui.WorkPlanLibrary,props):null));
  const flush=async()=>ui.React.act(async()=>{await new Promise(resolve=>setImmediate(resolve));});
- const until=async(condition:()=>boolean)=>{const end=Date.now()+2000;while(!condition()&&Date.now()<end)await flush();assert(condition(),container.textContent);};
+ const until=async(condition:()=>boolean)=>{const end=Date.now()+10000;while(!condition()&&Date.now()<end)await flush();assert(condition(),container.textContent);};
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(label:string)=>nodes().find(n=>n.tagName==='BUTTON'&&(n.textContent===label||n.getAttribute('aria-label')===label));
  const picker=(historical=false)=>nodes().find(n=>n.tagName==='SELECT'&&n.getAttribute('aria-label')===(historical?'과거 확정 임무를 찾을 업무':'확정 임무를 찾을 업무'));

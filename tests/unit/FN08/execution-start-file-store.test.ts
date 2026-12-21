@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import test from 'node:test';
 import {mkdir,lstat,readdir,readFile,writeFile,unlink,rmdir,realpath} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
@@ -9,7 +10,7 @@ const mode=process.env.ANVIL_C3_FILE_QA_MODE??'RED';assert(['RED','GREEN'].inclu
 const root=mode==='GREEN'?'D:\\tmp\\anvil-v3-c3-start-store-green-qa-01':'D:\\tmp\\anvil-v3-c3-start-store-qa-01';
 const id='11111111-1111-4111-8111-111111111111',ref={id,version:1,contentHash:'a'.repeat(64)},now=Date.parse('2026-10-19T12:00:00.000Z'),scope={projectId:id,executionId:id,executionGeneration:1};
 function sample(){const context={projectId:id,assignmentId:id,executionId:id,executionGeneration:1,connectionRef:ref,environmentRef:ref,authorizationReceiptRef:ref,capabilityRef:ref,budgetRef:ref,sourceScopes:[{sourceRootRef:ref,mappingRef:null,observationRef:ref,baselineRef:ref,targets:[{relativePath:'src/a.ts',kind:'FILE' as const,access:'READ' as const,recursive:false as const}]}]};const unsigned={schemaVersion:1,commandId:id,issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+30000).toISOString(),executorRegistrationRef:ref,context,operation:'START_SESSION',payload:{contextBundleRef:ref,optionsRef:ref}};return{...unsigned,envelopeHash:contentHash(canonicalJson(unsigned))};}
-test('새 전용 파일 수신함의 file.sync·재열기·UNKNOWN·불완전/잠금/다른범위 거절',async()=>{
+windowsTest('새 전용 파일 수신함의 file.sync·재열기·UNKNOWN·불완전/잠금/다른범위 거절',async()=>{
  assert.equal(typeof m.SyntheticFileStartStore,'function');assert.equal(process.platform,'win32');assert.equal(resolve(root),root);
  // 소진하지 않은 정확 root만 생성한다. 기존 root·파일은 덮거나 정리하지 않는다.
  await assert.rejects(lstat(root),(e:NodeJS.ErrnoException)=>e.code==='ENOENT');const parent=await realpath('D:\\tmp');assert.equal(parent.toUpperCase(),'D:\\TMP');

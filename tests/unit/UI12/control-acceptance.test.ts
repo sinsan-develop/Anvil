@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';import {build} from 'vite';import {fileURLToPath} from 'node:url';import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {ControlApi} from '../../../apps/web/src/features/control-handoff/api.ts';
 import {controlHash,createControlAcceptanceChain} from '../../../apps/server/modules/control-handoff/control-grant.ts';
 import {HandoffBudget,createControlHandoffEvidenceSource} from '../../../apps/server/modules/control-handoff/control-handoff-evidence-source.ts';
@@ -75,7 +76,7 @@ test('실제 target 화면은 고정 보호 head→원문을 명시 조회하며
  const props={client,projectId,session:target,buffer:original,onChange:()=>{changes++;return false;},onAuthenticationLost:()=>{throw Error('인증상실 없음');}};
  const all=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(all)];
  const click=async(label:string)=>{const node=all(container).find(n=>n.tagName==='BUTTON'&&n.textContent===label);assert.ok(node,label);assert.equal(node.disabled,false,label);await ui.React.act(async()=>{node.dispatchEvent({type:'click',button:0});});};
- const wait=async(text:string)=>{for(let i=0;i<40;i++){if(container.textContent.includes(text))return;await ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});}assert.fail('표시 정착 누락 '+text);};
+ const wait=async(text:string)=>{for(const within=waitLimit();within();){if(container.textContent.includes(text))return;await ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});}assert.fail('표시 정착 누락 '+text);};
  try{await ui.React.act(async()=>root.render(ui.React.createElement(ui.ControlAccessPage,props)));assert.equal(calls.length,0);
   await click('현재 제어 조회');await wait('OTHER_CLIENT');await click('내 요청 목록 조회');await wait('요청 1 원문 확인');await click('요청 1 원문 확인');await wait(request.snapshot.reason);
   await click('최신 보호요약 고정 원문 조회');await wait('보호 검산 UNKNOWN');assert.ok(calls.some(x=>x.includes('/protected-handoff-summaries/head?requestHash=')));assert.ok(calls.some(x=>x.includes('/protected-handoff-summaries/1?requestHash=')));assert.equal(changes,0);assert.equal(props.buffer,original);assert.ok(all(container).some(n=>n.tagName==='BUTTON'&&n.textContent.includes('인수 수락')&&n.disabled));

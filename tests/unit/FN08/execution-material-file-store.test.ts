@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import test from 'node:test';
 import fs,{mkdir,lstat,readdir,realpath,readFile,writeFile,open,unlink,rmdir} from 'node:fs/promises';
 import {syncBuiltinESMExports} from 'node:module';
@@ -11,10 +12,10 @@ function sample(){
  const unsigned={schemaVersion:1,commandId:id,issuedAt:new Date(at).toISOString(),expiresAt:new Date(at+60000).toISOString(),executorRegistrationRef:ref,context:{projectId:id,assignmentId:id,executionId:id,executionGeneration:1,connectionRef:ref,environmentRef:ref,authorizationReceiptRef:ref,capabilityRef:ref,budgetRef:ref,sourceScopes:[{sourceRootRef:ref,mappingRef:null,observationRef:ref,baselineRef:ref,targets:[{relativePath:'src/a.ts',kind:'FILE',access:'READ',recursive:false}]}]},operation:'START_SESSION',payload:{contextBundleRef:ref,optionsRef:ref}},envelope={...unsigned,envelopeHash:hash(unsigned)},bytes=Buffer.from('합성 파일 부분 자료'),snapshot={...scope,envelopeHash:envelope.envelopeHash,payloadRef:ref,sourceRef:ref,partIndex:1,partCount:1,byteOffset:0,sourceBytes:bytes.length,utf8Bytes:bytes.length,contentHash:contentHash(bytes),mediaType:'text/plain'},material={ref:{id:other,version:1,contentHash:hash(snapshot)},snapshot};
  return{envelope,material,bytes,response:{transport:'SYNTHETIC_ONLY',materialId:other,materialRef:material.ref,sourceRef:ref,partIndex:1,partCount:1,byteOffset:0,sourceBytes:bytes.length,contentHash:contentHash(bytes),mediaType:'text/plain',bytes,cacheControl:'no-store',completeContextVerified:false,executionAuthorized:false,dispatchPerformed:false}};
 }
-test('부분 파일 inbox는 잘못된 root·scope·무한 spool을 거절하고 다른 명령으로 쓰지 않는다',async()=>{
+windowsTest('부분 파일 inbox는 잘못된 root·scope·무한 spool을 거절하고 다른 명령으로 쓰지 않는다',async()=>{
  assert.equal(typeof m.SyntheticFileMaterialInbox,'function');for(const [path,s,l]of [['relative',scope,limits],['D:\\',scope,limits],[root,{...scope,executionGeneration:0},limits],[root,scope,{...limits,maxBytes:Infinity}],[root,scope,{...limits,maxParts:201}]])assert.throws(()=>new m.SyntheticFileMaterialInbox(path,s,l));const store=new m.SyntheticFileMaterialInbox(root,scope,limits);await assert.rejects(store.exclusive({...scope,commandId:other},async()=>null),/MATERIAL_SCOPE_MISMATCH/);
 });
-test('실파일 bytes/metadata sync·재열기와 고아/잠금/quota/각 sync 실패·버려진 callback을 fail-closed 보존한다',async()=>{
+windowsTest('실파일 bytes/metadata sync·재열기와 고아/잠금/quota/각 sync 실패·버려진 callback을 fail-closed 보존한다',async()=>{
  assert.equal(typeof m.SyntheticFileMaterialInbox,'function');assert.equal(process.platform,'win32');await assert.rejects(lstat(root),(e:NodeJS.ErrnoException)=>e.code==='ENOENT');assert.equal((await realpath('D:\\tmp')).toUpperCase(),'D:\\TMP');await mkdir(root,{mode:0o700});const identity=await lstat(root),names=['normal','partial','lock','quota','sync-blob','sync-meta','abandon','scope'];
  try{
   for(const name of names)await mkdir(join(root,name),{mode:0o700});const s=sample(),store=(name:string,l=limits)=>new m.SyntheticFileMaterialInbox(join(root,name),scope,l),receiver=(name:string,l=limits)=>new SyntheticMaterialReceiver(store(name,l),{context:s.envelope.context as any,executorRegistrationRef:ref},[s.material],{...limits,clock:()=>at});

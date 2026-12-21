@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -50,7 +51,7 @@ async function fixture(){
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(name:string)=>{const b=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);assert(b,name);return b;};
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let i=0;i<100&&!check();i++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(name:string)=>{const b=button(name);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  await ui.React.act(async()=>render());
  return{f,client,calls,queued,delayChange:()=>{deferChange=true;},applyChange:async()=>{const pending=queued.shift();assert(pending);await ui.React.act(async()=>{buffer=pending(buffer);render();});},button,click,wait,settle,container,buffer:()=>buffer,context:()=>context,lost:()=>lost,next:(r:Response)=>next=r,hold:()=>{hold=deferred<Response>();return hold;},replace:async(b:any)=>{buffer=b;await ui.React.act(async()=>render());},contextChange:async(c:any)=>{context=c;await ui.React.act(async()=>render());},session:async(s:any)=>{session=s;await ui.React.act(async()=>render());},project:async()=>{confirmed={...confirmed,projectId:f.otherProject};await ui.React.act(async()=>render());},route:async(show:boolean)=>{shown=show;await ui.React.act(async()=>render());},close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
@@ -96,7 +97,7 @@ test('부모 확정 임무 화면의 저장 맥락 버퍼가 자식 명시 선�
  const client=new ui.ApiClient(async(path:string)=>{calls.push(path);const key=path.split('/projects/'+f.draft.projectId+'/')[1]!;assert(key in f.responses,key);return Response.json(f.responses[key]);});
  const container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  function render(){root.render(ui.React.createElement(ui.AssignmentContentDecision,{client,session,draft:f.draft,buffer:null,onChange(){},contextBuffer:context,onContextChange(){},executionPreparationBuffer:buffer,onExecutionPreparationChange:(change:any)=>{buffer=change(buffer);render();},owner:true,busy:false,run:(fn:()=>Promise<void>)=>{void fn().catch(e=>errors.push(e));}}));}
- const wait=async(check:()=>boolean)=>{for(let i=0;i<100&&!check();i++)await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});assert(check(),container.textContent+' '+String(errors));};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});assert(check(),container.textContent+' '+String(errors));};
  const click=async(name:string)=>{const b=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);assert(b,name);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  try{await ui.React.act(async()=>render());assert.equal(calls.length,0);await click('확정 임무 원본 재조회');await wait(()=>container.textContent.includes(label));assert.equal(calls.length,2);assert.equal(buffer.draft.contextBundleRef,null);await click(label);await wait(()=>!!buffer.draft.contextBundleRef);assert.deepEqual(buffer.draft.contextBundleRef,f.context.ref);assert.equal(calls.length,3);assert.deepEqual(errors,[]);}finally{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}
 });
@@ -119,7 +120,7 @@ test('같은 확정 임무의 보호 맥락 원문을 명시 선택해 기존 �
  const button=(name:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);
  function render(){root.render(ui.React.createElement(ui.AssignmentContentDecision,{client,session,draft:f.draft,buffer:null,onChange(){},contextBuffer:null,onContextChange(){},executionPreparationBuffer:buffer,onExecutionPreparationChange:(change:any)=>{buffer=change(buffer);render();},owner:true,busy:false,run:(fn:()=>Promise<void>)=>{void fn().catch(e=>errors.push(e));}}));}
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let i=0;i<100&&!check();i++)await settle();assert(check(),container.textContent+' '+String(errors));};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent+' '+String(errors));};
  const click=async(name:string)=>{const b=button(name);assert(b&&!b.disabled,name);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const open=async()=>{await click('확정 임무의 준비 후보 목록');await wait(()=>!!button('이 후보 정확 재조회'));await click('이 후보 정확 재조회');await wait(()=>container.textContent.includes('이번 조회 원문 대조:'));};
  const savedRoute=window.location.hash;

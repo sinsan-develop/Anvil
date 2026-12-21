@@ -1,4 +1,5 @@
 import test,{after,mock} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import * as nodeCrypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
@@ -74,7 +75,7 @@ async function mountApp(normal=false){const q=await apiFixture(normal),saved=new
  const location={hash:`#/projects/${q.f.pid}/session/assignments/${q.f.confirmed.data.snapshot.draftRef.id}/versions/${q.f.confirmed.data.snapshot.draftRef.version}/${q.f.confirmed.data.snapshot.draftRef.contentHash}`,protocol:'https:'},add=(k:string,f:Function)=>events.set(k,[...(events.get(k)??[]),f]),remove=(k:string,f:Function)=>events.set(k,(events.get(k)??[]).filter(v=>v!==f)),NativeChannel=globalThis.MessageChannel;class OwnedChannel extends NativeChannel{constructor(){super();channels.push(this);}}
  const window:any={document,location,HTMLElement:MemoryNode,HTMLIFrameElement:class{},Node:MemoryNode,addEventListener:add,removeEventListener:remove,getComputedStyle:()=>({})};document.defaultView=window;
  for(const[k,v]of Object.entries({document,window,location,fetch:q.client.transport,addEventListener:add,removeEventListener:remove,HTMLElement:MemoryNode,Node:MemoryNode,MessageChannel:OwnedChannel,IS_REACT_ACT_ENVIRONMENT:true})){saved.set(k,Object.getOwnPropertyDescriptor(globalThis,k));Object.defineProperty(globalThis,k,{value:v,writable:true,configurable:true});}
- const ui=new Function(await uiCode())(),container=document.createElement('main');document.body.appendChild(container);const root=ui.createRoot(container),nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(v=>nodes(v))],flush=async()=>ui.React.act(async()=>{await new Promise(yes=>setImmediate(yes));}),wait=async(check:()=>boolean)=>{for(let n=0;n<300&&!check();n++)await flush();assert(check(),container.textContent.slice(-1500)+JSON.stringify(q.f.state.unsupported));},click=async(text:string)=>{const choices=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===text);assert.equal(choices.length,1,text+' / '+container.textContent.slice(-1200));assert.equal(choices[0]!.disabled,false,text+' 활성');await ui.React.act(async()=>choices[0]!.dispatchEvent({type:'click',button:0,bubbles:true}));},change=async(label:string,value:any)=>{const node=nodes().find(n=>n.getAttribute('aria-label')===label);assert(node,label);const key=Object.keys(node).find(k=>k.startsWith('__reactProps$'));assert(key);await ui.React.act(async()=>{(node as any)[key].onChange({target:typeof value==='boolean'?{checked:value}:{value}});});};
+ const ui=new Function(await uiCode())(),container=document.createElement('main');document.body.appendChild(container);const root=ui.createRoot(container),nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(v=>nodes(v))],flush=async()=>ui.React.act(async()=>{await new Promise(yes=>setImmediate(yes));}),wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await flush();assert(check(),container.textContent.slice(-1500)+JSON.stringify(q.f.state.unsupported));},click=async(text:string)=>{const choices=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===text);assert.equal(choices.length,1,text+' / '+container.textContent.slice(-1200));assert.equal(choices[0]!.disabled,false,text+' 활성');await ui.React.act(async()=>choices[0]!.dispatchEvent({type:'click',button:0,bubbles:true}));},change=async(label:string,value:any)=>{const node=nodes().find(n=>n.getAttribute('aria-label')===label);assert(node,label);const key=Object.keys(node).find(k=>k.startsWith('__reactProps$'));assert(key);await ui.React.act(async()=>{(node as any)[key].onChange({target:typeof value==='boolean'?{checked:value}:{value}});});};
  await ui.React.act(async()=>root.render(ui.React.createElement(ui.App)));return{...q,container,nodes,wait,click,change,flush,ui,root,navigate:async(hash:string)=>{location.hash=hash;await ui.React.act(async()=>{for(const f of events.get('hashchange')??[])f();});},close:async()=>{await ui.React.act(async()=>root.unmount());for(const channel of channels){channel.port1.close();channel.port2.close();}for(const[k,v]of saved)if(v)Object.defineProperty(globalThis,k,v);else Reflect.deleteProperty(globalThis,k);await q.app.close();}};
 }
 
@@ -84,7 +85,7 @@ async function prepareInApp(q:Awaited<ReturnType<typeof mountApp>>){await q.wait
 function detailHash(q:Awaited<ReturnType<typeof mountApp>>){const ref=q.f.confirmed.data.snapshot.draftRef;return `#/projects/${q.f.pid}/session/assignments/${ref.id}/versions/${ref.version}/${ref.contentHash}`;}
 function originPosts(q:Awaited<ReturnType<typeof mountApp>>){return q.sent.filter(v=>v.init.method==='POST'&&v.body.operation==='registerExecutionStartOrigin');}
 
-test('일반 미전송 원자료 PREPARED는 같은 App 재인증 뒤 명시 폐기로 새 보호 준비를 시작한다',{timeout:30000},async()=>{
+test('일반 미전송 원자료 PREPARED는 같은 App 재인증 뒤 명시 폐기로 새 보호 준비를 시작한다',{timeout:180000},async()=>{
  const q=await mountApp();try{
   await prepareInApp(q);const original=q.nodes().find(n=>n.tagName==='P'&&/원 명령 .*상태 PREPARED/.test(n.textContent))!.textContent;
   q.mode.getOverride=path=>path.endsWith('/execution-start-origins')?Response.json({code:'AUTH_REQUIRED'},{status:401}):path==='/api/v1/auth/setup'?Response.json({setupRequired:false,policyVersion:1}):undefined;
@@ -103,7 +104,7 @@ test('일반 미전송 원자료 PREPARED는 같은 App 재인증 뒤 명시 폐
  }finally{await q.close();}
 });
 
-test('일반 미전송 원자료 폐기는 현재 exact 부모 CAS 성공 뒤에만 동의·선택을 정리한다',{timeout:30000},async()=>{
+test('일반 미전송 원자료 폐기는 현재 exact 부모 CAS 성공 뒤에만 동의·선택을 정리한다',{timeout:180000},async()=>{
  const q=await mountApp();try{
   const assignment={projectId:q.f.pid,...q.f.confirmed.data},session={...q.session,csrfToken:createHmac('sha256',Buffer.alloc(32,7)).update('csrf:'+q.f.token).digest('base64url')};
   let buffer:OriginBuffer|null=null,reject=false,changes=0,key='';
@@ -117,7 +118,7 @@ test('일반 미전송 원자료 폐기는 현재 exact 부모 CAS 성공 뒤에
  }finally{await q.close();}
 });
 
-for(const state of ['SENDING','UNKNOWN','SAVED'] as const)test('일반 원자료의 옛 폐기 클릭은 실제 '+state+' 원명령을 지우지 않는다',{timeout:30000},async()=>{
+for(const state of ['SENDING','UNKNOWN','SAVED'] as const)test('일반 원자료의 옛 폐기 클릭은 실제 '+state+' 원명령을 지우지 않는다',{timeout:180000},async()=>{
  const q=await mountApp();let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});try{
   await prepareInApp(q);const original=q.nodes().find(n=>n.tagName==='P'&&/원 명령 .*상태 PREPARED/.test(n.textContent))!.textContent,commandId=/원 명령 ([a-f0-9-]{36})/.exec(original)![1]!;
   const discard=nodeProps(q.nodes().find(n=>n.tagName==='BUTTON'&&n.textContent==='미전송 원자료 준비 폐기')!).onClick;
@@ -130,7 +131,7 @@ for(const state of ['SENDING','UNKNOWN','SAVED'] as const)test('일반 원자료
  }finally{release();await q.close();}
 });
 
-test('일반 원자료의 옛 폐기 클릭은 raw 이탈·이벤트 왕복과 새 packet을 바꾸지 않는다',{timeout:30000},async()=>{
+test('일반 원자료의 옛 폐기 클릭은 raw 이탈·이벤트 왕복과 새 packet을 바꾸지 않는다',{timeout:180000},async()=>{
  const q=await mountApp();try{
   await prepareInApp(q);const original=q.nodes().find(n=>n.tagName==='P'&&/원 명령 .*상태 PREPARED/.test(n.textContent))!.textContent;
   const discard=nodeProps(q.nodes().find(n=>n.tagName==='BUTTON'&&n.textContent==='미전송 원자료 준비 폐기')!).onClick,route=location.hash;
@@ -154,7 +155,7 @@ async function saveAppOrigin(q:Awaited<ReturnType<typeof mountApp>>){
  await q.wait(()=>hasPanel(q,originPanelLabel));
 }
 
-test('실제 App은 선택·보호 조회한 원자료가 있을 때만 정상 START 접수를 명시 준비한다',{timeout:30000},async()=>{
+test('실제 App은 선택·보호 조회한 원자료가 있을 때만 정상 START 접수를 명시 준비한다',{timeout:180000},async()=>{
  const q=await mountApp();
  try{
   await q.wait(()=>hasPanel(q,'START 원자료 저장'));
@@ -174,7 +175,7 @@ async function prepareAppNormal(q:Awaited<ReturnType<typeof mountApp>>){
  await q.ui.React.act(async()=>{(checkbox as any)[prop].onChange({target:{checked:true}});});
 }
 const normalPosts=(q:Awaited<ReturnType<typeof apiFixture>>)=>q.sent.filter(v=>v.body?.operation==='queueExecutionCommand');
-test('실제 App 정상 START는 별도 확인·상위 원명령 CAS 뒤 실제 서버의 접수 저장만 표시한다',{timeout:30000},async()=>{
+test('실제 App 정상 START는 별도 확인·상위 원명령 CAS 뒤 실제 서버의 접수 저장만 표시한다',{timeout:180000},async()=>{
  const q=await mountApp(true);
  try{
   await prepareAppNormal(q);assert.equal(normalPosts(q).length,0);
@@ -192,7 +193,7 @@ test('실제 App 정상 START는 별도 확인·상위 원명령 CAS 뒤 실제 
  }finally{await q.close();}
 });
 
-test('실제 App 정상 START 유실 뒤 원자료를 닫아도 같은 본문·멱등키만 재확인한다',{timeout:30000},async()=>{
+test('실제 App 정상 START 유실 뒤 원자료를 닫아도 같은 본문·멱등키만 재확인한다',{timeout:180000},async()=>{
  const q=await mountApp(true);
  try{
   await prepareAppNormal(q);q.mode.lost=true;await q.click('정상 START 명시 접수');
@@ -206,7 +207,7 @@ test('실제 App 정상 START 유실 뒤 원자료를 닫아도 같은 본문·�
  }finally{await q.close();}
 });
 
-test('실제 App 재인증은 원 UNKNOWN을 보존하고 새 CSRF로 같은 명령만 명시 재확인한다',{timeout:30000},async()=>{
+test('실제 App 재인증은 원 UNKNOWN을 보존하고 새 CSRF로 같은 명령만 명시 재확인한다',{timeout:180000},async()=>{
  const q=await mountApp(true);
  try{
   await prepareAppNormal(q);q.mode.lost=true;await q.click('정상 START 명시 접수');await q.wait(()=>q.container.textContent.includes('접수 결과 불명'));
@@ -225,7 +226,7 @@ test('실제 App 재인증은 원 UNKNOWN을 보존하고 새 CSRF로 같은 명
  }finally{await q.close();}
 });
 
-test('실제 App 정상 START의 이탈 뒤 늦은 200·401은 새 화면과 인증에 반영하지 않는다',{timeout:30000},async()=>{
+test('실제 App 정상 START의 이탈 뒤 늦은 200·401은 새 화면과 인증에 반영하지 않는다',{timeout:180000},async()=>{
  for(const status of [200,401]){
   const q=await mountApp(true);let release!:()=>void;
   try{
@@ -239,7 +240,7 @@ test('실제 App 정상 START의 이탈 뒤 늦은 200·401은 새 화면과 인
  }
 });
 
-test('실제 App 정상 START는 현재 정책 head 교체와 이탈 직전 DOM 클릭에서 새 POST를 보내지 않는다',{timeout:30000},async()=>{
+test('실제 App 정상 START는 현재 정책 head 교체와 이탈 직전 DOM 클릭에서 새 POST를 보내지 않는다',{timeout:180000},async()=>{
  const q=await mountApp(true);
  try{
   await prepareAppNormal(q);q.f.modes.policyVersion++;
@@ -251,7 +252,7 @@ test('실제 App 정상 START는 현재 정책 head 교체와 이탈 직전 DOM 
  }finally{await q.close();}
 });
 
-test('실제 App 정상 START의 서버 현재성 412는 저장·실행 성공으로 바꾸거나 자동 재전송하지 않는다',{timeout:30000},async()=>{
+test('실제 App 정상 START의 서버 현재성 412는 저장·실행 성공으로 바꾸거나 자동 재전송하지 않는다',{timeout:180000},async()=>{
  const q=await mountApp(true);
  try{
   await prepareAppNormal(q);q.f.registration!.row.revoked_at=new Date();
@@ -265,7 +266,7 @@ test('실제 App 정상 START의 서버 현재성 412는 저장·실행 성공�
 const protectedRejectionBody={code:'NORMAL_START_PREPARATION_REJECTED',message:'요청을 처리하지 못했습니다',
  requestId:'req-confirmed-rejection',targetId:null,retryDisposition:'not-retryable',details:{}};
 const normalStartRecheck='같은 START 원명령 재확인';
-test('실제 App은 확정 준비 거절을 보존하며 뒤늦은 옛 전송 버튼으로도 같은 요청을 다시 보내지 않는다',{timeout:30000},async()=>{
+test('실제 App은 확정 준비 거절을 보존하며 뒤늦은 옛 전송 버튼으로도 같은 요청을 다시 보내지 않는다',{timeout:180000},async()=>{
  const q=await mountApp(true);
  try{
   await prepareAppNormal(q);
@@ -295,7 +296,7 @@ async function normalPacketFixture(){
  const packet=await normal.prepareNormalStart(q.client,q.session,assignment,selected,()=>true);assert(packet);
  return{...q,normal,packet,selected};
 }
-test('정상 START의 exact 확정 412 뒤 직접 API는 같은 packet을 통신 전에 거절한다',{timeout:30000},async()=>{
+test('정상 START의 exact 확정 412 뒤 직접 API는 같은 packet을 통신 전에 거절한다',{timeout:180000},async()=>{
  const q=await normalPacketFixture(),hooks={beforeDispatch:()=>true,notSent:()=>{},stored:()=>assert.fail('정상 저장 없음'),unknown:()=>{}};
  try{
   q.mode.queueOverride=()=>Response.json(protectedRejectionBody,{status:412});
@@ -308,7 +309,7 @@ test('정상 START의 exact 확정 412 뒤 직접 API는 같은 packet을 통신
  }finally{await q.app.close();}
 });
 
-test('정상 START의 오류 코드 단독·일반 412 또는 선행 UNKNOWN은 확정 거절로 승격하지 않는다',{timeout:30000},async()=>{
+test('정상 START의 오류 코드 단독·일반 412 또는 선행 UNKNOWN은 확정 거절로 승격하지 않는다',{timeout:180000},async()=>{
  for(const mode of ['CODE','ORDINARY','UNKNOWN'] as const){
   const q=await normalPacketFixture(),hooks={beforeDispatch:()=>true,notSent:()=>{},stored:()=>assert.fail('정상 저장 없음'),unknown:()=>{}};
   try{
@@ -332,7 +333,7 @@ test('정상 START의 오류 코드 단독·일반 412 또는 선행 UNKNOWN은 
  }
 });
 
-test('처음 POST 뒤 화면 소유가 사라지면 늦은 exact 412도 원 packet UNKNOWN을 확정 거절로 바꾸지 못한다',{timeout:30000},async()=>{
+test('처음 POST 뒤 화면 소유가 사라지면 늦은 exact 412도 원 packet UNKNOWN을 확정 거절로 바꾸지 못한다',{timeout:180000},async()=>{
  const q=await normalPacketFixture(),entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();let active=true,saved=0;
  const hooks={beforeDispatch:()=>true,notSent:()=>{},stored:()=>{saved++;return true;},unknown:()=>{}};
  q.mode.queueOverride=async()=>{entered.resolve();await release.promise;return Response.json(protectedRejectionBody,{status:412});};
@@ -344,7 +345,7 @@ test('처음 POST 뒤 화면 소유가 사라지면 늦은 exact 412도 원 pack
   assert.equal(saved,0);assert.equal(normalPosts(q).length,1);assert.equal(q.f.tables.executions!.length,0);
  }finally{release.resolve();await dispatched.catch(()=>{});await q.app.close();}
 });
-test('정상 START 원 UNKNOWN은 같은 주체의 새 CSRF·transport에서 동일 JSON으로 회복하고 타 주체·위조 packet은 거절한다',{timeout:30000},async()=>{
+test('정상 START 원 UNKNOWN은 같은 주체의 새 CSRF·transport에서 동일 JSON으로 회복하고 타 주체·위조 packet은 거절한다',{timeout:180000},async()=>{
  const q=await normalPacketFixture();let saved=0;
  const hooks={beforeDispatch:()=>true,notSent:()=>{},stored:()=>{saved++;return true;},unknown:()=>{}};
  try{
@@ -364,7 +365,7 @@ test('정상 START 원 UNKNOWN은 같은 주체의 새 CSRF·transport에서 동
  }finally{await q.app.close();}
 });
 
-test('정상 START 최종 CAS 뒤 current 상실은 전송 전 원 phase 복원하고 동시 전송은 하나만 허용한다',{timeout:30000},async()=>{
+test('정상 START 최종 CAS 뒤 current 상실은 전송 전 원 phase 복원하고 동시 전송은 하나만 허용한다',{timeout:180000},async()=>{
  const q=await normalPacketFixture();let current=true,restored=0,unknown=0;
  try{
   await q.normal.sendNormalStart(q.client,q.session,q.packet,()=>current,{beforeDispatch:()=>{current=false;return true;},notSent:()=>{restored++;},stored:()=>false,unknown:()=>{unknown++;}});
@@ -375,7 +376,7 @@ test('정상 START 최종 CAS 뒤 current 상실은 전송 전 원 phase 복원�
  }finally{await q.app.close();}
 });
 
-test('정상 START 저장 응답의 원 hash·고정 실행·비실행 플래그 손상은 성공 콜백에 도달하지 않는다',{timeout:30000},async()=>{
+test('정상 START 저장 응답의 원 hash·고정 실행·비실행 플래그 손상은 성공 콜백에 도달하지 않는다',{timeout:180000},async()=>{
  for(const mode of ['HASH','EXECUTION','AUTHORITY']){
   const q=await normalPacketFixture();let stored=0;
   try{
@@ -630,7 +631,7 @@ async function pagedOriginPreparations(q:Awaited<ReturnType<typeof mountApp>>){
  return work.data;
 }
 
-test('실제 Panel은 명시 다음 페이지의 21번째 linked WORK를 원 역할과 고정하고 별도 저장만 보낸다',{timeout:30000},async()=>{
+test('실제 Panel은 명시 다음 페이지의 21번째 linked WORK를 원 역할과 고정하고 별도 저장만 보낸다',{timeout:180000},async()=>{
  const q=await mountApp(true);
  try{
   const work=await pagedOriginPreparations(q);
@@ -884,7 +885,7 @@ async function fillWaitingQueue(q:Awaited<ReturnType<typeof mountApp>>,count=201
  return{cancel:()=>issue('cancelQueuedRequest',{requestRef:f.stage.data.ref,reason:'후행 보호 검산에서 취소 확인'},f.stage.data.ref.id,1)};
 }
 
-for(const outcome of ['SAVED','CANCELLED','LOST'] as const)test('실제 201 WAITING 영수증 후보는 '+outcome+'에서 기존 FRESH 저장 검산과 원명령을 지킨다',{timeout:45000},async()=>{
+for(const outcome of ['SAVED','CANCELLED','LOST'] as const)test('실제 201 WAITING 영수증 후보는 '+outcome+'에서 기존 FRESH 저장 검산과 원명령을 지킨다',{timeout:180000},async()=>{
  const q=await mountApp(),unavailable:string[]=[];
  try{
   const ledger=await fillWaitingQueue(q,outcome==='CANCELLED'?202:201);

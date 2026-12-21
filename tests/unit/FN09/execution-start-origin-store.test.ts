@@ -37,7 +37,7 @@ test('DB가 로컬보다 앞서도 실제 Session·첫 정책·첫 한도 수명
  }assert.deepEqual(observed,['SESSION:BOUND','POLICY:BOUND','BUDGET:BOUND']);
 });
 
-test('시계 차이가 있는 정상 저장은 단조 호출 잔여를 DB authorizedUntil로 환산하고 S/Q의 원 DB 기한은 보존한다',async()=>{const {ProjectExecutionStartOrigins}=await import('../../../apps/server/modules/executions/project-execution-start-origins.ts'),f=await executionStartOriginFixture({clockOffsetMs:20000}),raw=f.db.query,dbAt=(await raw('SELECT clock_timestamp() AS at')).rows[0].at.getTime();let seen=false;
+test('시계 차이가 있는 정상 저장은 단조 호출 잔여를 DB authorizedUntil로 환산하고 S/Q의 원 DB 기한은 보존한다',async()=>{const {ProjectExecutionStartOrigins}=await import('../../../apps/server/modules/executions/project-execution-start-origins.ts'),f=await executionStartOriginFixture({clockOffsetMs:20000,sessionMs:60000}),raw=f.db.query,dbAt=(await raw('SELECT clock_timestamp() AS at')).rows[0].at.getTime();let seen=false;
  f.db.query=async(sql:string,args:any[]=[])=>{if(sql.includes('fn09_execution_start_origin_reserve')){seen=true;const s=JSON.parse(args[6]),q=JSON.parse(args[7]),until=Date.parse(args[12]);assert(until>dbAt);assert(until<=dbAt+5000);assert.equal(s.recordedAt,new Date(dbAt).toISOString());assert.equal(s.expiresAt,f.actor.authSession.idleExpiresAt);assert.equal(q.expiresAt,s.expiresAt);assert(until<Date.parse(s.expiresAt));}return raw(sql,args);};
  const service=new ProjectExecutionStartOrigins(f.access,{queue:f.queue,preparations:f.preparations,applications:f.methods,budgets:f.limits}),result:any=await service.command(f.token,f.csrf,f.originCommand(),{expiresAt:Date.now()+5000});assert(seen);assert.equal(result.data.snapshot.executionAuthorized,false);assert.equal(f.active(),false);assert.equal(f.tables.origins!.length,1);
 });

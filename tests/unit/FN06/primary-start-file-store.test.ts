@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {windowsTest} from '../../support/windows-test.ts';
 import assert from 'node:assert/strict';
 import {mkdir,lstat,readdir,readFile,writeFile,open,unlink,rmdir,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -14,7 +15,7 @@ function harness(name:string,lost=false){
  const make=()=>{const codec=new Codex0161Codec({maxFrameBytes:8192,maxPending:1});codec.encodeRequest('initialize','init',{clientInfo:{name:'anvil',version:'0.1'}});codec.push(frame({id:'init',result:{codexHome:'C:\\synthetic',platformFamily:'windows',platformOs:'windows',userAgent:'synthetic'}}));codec.encodeInitialized();return new SyntheticPrimaryStartTransport(new m.SyntheticPrimaryFileStartStore(join(root,name),scope),materials,authority,wire,codec,{context,envelopeExecutorRef:ref,grantRef:ref},{clock:()=>at,timeoutMs:1000});};
  return{make,input:{envelope,permitRef:ref},calls:()=>calls};
 }
-test('전용실파일sync뒤codec시작·재열기중복0·유실UNKNOWN/부분/lock/범위/동시운영오류보존',async()=>{
+windowsTest('전용실파일sync뒤codec시작·재열기중복0·유실UNKNOWN/부분/lock/범위/동시운영오류보존',async()=>{
  assert.equal(typeof m.SyntheticPrimaryFileStartStore,'function');assert.equal(process.platform,'win32');await assert.rejects(lstat(root),(e:NodeJS.ErrnoException)=>e.code==='ENOENT');assert.equal((await realpath('D:\\tmp\\anvil-v3-stage-b')).toUpperCase(),'D:\\TMP\\ANVIL-V3-STAGE-B');await mkdir(root,{mode:0o700});const identity=await lstat(root),names=['normal','lost','partial','lock','scope','poison','expired-read','expired-write'];
  let syncPrototype:any,oldSync:PropertyDescriptor|undefined;
  try{
