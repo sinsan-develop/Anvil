@@ -10,6 +10,7 @@ export class ApiError extends Error {
       CONNECTION_LOST: '서버에 연결하지 못했습니다. 요청을 자동으로 다시 보내지 않았습니다.',
       RESPONSE_INVALID: '서버 응답 형식을 확인할 수 없습니다.',
       NOT_FOUND: '요청한 대상을 찾을 수 없습니다. 아직 연결되지 않은 기능일 수 있습니다.',
+      COMMON_SETUP_SELECTION_CONFLICT: '선택한 도구·환경 원형이 개정되었거나 회수되었습니다. 총괄·환경 단계에서 현재 원형을 다시 선택하거나 선택을 해제하고 중간 저장하세요.',
       STORAGE_FAILED: '자료를 처리하지 못했습니다. 성공으로 확인되지 않았습니다.',
     };
     super(messages[code] ?? '요청을 처리하지 못했습니다. 결과를 확인한 뒤 다시 시도하세요.');
