@@ -63,9 +63,10 @@ export async function simulateControl(admin: Pool, projectId: string, change: { 
 export const simulateMembershipRevoked = (admin: Pool, projectId: string, userId: string) => updateWithoutTriggers(admin, 'project_members', 'UPDATE anvil.project_members SET revoked_at=clock_timestamp() WHERE project_id=$1 AND user_id=$2', [projectId, userId]);
 
 /** 같은 명령을 동시에 보내면 하나만 처리된다. 나머지는 같은 결과이거나 정확히 정해진 409여야 한다. 처리된 응답을 돌려준다. */
-export function singleFlight<T extends { statusCode: number; body: string; json(): any }>(responses: readonly T[], status: number, busyCode: string): T {
+// 먼저 온 업로드가 파일을 쓰는 중이면 나중 요청은 409가 아니라 503 '결과 확인 필요'를 받는다. 그런 경로만 inProgressCode를 넘긴다.
+export function singleFlight<T extends { statusCode: number; body: string; json(): any }>(responses: readonly T[], status: number, busyCode: string, inProgressCode?: string): T {
   const done = responses.filter(item => item.statusCode === status);
   if (!done.length) throw Error('QA_NO_WINNER: ' + responses.map(item => item.body).join(' | '));
-  for (const item of responses) if (item.statusCode === status ? item.body !== done[0]!.body : item.statusCode !== 409 || item.json().code !== busyCode) throw Error('QA_UNEXPECTED_CONCURRENT_RESULT: ' + item.body);
+  for (const item of responses) if (item.statusCode === status ? item.body !== done[0]!.body : !(item.statusCode === 409 && item.json().code === busyCode || item.statusCode === 503 && inProgressCode !== undefined && item.json().code === inProgressCode)) throw Error('QA_UNEXPECTED_CONCURRENT_RESULT: ' + item.body);
   return done[0]!;
 }
