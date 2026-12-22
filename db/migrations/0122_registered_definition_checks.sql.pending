@@ -1,0 +1,49 @@
+-- 연결 정의·환경·능력 보고 저장과 등록 연결의 책임 세션 예약이 실패하는 세 결함을 고친다.
+-- 1) native_preparation_capacity: 행 변수와 표 별칭이 모두 x라서 별칭의 열을 읽지 못한다. 별칭만 q로 바꾼다.
+-- 2) 앱 역할로 도는 네 함수가 앱 역할에 실행 권한이 없는 connection_definition_proof·fn01_hash·fn14_record_ref에 닿는다.
+--    저장된 정의 한 건의 완결 여부만 돌려주는 connection_definition_verified를 두고 네 함수가 이것을 부르게 한다.
+--    기존 함수의 실행 권한과 실행 주체는 바꾸지 않는다. 새 함수는 식별자만 받으므로 호출자가 만든 행을 검산시킬 수 없다.
+-- 3) environment_configuration_relations·environment_approval_relations: 변수와 함수 별칭이 모두 h·r이라 42702가 나고, 함수가 이를 false로 바꿔 전체 환경 정의가 거절된다.
+--    0118과 같이 #variable_conflict use_column을 붙인다. 지금 오류가 나는 모호한 참조만 열로 해석하며 검사 조건은 같다.
+-- 원문 해시나 바꿀 문장의 수가 예상과 다르면 아무것도 바꾸지 않고 멈춘다. 소유자와 실행 권한은 CREATE OR REPLACE로 유지된다.
+DO $fix$
+DECLARE item record;body text;definition text;changed text;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'DEFINITION_FIX_MIGRATOR_REQUIRED';END IF;
+ CREATE FUNCTION anvil.connection_definition_verified(pid uuid,cid uuid,ver bigint) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $body$
+ SELECT EXISTS(SELECT 1 FROM anvil.connection_definition_versions v WHERE v.project_id=pid AND v.connection_id=cid AND v.version=ver
+  AND anvil.connection_definition_valid(v.definition_json) AND anvil.fn01_hash(v.definition_json)=v.content_hash AND anvil.connection_definition_proof(v));
+$body$;
+ REVOKE ALL ON FUNCTION anvil.connection_definition_verified(uuid,uuid,bigint) FROM PUBLIC;
+ GRANT EXECUTE ON FUNCTION anvil.connection_definition_verified(uuid,uuid,bigint) TO anvil_v3_app;
+ FOR item IN SELECT * FROM (VALUES
+  ('anvil.native_preparation_capacity(uuid)','3f1ed7bc927a4947f14b0bf4fba57871',
+   'SELECT COALESCE(sum(x.n_bytes),0),COALESCE(sum(x.n_slots),0) INTO future_nbytes,future_nslots FROM anvil.native_receive_storage_reservations r CROSS JOIN LATERAL anvil.fn76_reservation_remaining(r) x WHERE r.project_id=p;',
+   'SELECT COALESCE(sum(q.n_bytes),0),COALESCE(sum(q.n_slots),0) INTO future_nbytes,future_nslots FROM anvil.native_receive_storage_reservations r CROSS JOIN LATERAL anvil.fn76_reservation_remaining(r) q WHERE r.project_id=p;'),
+  ('anvil.fn06_definition_report_current(uuid,uuid,jsonb)','19d9a0fc2e6aa04cf3cee0676680bda2',
+   'anvil.connection_definition_valid(v.definition_json) AND anvil.connection_definition_proof(v)',
+   'anvil.connection_definition_verified(v.project_id,v.connection_id,v.version)'),
+  ('anvil.fn06_definition_report_complete(uuid)','0cf70fb7181db59e474dbaa0bd36d899',
+   'anvil.fn01_hash(v.definition_json)=v.content_hash AND anvil.connection_definition_proof(v)',
+   'anvil.connection_definition_verified(v.project_id,v.connection_id,v.version)'),
+  ('anvil.guard_responsible_session()','c87f5641784d9c903861d3eda0306d46',
+   'NOT anvil.connection_definition_valid(definition.definition_json) OR NOT anvil.connection_definition_proof(definition) OR anvil.fn01_hash(definition.definition_json) IS DISTINCT FROM definition.content_hash',
+   'NOT anvil.connection_definition_verified(definition.project_id,definition.connection_id,definition.version)'),
+  ('anvil.fn09_registered_binding_complete()','04cbf72b3ef053ceead91362a6b23dcf',
+   'NOT anvil.connection_definition_proof(d)',
+   'NOT anvil.connection_definition_verified(d.project_id,d.connection_id,d.version)'),
+  ('anvil.environment_configuration_relations(anvil.environment_configuration_versions,boolean,uuid,uuid)','1de349f5c701885f580e45d2e70e6443',
+   'DECLARE d jsonb:=v.snapshot_json->''definition'';',
+   '#variable_conflict use_column'||E'\n'||'DECLARE d jsonb:=v.snapshot_json->''definition'';'),
+  ('anvil.environment_approval_relations(anvil.environment_configuration_versions,jsonb,uuid,uuid)','12e262dfdbef005602f6f4d843958a2b',
+   'DECLARE d jsonb:=v.snapshot_json->''definition'';',
+   '#variable_conflict use_column'||E'\n'||'DECLARE d jsonb:=v.snapshot_json->''definition'';')
+ ) AS expected(signature,source_md5,old_text,new_text) LOOP
+  SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid=item.signature::pg_catalog.regprocedure;
+  changed=pg_catalog.replace(body,item.old_text,item.new_text);
+  IF pg_catalog.md5(body)<>item.source_md5 OR pg_catalog.strpos(definition,'AS $function$'||body)=0
+   OR pg_catalog.length(body)-pg_catalog.length(pg_catalog.replace(body,item.old_text,''))<>pg_catalog.length(item.old_text)
+   THEN RAISE EXCEPTION 'DEFINITION_FIX_SOURCE_CHANGED: %',item.signature;END IF;
+  EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);
+ END LOOP;
+END;$fix$;
