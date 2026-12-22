@@ -1,0 +1,33 @@
+-- 저장이 느려지는 원인인 전체 검사의 중복 실행을 줄인다.
+-- connection_definition_capacity는 프로젝트의 환경 버전·연결 정의·능력 보고와 용량 장부를 모두 다시 검증한다.
+-- commands·authorization_receipts·audit_events는 행 변경 하나마다 connection_definition_final·environment_approval_final·
+-- environment_configuration_final이 같은 전체 검사를 각각 실행한다. 세 함수 중 마지막 순서인 environment_configuration_final만 실행하게 한다.
+-- 세 표의 모든 INSERT·UPDATE·DELETE는 계속 전체 검사를 한 번 받는다. 각 함수의 고유 검사와 다른 표의 전체 검사는 그대로 둔다.
+-- '이미 검사함' 표시는 두지 않는다. 앱 역할이 위조하거나 검사 뒤의 변경을 놓칠 수 있기 때문이다.
+-- 남기는 트리거가 예상과 다르거나 원문 해시가 다르면 아무것도 바꾸지 않고 멈춘다. 소유자와 실행 권한은 CREATE OR REPLACE로 유지된다.
+DO $fix$
+DECLARE item record;body text;definition text;changed text;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'FINAL_CHECK_MIGRATOR_REQUIRED';END IF;
+ -- 남길 검사가 세 표에서 INSERT·DELETE·UPDATE 행마다(tgtype 29) 조건 없이, 지연 실행으로 켜져 있어야 한다.
+ IF (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE NOT t.tgisinternal AND t.tgenabled='O' AND t.tgtype=29 AND t.tgdeferrable AND t.tginitdeferred AND t.tgqual IS NULL AND t.tgattr=''::pg_catalog.int2vector
+  AND t.tgfoid='anvil.environment_configuration_final()'::pg_catalog.regprocedure
+  AND t.tgrelid IN('anvil.commands'::pg_catalog.regclass,'anvil.authorization_receipts'::pg_catalog.regclass,'anvil.audit_events'::pg_catalog.regclass))<>3
+  OR (SELECT pg_catalog.md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid='anvil.environment_configuration_final()'::pg_catalog.regprocedure)<>'7c1ebfee75c98905dd664acb2140d7cd'
+  THEN RAISE EXCEPTION 'FINAL_CHECK_KEEPER_CHANGED';END IF;
+ FOR item IN SELECT * FROM (VALUES
+  ('anvil.connection_definition_final()','621e37aa853d9cf4a722c62c39e8a237',
+   'PERFORM anvil.connection_definition_capacity(p);',
+   'IF TG_TABLE_NAME NOT IN(''commands'',''authorization_receipts'',''audit_events'') THEN PERFORM anvil.connection_definition_capacity(p);END IF;'),
+  ('anvil.environment_approval_final()','d7e09c035ad275e76dd1ab4dbba27670',
+   'END LOOP;PERFORM anvil.connection_definition_capacity(p);RETURN NULL;',
+   'END LOOP;RETURN NULL;')
+ ) AS expected(signature,source_md5,old_text,new_text) LOOP
+  SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid=item.signature::pg_catalog.regprocedure;
+  changed=pg_catalog.replace(body,item.old_text,item.new_text);
+  IF pg_catalog.md5(body)<>item.source_md5 OR pg_catalog.strpos(definition,'AS $function$'||body)=0
+   OR pg_catalog.length(body)-pg_catalog.length(pg_catalog.replace(body,item.old_text,''))<>pg_catalog.length(item.old_text)
+   THEN RAISE EXCEPTION 'FINAL_CHECK_SOURCE_CHANGED: %',item.signature;END IF;
+  EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);
+ END LOOP;
+END;$fix$;
