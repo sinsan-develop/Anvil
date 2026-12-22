@@ -1,0 +1,76 @@
+-- 승인 검사 4곳이 앱 역할의 권한 오류(42501)로 언제나 실패하는 결함을 고친다. 앞의 0124와 같은 원인이다.
+-- 1) 앱 역할로 도는 검사 함수가 앱에 실행 권한이 없는 fn01_hash를 부른다. 계산이 같고 앱이 이미 쓸 수 있는 checkpoint_hash로 바꾼다.
+-- 2) 앱에 권한이 없는 quota_current와 native_preparation_approval_scope는 열지 않는다. 소유자 권한으로 대조해 맞는지만 알려 주는 확인 함수를 둔다.
+--    두 확인 함수는 이 트랜잭션에서 저장 중인 자기 명령에만 답한다. 다른 명령·프로젝트를 넣으면 언제나 false다.
+-- 기존 함수의 실행 주체와 실행 권한은 바꾸지 않는다. current_user로 앱을 구분하는 보호 함수도 그대로다.
+-- 원문 해시나 바꿀 문장의 수가 예상과 다르면 아무것도 바꾸지 않고 멈춘다.
+DO $fix$
+DECLARE item record;body text;definition text;changed text;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'APPROVAL_CHECK_FIX_MIGRATOR_REQUIRED';END IF;
+ -- 치환의 근거와 확인 함수가 기대는 원 함수의 원문이 확인한 것과 같아야 한다.
+ FOR item IN SELECT * FROM (VALUES
+  ('anvil.checkpoint_hash(jsonb)','e221e7227fec5981acee745cd7c221bd'),
+  ('anvil.fn01_hash(jsonb)','b8082635f424075a6505b72c0adb1aee'),
+  ('anvil.fn01_active(uuid,uuid,uuid)','dcdc2d52134d3a4417985846c50b9545'),
+  ('anvil.quota_current(uuid,uuid,uuid,uuid,jsonb)','d69f0e2d5cb8ccfae006deed092a2e94'),
+  ('anvil.document_source_request(anvil.commands)','14e42cc9282738954dd816592c5f97ba'),
+  ('anvil.native_preparation_approval_scope(uuid,jsonb)','f661497b22d9580e7497af4fbc0f1b4d')
+ ) AS expected(signature,source_md5) LOOP
+  IF (SELECT pg_catalog.md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid=item.signature::pg_catalog.regprocedure) IS DISTINCT FROM item.source_md5 THEN RAISE EXCEPTION 'APPROVAL_CHECK_FIX_SOURCE_CHANGED: %',item.signature;END IF;
+ END LOOP;
+
+ -- 문서 연결·소스 변경의 승인 소비가 지금도 허용되는지 알려 준다.
+ CREATE FUNCTION anvil.document_source_approval_current(p_command uuid,p_decision uuid) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $body$
+DECLARE c anvil.commands;used anvil.approval_consumptions;human uuid;
+BEGIN
+ SELECT * INTO c FROM anvil.commands WHERE id=p_command AND xmin=pg_current_xact_id()::xid;
+ IF c.id IS NULL OR c.operation NOT IN('linkDocumentSource','proposeDocumentSourceChange') OR c.state IS DISTINCT FROM 'APPLIED' OR c.approval_consumption_id IS NULL
+  OR c.id::text IS DISTINCT FROM current_setting('anvil.command_id',true) OR c.actor_id::text IS DISTINCT FROM current_setting('anvil.actor_id',true) OR c.client_id::text IS DISTINCT FROM current_setting('anvil.client_id',true)
+  OR NOT EXISTS(SELECT 1 FROM anvil.authorization_receipts ar WHERE ar.id=c.authorization_receipt_id AND ar.command_id=c.id AND ar.approval_decision_ref=p_decision) THEN RETURN false;END IF;
+ human=(c.result_ref#>>'{data,sourceEvent,snapshot,observation,snapshot,scope,humanSessionId}')::uuid;
+ SELECT * INTO used FROM anvil.approval_consumptions WHERE project_id=c.project_id AND decision_id=p_decision;
+ IF used.id IS NULL THEN
+  PERFORM anvil.quota_current(human,c.actor_id,c.client_id,c.project_id,anvil.document_source_request(c));
+  RETURN true;
+ END IF;
+ -- 승인 상태를 소비됨으로 바꾸는 두 번째 확인이다. quota_current는 소비 기록이 있는 APPROVED 요청을 언제나 거절한다.
+ -- 같은 트랜잭션의 정확한 소비만 인정한다. 그 소비를 넣을 때 quota_current를 통과했고, 그때 잡은 프로젝트·참여자·제어권·정책 잠금이 유지된다.
+ PERFORM anvil.fn01_active(human,c.actor_id,c.client_id);
+ RETURN EXISTS(SELECT 1 FROM anvil.approval_consumptions u JOIN anvil.approval_decisions d ON d.project_id=u.project_id AND d.id=u.decision_id JOIN anvil.approval_requests r ON r.project_id=d.project_id AND r.id=d.request_id
+  WHERE u.id=used.id AND u.xmin=pg_current_xact_id()::xid AND u.id=c.approval_consumption_id AND u.command_id=c.id AND u.scope_digest=r.scope_digest AND d.decision='APPROVE' AND r.status='APPROVED' AND r.version=2 AND r.expires_at>clock_timestamp());
+EXCEPTION
+ -- 원 검사가 스스로 거절한 경우만 false다. 권한 누락 같은 다른 오류는 그대로 올린다.
+ WHEN raise_exception THEN RETURN false;
+ WHEN insufficient_privilege THEN IF SQLERRM='FN01_ACTIVE_SESSION_REQUIRED' THEN RETURN false;END IF;RAISE;
+END;$body$;
+
+ -- 도구 경계 준비 승인 요청이 가리킨 쓰기 권한 기록이 현재 기록과 같은지 알려 준다.
+ CREATE FUNCTION anvil.native_preparation_target_current(p_project uuid,p_scope jsonb) RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $body$
+ SELECT COALESCE(EXISTS(SELECT 1 FROM anvil.commands c WHERE c.id::text=current_setting('anvil.command_id',true) AND c.xmin=pg_current_xact_id()::xid
+   AND c.project_id=p_project AND c.operation='requestApproval' AND c.state='APPLIED' AND c.actor_id::text=current_setting('anvil.actor_id',true) AND c.client_id::text=current_setting('anvil.client_id',true)
+   AND c.result_ref#>'{data,request,details,actionScope}'=p_scope)
+  AND anvil.native_preparation_approval_scope(p_project,p_scope),false);
+$body$;
+ REVOKE ALL ON FUNCTION anvil.document_source_approval_current(uuid,uuid),anvil.native_preparation_target_current(uuid,jsonb) FROM PUBLIC;
+ GRANT EXECUTE ON FUNCTION anvil.document_source_approval_current(uuid,uuid),anvil.native_preparation_target_current(uuid,jsonb) TO anvil_v3_app;
+
+ FOR item IN SELECT * FROM (VALUES
+  ('anvil.one_time_consumption_command_authorized(uuid,uuid,uuid)','5a01839a096762d454610e45fe23d361',6,'',''),
+  ('anvil.execution_queue_authorized_pre0083(uuid,uuid)','007e5eaa7e0b2f83cf1cfe0ff656800a',2,'',''),
+  ('anvil.connection_candidate_approval_target_before_membership(uuid,jsonb)','cc6c8268c3455c283e0d409edd88608c',1,'',''),
+  ('anvil.one_time_consumption_command_before_membership(uuid,uuid,uuid)','f3caaa2ebb970765fdaef3dd0976673c',3,
+   'PERFORM anvil.quota_current((s->''observation''->''snapshot''->''scope''->>''humanSessionId'')::uuid,c.actor_id,c.client_id,pid,q);RETURN true;','RETURN anvil.document_source_approval_current(cid,did);'),
+  ('anvil.connection_candidate_approval_target_before_source(uuid,jsonb)','746bce6846e7f051971c71ed5327a02d',0,
+   'anvil.native_preparation_approval_scope(pid,s)','anvil.native_preparation_target_current(pid,s)')
+ ) AS expected(signature,source_md5,hashes,old_text,new_text) LOOP
+  SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid=item.signature::pg_catalog.regprocedure;
+  IF pg_catalog.md5(body)<>item.source_md5 OR pg_catalog.strpos(definition,'AS $function$'||body)=0
+   OR pg_catalog.regexp_count(body,'anvil\.fn01_hash\(')<>item.hashes OR pg_catalog.regexp_count(body,'anvil\.fn01_')<>item.hashes
+   OR item.old_text<>'' AND pg_catalog.length(body)-pg_catalog.length(pg_catalog.replace(body,item.old_text,''))<>pg_catalog.length(item.old_text)
+   THEN RAISE EXCEPTION 'APPROVAL_CHECK_FIX_SOURCE_CHANGED: %',item.signature;END IF;
+  changed=pg_catalog.replace(body,'anvil.fn01_hash(','anvil.checkpoint_hash(');
+  IF item.old_text<>'' THEN changed=pg_catalog.replace(changed,item.old_text,item.new_text);END IF;
+  EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);
+ END LOOP;
+END;$fix$;
