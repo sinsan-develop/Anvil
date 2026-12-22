@@ -167,7 +167,7 @@ export class DraftArtifacts {
   async snapshot(db: PoolClient, actor: AuthenticatedIdentity, draftId: string, version: number, commandId: string, receiptId: string, refs: unknown) {
     await db.query('SELECT anvil.fn01_record_selection($1,$2,$3,$4,$5,$6,$7,$8::jsonb)', [actor.authSession!.id, actor.actorId, actor.clientId, draftId, version, commandId, receiptId, JSON.stringify(readDraftArtifactRefs(refs))]);
   }
-  async prepareCreation(token: string, csrf: string, raw: { draftId: string; draftVersion: number; clientId: string; commandId: string }): Promise<CreationPlan> {
+  async prepareCreation(token: string, csrf: string, raw: { draftId: string; draftVersion: number; clientId: string; commandId: string }, ready?: (db: PoolClient, actor: AuthenticatedIdentity, draft: DraftRow) => Promise<void>): Promise<CreationPlan> {
     const request=JSON.parse(canonicalJson(raw)) as typeof raw;
     const requestHash = contentHash(canonicalJson(request));
     const plan = await this.#access.authenticated(token, csrf, async (db, actor) => {
@@ -179,6 +179,7 @@ export class DraftArtifacts {
       const refs = readDraftArtifactRefs(draft.input_json.artifactRefs ?? []); if (refs.length) this.#storage();
       await this.guardSnapshot(db, actor, draft.id, draft.input_json);
       if (old) return old;
+      await ready?.(db, actor, draft);
       return (await this.#reserve(db, 'SELECT anvil.fn01_reserve_creation($1,$2,$3,$4,$5::jsonb) AS value', [actor.authSession!.id, actor.actorId, actor.clientId, draft.id, JSON.stringify({ id: randomUUID(), targetProjectId: randomUUID(), request, requestHash })])).rows[0].value as CreationPlan;
     });
     if (plan.state === 'COMMITTED') return plan;

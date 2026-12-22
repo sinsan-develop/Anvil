@@ -7,6 +7,10 @@ import { validateDevelopmentDbConfig } from '../../../apps/server/storage/develo
 import { AccessRepository } from '../../../apps/server/modules/access/repository.ts';
 import { hashPassword } from '../../../apps/server/modules/access/service.ts';
 import { buildApp } from '../../../apps/server/app.ts';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { requireDisposableDb, singleFlight } from '../support/disposable-db.ts';
 import{ApiClient,ApiError}from'../../../apps/web/src/api/client.ts';
 import{writeProjectDraft,readProjectDraft,runDraftAction}from'../../../apps/web/src/features/project-create/api.ts';
 
@@ -15,14 +19,15 @@ test('최초 프로젝트는 저장 초안을 한 번만 원자 소비하고 소
   if (!process.env.ANVIL_DB_CONFIG || !process.env.ANVIL_MIGRATOR_CONFIG) throw Error('ACTUAL_PROTECTED_DB_REQUIRED_NOT_SKIP');
   const config = validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_DB_CONFIG, 'utf8')), 'app');
   const pool = new Pool(config), admin = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG, 'utf8')), 'migrator'));
-  const users = [randomUUID(), randomUUID()], ownedUsers: string[] = [], key = randomBytes(32);
+  await requireDisposableDb(pool, admin);
+  const users = [randomUUID(), randomUUID()], key = randomBytes(32);
   const access = new AccessRepository(pool, { installationId: randomUUID(), key });
-  const app = buildApp({}, undefined, { repository: access, origin: 'https://localhost:3830' });
+  const artifactRoot = await mkdtemp(join(tmpdir(), 'anvil-qa-create-'));
+  const app = buildApp({}, undefined, { repository: access, origin: 'https://localhost:3830', artifactRoot });
   try {
     const password = randomBytes(32).toString('base64url'), phc = await hashPassword(password);
     for (const id of users) {
       await pool.query("INSERT INTO anvil.users(id,login_name,normalized_login_name,display_name,status) VALUES($1,$2,$2,'최초 프로젝트 합성 QA','ACTIVE')", [id, 'qa-project-create-' + id]);
-      ownedUsers.push(id);
       await pool.query('INSERT INTO anvil.password_credentials(user_id,argon2_phc,credential_generation) VALUES($1,$2,1)', [id, phc]);
     }
     const login = await access.login('qa-project-create-' + users[0], password, '생성 QA', 'qa-project-create-' + users[0]);
@@ -45,9 +50,8 @@ test('최초 프로젝트는 저장 초안을 한 번만 원자 소비하고 소
     assert.equal((await send({ ...body, draftVersion: 2 })).statusCode, 409);
     assert.equal((await send(body, { ...headers, 'x-anvil-csrf': randomBytes(32).toString('base64url') })).statusCode, 403);
     const creates = await Promise.all([send(body), send(body)]);
-    for (const response of creates) assert.equal(response.statusCode, 201, response.body);
-    const project = creates[0]!.json();
-    assert.deepEqual(creates[1]!.json(), project);
+    const project = singleFlight(creates, 201, 'DRAFT_CREATION_IN_PROGRESS').json();
+    const resent = await send(body); assert.equal(resent.statusCode, 201, resent.body); assert.deepEqual(resent.json(), project, '다시 보내면 처음 만든 프로젝트를 돌려준다');
     assert.equal(project.name, input.name); assert.equal(project.purpose, input.purpose);
     assert.equal(project.participation, 'OWNER'); assert.equal(project.controlState.status, 'HELD');
     assert.equal(project.controlState.generation, 1); assert.equal(project.controlState.clientId, login.clientId);
@@ -55,7 +59,7 @@ test('최초 프로젝트는 저장 초안을 한 번만 원자 소비하고 소
     assert.equal(project.baselineRef, null);
     assert.ok(project.readinessIssues.some((issue: { code: string }) => issue.code === 'PERMISSION_POLICY_UNCONFIGURED'));
     assert.ok(!project.readinessIssues.some((issue: { code: string }) => issue.code === 'METHODOLOGY_CONNECTION_PENDING'));
-    assert.equal((await send({ ...body, commandId: randomUUID() })).statusCode, 409);
+    const consumed = await send({ ...body, commandId: randomUUID() }); assert.equal(consumed.statusCode, 412, consumed.body); assert.equal(consumed.json().code, 'DRAFT_ALREADY_CONSUMED', '이미 쓴 초안으로 새 프로젝트를 만들 수 없다');
     assert.equal((await send({ ...body, draftVersion: 2 })).statusCode, 409, '동일 command 다른 내용 충돌');
     assert.equal((await send({ ...body, clientId: sibling.clientId }, siblingHeaders)).statusCode, 403, '재전송도 client 권한 검사');
     const snapshot = (await pool.query('SELECT * FROM anvil.project_methodologies WHERE project_id=$1', [project.id])).rows;
@@ -65,7 +69,7 @@ test('최초 프로젝트는 저장 초안을 한 번만 원자 소비하고 소
     assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.project_control WHERE project_id=$1', [project.id])).rows[0].n, 1);
     assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.audit_events WHERE project_id=$1', [project.id])).rows[0].n, 1);
     assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.delivery_outbox WHERE project_id=$1', [project.id])).rows[0].n, 0, '프로젝트 생성은 Agent 호출 아님');
-    const secondPool = new Pool(config), secondApp = buildApp({}, undefined, { repository: new AccessRepository(secondPool, { installationId: randomUUID(), key }), origin: 'https://localhost:3830' });
+    const secondPool = new Pool(config), secondApp = buildApp({}, undefined, { repository: new AccessRepository(secondPool, { installationId: randomUUID(), key }), origin: 'https://localhost:3830', artifactRoot });
     try {
       const reloaded = await secondApp.inject({ method: 'GET', url: '/api/v1/projects/' + project.id, headers });
       assert.equal(reloaded.statusCode, 200); assert.deepEqual(reloaded.json().currentMethodologyRef, project.currentMethodologyRef);
@@ -157,7 +161,7 @@ test('최초 프로젝트는 저장 초안을 한 번만 원자 소비하고 소
     assert.deepEqual((await app.inject({method:'GET',url:sourceDraftPath,headers})).json().sourceDeclaration,sourceSnapshot);assert.equal((await app.inject({method:'GET',url:sourceDraftPath,headers:otherHeaders})).statusCode,404);
     const amendedSource={...sourceDeclaration,reason:'사용자가 경로 설명을 정정했다'},patchSource={schemaVersion:1,commandId:randomUUID(),clientId:login.clientId,expectedVersion:1,step:1,input:{...input,sourceMode:'EXISTING',sourceDeclaration:amendedSource}};
     const changedSource=await app.inject({method:'PATCH',url:sourceDraftPath,headers,payload:patchSource});assert.equal(changedSource.statusCode,200,changedSource.body);assert.equal(changedSource.json().sourceDeclaration.ref.version,2);assert.deepEqual((await pool.query('SELECT declaration_json FROM anvil.source_declaration_versions WHERE draft_id=$1 AND version=1',[sourceDraftId])).rows[0].declaration_json,sourceDeclaration);
-    const sourceCreation={...body,commandId:randomUUID(),draftId:sourceDraftId,draftVersion:2};assert.equal((await send({...sourceCreation,draftVersion:1})).statusCode,409);const sourceCreates=await Promise.all([send(sourceCreation),send(sourceCreation)]);for(const response of sourceCreates)assert.equal(response.statusCode,201,response.body);assert.deepEqual(sourceCreates[0]!.json(),sourceCreates[1]!.json());const sourceProject=sourceCreates[0]!.json();assert.equal(sourceProject.sourceMode,'EXISTING');assert.equal(sourceProject.sourceDeclaration.readiness,'UNVERIFIED');assert.deepEqual(sourceProject.sourceDeclaration.declaration,amendedSource);assert.equal(sourceProject.baselineRef,null);assert.ok(sourceProject.readinessIssues.some((i:any)=>i.code==='SOURCE_DECLARATION_UNVERIFIED'));
+    const sourceCreation={...body,commandId:randomUUID(),draftId:sourceDraftId,draftVersion:2};assert.equal((await send({...sourceCreation,draftVersion:1})).statusCode,409);const sourceCreates=await Promise.all([send(sourceCreation),send(sourceCreation)]);const sourceProject=singleFlight(sourceCreates,201,'DRAFT_CREATION_IN_PROGRESS').json();assert.deepEqual((await send(sourceCreation)).json(),sourceProject);assert.equal(sourceProject.sourceMode,'EXISTING');assert.equal(sourceProject.sourceDeclaration.readiness,'UNVERIFIED');assert.deepEqual(sourceProject.sourceDeclaration.declaration,amendedSource);assert.equal(sourceProject.baselineRef,null);assert.ok(sourceProject.readinessIssues.some((i:any)=>i.code==='SOURCE_DECLARATION_UNVERIFIED'));
     const sourceProjectView=await app.inject({method:'GET',url:'/api/v1/projects/'+sourceProject.id,headers});assert.equal(sourceProjectView.statusCode,200,sourceProjectView.body);assert.deepEqual(sourceProjectView.json().sourceDeclaration,sourceProject.sourceDeclaration);assert.equal((await app.inject({method:'GET',url:'/api/v1/projects/'+sourceProject.id,headers:otherHeaders})).statusCode,404);
     assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.project_source_declarations WHERE project_id=$1',[sourceProject.id])).rows[0].n,1);assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.delivery_outbox WHERE project_id=$1',[sourceProject.id])).rows[0].n,0);
     await assert.rejects(pool.query("UPDATE anvil.source_declaration_versions SET readiness='VERIFIED' WHERE draft_id=$1",[sourceDraftId]),(e:unknown)=>(e as{code:string}).code==='42501');await assert.rejects(pool.query('DELETE FROM anvil.project_source_declarations WHERE project_id=$1',[sourceProject.id]),(e:unknown)=>(e as{code:string}).code==='42501');
@@ -166,33 +170,7 @@ test('최초 프로젝트는 저장 초안을 한 번만 원자 소비하고 소
     await assert.rejects(writeProjectDraft(lostDeclarationClient,null,webDeclarationRequest,login.csrfToken),(e:unknown)=>e instanceof ApiError&&e.code==='CONNECTION_LOST');const webDeclarationDraft=await writeProjectDraft(sourceClient,null,webDeclarationRequest,login.csrfToken);assert.deepEqual(await writeProjectDraft(sourceClient,null,webDeclarationRequest,login.csrfToken),webDeclarationDraft);assert.deepEqual((await readProjectDraft(sourceClient,webDeclarationDraft.draftId)).sourceDeclaration,webDeclarationDraft.sourceDeclaration);
     const webCreated=await runDraftAction(sourceClient,{kind:'create',draftId:webDeclarationDraft.draftId,body:{schemaVersion:1,commandId:randomUUID(),clientId:login.clientId,draftId:webDeclarationDraft.draftId,draftVersion:1}},login.csrfToken,users[0]!);assert.equal(webCreated!.sourceMode,'EXISTING');assert.deepEqual(webCreated!.sourceDeclaration?.declaration,sourceDeclaration);assert.equal(webCreated!.baselineRef,null);
   } finally {
-    await app.close(); const db = await admin.connect();
-    try {
-      await db.query('BEGIN'); await db.query('SET CONSTRAINTS ALL DEFERRED');
-      const drafts = (await db.query('SELECT id,consumed_project_id FROM anvil.project_drafts WHERE owner_user_id=ANY($1::uuid[])', [ownedUsers])).rows;
-      const draftIds = drafts.map(row => row.id), projects = drafts.map(row => row.consumed_project_id).filter(Boolean);
-      if((await db.query("SELECT to_regclass('anvil.source_declaration_versions') present")).rows[0].present){await db.query('DELETE FROM anvil.project_source_declarations WHERE project_id=ANY($1::uuid[])',[projects]);await db.query('DELETE FROM anvil.source_declaration_versions WHERE draft_id=ANY($1::uuid[])',[draftIds]);await db.query('DELETE FROM anvil.source_declarations WHERE draft_id=ANY($1::uuid[])',[draftIds]);}
-      await db.query('UPDATE anvil.project_drafts SET consumed_project_id=NULL WHERE id=ANY($1::uuid[])', [draftIds]);
-      if ((await db.query("SELECT to_regclass('anvil.draft_methodology_reviews') AS present")).rows[0].present) await db.query('DELETE FROM anvil.draft_methodology_reviews WHERE draft_id=ANY($1::uuid[])', [draftIds]);
-      await db.query('DELETE FROM anvil.content_reviews WHERE draft_id=ANY($1::uuid[])', [draftIds]);
-      await db.query('DELETE FROM anvil.project_methodologies WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.methodology_versions WHERE definition_id IN (SELECT id FROM anvil.methodology_definitions WHERE project_id=ANY($1::uuid[]))', [projects]);
-      await db.query('DELETE FROM anvil.methodology_definitions WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.audit_events WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.draft_audit_events WHERE draft_id=ANY($1::uuid[])', [draftIds]);
-      await db.query('UPDATE anvil.commands SET authorization_receipt_id=NULL WHERE draft_id=ANY($1::uuid[]) OR project_id=ANY($2::uuid[])', [draftIds, projects]);
-      await db.query('DELETE FROM anvil.authorization_receipts WHERE command_id IN (SELECT id FROM anvil.commands WHERE draft_id=ANY($1::uuid[]) OR project_id=ANY($2::uuid[]))', [draftIds, projects]);
-      await db.query('DELETE FROM anvil.commands WHERE draft_id=ANY($1::uuid[]) OR project_id=ANY($2::uuid[])', [draftIds, projects]);
-      await db.query('DELETE FROM anvil.project_control WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.project_members WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.projects WHERE id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.project_drafts WHERE id=ANY($1::uuid[])', [draftIds]);
-      await db.query('DELETE FROM anvil.auth_sessions WHERE user_id=ANY($1::uuid[])', [ownedUsers]);
-      await db.query('DELETE FROM anvil.clients WHERE user_id=ANY($1::uuid[])', [ownedUsers]);
-      await db.query('DELETE FROM anvil.password_credentials WHERE user_id=ANY($1::uuid[])', [ownedUsers]);
-      await db.query('DELETE FROM anvil.users WHERE id=ANY($1::uuid[])', [ownedUsers]);
-      await db.query('COMMIT');
-    } catch (error) { await db.query('ROLLBACK'); throw error; }
-    finally { db.release(); await pool.end(); await admin.end(); }
+    // 자료는 일회용 DB와 함께 버린다.
+    await app.close(); await pool.end(); await admin.end(); await rm(artifactRoot, { recursive: true });
   }
 });

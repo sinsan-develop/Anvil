@@ -1,0 +1,14 @@
+-- 승인 대상 판정이 SQL CASE로 native_preparation_approval_scope를 부른다. PostgreSQL은 고르지 않은 갈래의 실행 권한도 먼저 검사하므로,
+-- 이 함수의 권한이 없는 앱 역할은 작업 종류와 상관없이 오류가 나고, 바깥 함수가 그 오류를 '대상 아님'으로 바꿔 승인 요청이 모두 거절된다.
+-- 해당 작업일 때만 부르도록 바꾼다. 실행 권한은 새로 주지 않으며 판정 조건도 바꾸지 않는다.
+-- 원문 해시가 예상과 다르면 아무것도 바꾸지 않고 멈춘다. 소유자와 실행 권한은 CREATE OR REPLACE로 유지된다.
+DO $fix$
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'APPROVAL_TARGET_FIX_MIGRATOR_REQUIRED';END IF;
+ IF (SELECT pg_catalog.md5(prosrc) FROM pg_catalog.pg_proc WHERE oid='anvil.connection_candidate_approval_target_before_source(uuid,jsonb)'::regprocedure) IS DISTINCT FROM 'dfdff90135d57ef6140efc93a2e7c334' THEN RAISE EXCEPTION 'APPROVAL_TARGET_FIX_SOURCE_CHANGED';END IF;
+ CREATE OR REPLACE FUNCTION anvil.connection_candidate_approval_target_before_source(pid uuid,s jsonb) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $body$
+BEGIN
+ IF s->>'operation'='prepareNativeBoundary' THEN RETURN anvil.native_preparation_approval_scope(pid,s);END IF;
+ RETURN anvil.connection_candidate_approval_target_before_native(pid,s);
+END;$body$;
+END;$fix$;
