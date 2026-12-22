@@ -23,12 +23,12 @@ class MemoryNode{
  dispatchEvent(e:any){e.target=this;e.preventDefault??=()=>{e.defaultPrevented=true;};e.stopPropagation??=()=>{e.cancelBubble=true;};const chain:MemoryNode[]=[];for(let n:MemoryNode|null=this;n;n=n.parentNode)chain.push(n);for(const n of chain)for(const f of n.listeners.get(e.type)??[])f(e);return !e.defaultPrevented;}
 }
 
-const files=['DocumentEditor.tsx','NewStageDocumentForm.tsx','stage-document-draft.ts','form-document-outline.ts','editor-api.ts'];
+const files=['DocumentEditor.tsx','NewStageDocumentForm.tsx','stage-document-draft.ts','form-document-outline.ts','editor-api.ts','NewDocumentForm.tsx'];
 const web=(p:string)=>fileURLToPath(new URL('../../../apps/web/src/'+p,import.meta.url));
 let compiled:Promise<string>|undefined;
 function bundle(){
  return compiled??=(async()=>{
-  const exports=files.map((p,i)=>'export {'+['DocumentEditor','NewStageDocumentForm','prepareStageDocumentDraft','prepareStageFormOutline','editDocument'][i]+'} from '+JSON.stringify(web('features/design-trace/'+p))+';').join('\n');
+  const exports=files.map((p,i)=>'export {'+['DocumentEditor','NewStageDocumentForm','prepareStageDocumentDraft','prepareStageFormOutline','editDocument','NewDocumentForm'][i]+'} from '+JSON.stringify(web('features/design-trace/'+p))+';').join('\n');
   const result=await build({configFile:false,envDir:false,publicDir:false,logLevel:'silent',define:{'process.env.NODE_ENV':JSON.stringify('development')},
    build:{write:false,minify:false,lib:{entry:'virtual:prepared-stage',name:'StageTest',formats:['iife']},rolldownOptions:{output:{codeSplitting:false}}},
    plugins:[{name:'prepared-stage',resolveId(id){if(id.endsWith('virtual:prepared-stage'))return '\0prepared-stage';},load(id){if(id==='\0prepared-stage')return exports+"import * as React from 'react';export {React};export {createRoot} from 'react-dom/client';export {ApiClient} from "+JSON.stringify(web('api/client.ts'))+";";}}]});
@@ -65,9 +65,9 @@ async function mount(){
   return Response.json(path.includes('/methodology-application')?f.application:path.includes('/stage-options')?f.options:path.includes('/forms/')?f.form:f.project);
  };
  const client=new ui.ApiClient(transport);
- let buffer:any,replace:any,props:any={client,session:f.session},mode:'editor'|'form'='editor',prepared=0,lost=0,saves=0;
+ let buffer:any,replace:any,props:any={client,session:f.session},mode:'editor'|'form'|'forms'='editor',prepared=0,lost=0,saves=0;
  function Host(){const [b,set]=ui.React.useState(buffer);buffer=b;replace=set;
-  if(mode==='form')return ui.React.createElement(ui.NewStageDocumentForm,{...props,projectId:f.projectId,onPrepared:()=>prepared++,onBack:()=>{},onAuthenticationLost:()=>lost++});
+  if(mode!=='editor')return ui.React.createElement(mode==='form'?ui.NewStageDocumentForm:ui.NewDocumentForm,{...props,projectId:f.projectId,onPrepared:()=>prepared++,onBack:()=>{},onAuthenticationLost:()=>lost++});
   return ui.React.createElement(ui.DocumentEditor,{...props,buffer:b,onChange:set,onSaved:()=>saves++,onAuthenticationLost:()=>lost++});
  }
  const render=async()=>ui.React.act(async()=>root.render(ui.React.createElement(Host)));
@@ -77,7 +77,7 @@ async function mount(){
  const marker=()=>container.textContent.includes('저장 전 선택한 산출물 METHOD_ARTIFACT_B · 서버 귀속 미확인');
  return {ui,f,client,choice,calls,transport,props,render,nodes,button,event,marker,container,
   state:()=>buffer,initial:(v:any)=>{buffer=v;},replace:(v:any)=>ui.React.act(async()=>replace(v)),
-  form:()=>{mode='form';},counts:()=>({prepared,lost,saves}),hook:(fn:typeof intercept)=>{intercept=fn;},
+  form:()=>{mode='form';},forms:()=>{mode='forms';},counts:()=>({prepared,lost,saves}),hook:(fn:typeof intercept)=>{intercept=fn;},
   async close(){try{await ui.React.act(async()=>root.unmount());}finally{
     for(const c of channels){c.port1.close();c.port2.close();}
     for(const[k,v]of saved){if(v)Object.defineProperty(globalThis,k,v);else Reflect.deleteProperty(globalThis,k);}
@@ -199,5 +199,22 @@ test('교체된 버퍼와 달라진 단계·양식·프로젝트·고정 버전�
    await h.replace(next);assert.equal(h.marker(),false);assert.equal(h.state().preparedStageOutput,undefined);
    await h.replace(original);assert.equal(h.marker(),false);prior=original;
   }
+ }finally{await h.close();}
+});
+for(const start of ['단계 산출문서','전체 양식'] as const)for(const other of [false,true])test(start+(other?' 준비의 다른 오류에는 이어받기 링크를 보이지 않는다':' 준비가 작업 권한 없음으로 거절되면 이어받기 링크를 보여 준다'),async()=>{
+ const h=await mount(),{ref,definition}=h.f.form,href='#/projects/'+h.f.projectId+'/control';let chosen=false;try{
+  h.hook(async path=>path==='/api/v1/forms'?Response.json({items:[{ref,name:definition.name,formCode:definition.formCode,scope:definition.scope}],nextCursor:null,hasMore:false,observedAt:'2026-12-23T00:00:00Z',baselineVersion:null})
+   :chosen&&path==='/api/v1/projects/'+h.f.projectId?(other?Response.json({code:'STORAGE_FAILED'},{status:503}):Response.json({...h.f.project,controlState:{...h.f.project.controlState,clientId:h.f.userId}})):null);
+  if(start==='단계 산출문서'){h.form();await h.render();await h.ui.React.act(async()=>h.event(h.button('적용 단계의 산출문서 조회'),'onClick',{}));}
+  else{h.forms();await h.render();}
+  const select=()=>h.nodes().find(n=>n.tagName==='SELECT'&&n.options.length>1);
+  await waitFor(h,()=>!!select());
+  await h.ui.React.act(async()=>h.event(select()!,'onChange',{target:{value:start==='단계 산출문서'?'0':ref.id}}));chosen=true;
+  await h.ui.React.act(async()=>{h.event(h.button(start==='단계 산출문서'?'빈 초안 준비':'선택 양식으로 작성'),'onClick',{});});
+  await waitFor(h,()=>h.nodes().some(n=>n.getAttribute('role')==='alert'));
+  const alert=h.nodes().find(n=>n.getAttribute('role')==='alert')!,links=h.nodes(alert).filter(n=>n.tagName==='A');
+  assert.equal(alert.textContent.includes('PROJECT_CONTROL_REQUIRED'),!other);
+  assert.deepEqual(links.map(n=>[n.getAttribute('href'),n.textContent]),other?[]:[[href,'이 기기에서 이어서 작업']]);
+  assert.equal(h.counts().prepared,0);
  }finally{await h.close();}
 });
