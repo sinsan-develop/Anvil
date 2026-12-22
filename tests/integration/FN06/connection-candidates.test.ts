@@ -12,22 +12,24 @@ import { ProjectApprovals } from '../../../apps/server/modules/approvals/project
 import { ProjectListCodec } from '../../../apps/server/modules/projects/service.ts';
 import { canonicalJson, contentHash } from '../../../contracts/canonical.ts';
 import { buildApp } from '../../../apps/server/app.ts';
+import {createQaProject,requireDisposableDb,simulateControl} from '../support/disposable-db.ts';
 
 // 실측/신뢰가 없는 후보의 위장 활성화, 승인 재사용·교차 범위·이력 손실을 검출한다.
 test('연결·환경 후보는 실제 현재 허가/일회 승인 아래 불변 저장되며 실행·신뢰로 승격되지 않는다', async () => {
   if (!process.env.ANVIL_DB_CONFIG || !process.env.ANVIL_MIGRATOR_CONFIG) throw Error('ACTUAL_PROTECTED_DB_REQUIRED_NOT_SKIP');
   const pool = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_DB_CONFIG, 'utf8')), 'app'));
   const admin = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG, 'utf8')), 'migrator'));
-  const users = [randomUUID(), randomUUID()], projects = [randomUUID(), randomUUID()], ownedUsers: string[] = [], ownedProjects: string[] = [];
+  await requireDisposableDb(pool, admin);
+  const users = [randomUUID(), randomUUID()], projects = [randomUUID(), randomUUID()], ownedProjects: string[] = [];
   const access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) }), candidates = new ProjectConnectionCandidates(access), policies = new ProjectPolicyRepository(access), approvals = new ProjectApprovals();
   const codec = new ProjectListCodec(value => access.signProjectCursor('CONNECTION_CANDIDATES:' + value));
   const app = buildApp({}, undefined, { repository: access, origin: 'https://localhost:3830' });
   try {
     const password = randomBytes(32).toString('base64url'), phc = await hashPassword(password);
-    for (const id of users) { await pool.query("INSERT INTO anvil.users(id,login_name,normalized_login_name,display_name,status) VALUES($1,$2,$2,'연결 후보 합성 QA','ACTIVE')", [id, 'qa-connection-candidate-' + id]); ownedUsers.push(id); await pool.query('INSERT INTO anvil.password_credentials(user_id,argon2_phc,credential_generation) VALUES($1,$2,1)', [id, phc]); }
+    for (const id of users) { await pool.query("INSERT INTO anvil.users(id,login_name,normalized_login_name,display_name,status) VALUES($1,$2,$2,'연결 후보 합성 QA','ACTIVE')", [id, 'qa-connection-candidate-' + id]);  await pool.query('INSERT INTO anvil.password_credentials(user_id,argon2_phc,credential_generation) VALUES($1,$2,1)', [id, phc]); }
     let own = await access.login('qa-connection-candidate-' + users[0], password, '후보 QA', 'qa-connection-candidate-' + users[0]);
     const other = await access.login('qa-connection-candidate-' + users[1], password, '격리 QA', 'qa-connection-candidate-' + users[1]);
-    for (const [i, project] of projects.entries()) { await admin.query("INSERT INTO anvil.projects(id,name,purpose,desired_outcome) VALUES($1,'후보 저장 QA','완성형과 분리','실제 후보 저장')", [project]); ownedProjects.push(project); await admin.query("INSERT INTO anvil.project_members(project_id,user_id,participation) VALUES($1,$2,'OWNER')", [project, users[i]]); await admin.query('INSERT INTO anvil.project_control(project_id,actor_id,client_id,generation) VALUES($1,$2,$3,1)', [project, users[i], i ? other.clientId : own.clientId]); }
+    for (let [i, project] of projects.entries()) { project=await createQaProject(access,i ? other : own,{name:'후보 저장 QA',purpose:'완성형과 분리',desiredOutcome:'실제 후보 저장'});projects[i]=project; ownedProjects.push(project);}
     const pid = projects[0]!, list = (token = own.token, query = {}) => access.authenticated(token, null, (db, actor) => candidates.list(db, actor, pid, query, codec));
     assert.deepEqual((await list()).items, []);
     await assert.rejects(list(other.token), (e: any) => e.statusCode === 404);
@@ -86,7 +88,8 @@ test('연결·환경 후보는 실제 현재 허가/일회 승인 아래 불변 
     const responseBeforeDrop = await httpSend(httpCommand); assert.equal(responseBeforeDrop.statusCode, 200, responseBeforeDrop.body);
     const recovered = await httpSend(httpCommand); assert.deepEqual(recovered.json(), responseBeforeDrop.json(), '응답을 잃은 클라이언트도 원 명령으로 동일 영속 결과를 받는다');
     assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.commands WHERE project_id=$1 AND command_id=$2', [pid, httpCommand.commandId])).rows[0].n, 1);
-    assert.equal((await httpSend(envelope('registerConnection', { definition: { label: '미완성 연결 승격' } }))).statusCode, 412);
+    const unfinished = await httpSend(envelope('registerConnection', { definition: { label: '미완성 연결 승격' } })); assert.equal(unfinished.statusCode, 422, unfinished.body);
+    assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.agent_connections WHERE project_id=$1', [pid])).rows[0].n, 0, '미완성 정의는 연결로 저장하지 않는다');
     policy = await policies.command(own.token, own.csrfToken, envelope('savePermissionPolicy', { rules: rules('REQUIRE_APPROVAL'), reason: '후보 승인 필요', reviewRefs: [] }, policyRef.id, policyRef.version)) as any; policyRef = policy.data.ref;
     const approvedCandidate = envelope('registerConnection', payload('CONNECTION_CANDIDATE', { label: '사람 승인 후보', toolProduct: 'Codex', toolVersion: 'USER_DECLARED' }));
     await assert.rejects(candidates.command(own.token, own.csrfToken, approvedCandidate), (e: any) => e.message === 'APPROVAL_REQUIRED');
@@ -109,24 +112,11 @@ test('연결·환경 후보는 실제 현재 허가/일회 승인 아래 불변 
     assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.approval_consumptions WHERE project_id=$1', [pid])).rows[0].n, 1, '만료된 승인은 후보·소비를 추가하지 않는다');
     policy = await policies.command(own.token, own.csrfToken, envelope('savePermissionPolicy', { rules: rules('DENY'), reason: '후보 저장 권한 회수', reviewRefs: [] }, policyRef.id, policyRef.version)) as any; policyRef = policy.data.ref;
     await assert.rejects(candidates.command(own.token, own.csrfToken, approved), (e: any) => e.statusCode === 403);
-    await admin.query('UPDATE anvil.project_control SET generation=2 WHERE project_id=$1', [pid]);
+    await simulateControl(admin, pid, { generation: 2 });
     await assert.rejects(candidates.command(own.token, own.csrfToken, approved), (e: any) => e.statusCode === 409);
     assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.delivery_outbox WHERE project_id=ANY($1::uuid[])', [ownedProjects])).rows[0].n, 0);
   } finally {
-    await app.close();
-    const db = await admin.connect();
-    try { await db.query('BEGIN'); await db.query('SET CONSTRAINTS ALL DEFERRED');
-      await db.query('UPDATE anvil.authorization_receipts SET approval_decision_ref=NULL WHERE scope_id=ANY($1::uuid[])', [ownedProjects]);
-      await db.query('UPDATE anvil.commands SET authorization_receipt_id=NULL,approval_consumption_id=NULL WHERE project_id=ANY($1::uuid[])', [ownedProjects]);
-      for (const table of ['connection_candidate_versions', 'connection_candidates', 'audit_events', 'approval_consumptions', 'approval_decisions', 'approval_requests']) if ((await db.query('SELECT to_regclass($1) present', ['anvil.' + table])).rows[0].present) await db.query('DELETE FROM anvil.' + table + ' WHERE project_id=ANY($1::uuid[])', [ownedProjects]);
-      await db.query('UPDATE anvil.permission_policies SET head_version=head_version+1 WHERE project_id=ANY($1::uuid[])', [ownedProjects]);
-      for (const table of ['permission_policy_versions', 'permission_policies']) await db.query('DELETE FROM anvil.' + table + ' WHERE project_id=ANY($1::uuid[])', [ownedProjects]);
-      await db.query('DELETE FROM anvil.authorization_receipts WHERE scope_id=ANY($1::uuid[])', [ownedProjects]);
-      for (const table of ['commands', 'project_control', 'project_members']) await db.query('DELETE FROM anvil.' + table + ' WHERE project_id=ANY($1::uuid[])', [ownedProjects]);
-      await db.query('DELETE FROM anvil.projects WHERE id=ANY($1::uuid[])', [ownedProjects]);
-      await db.query('DELETE FROM anvil.auth_audit_events WHERE subject_ref=ANY($1::uuid[])', [ownedUsers]);
-      for (const table of ['auth_sessions', 'clients', 'password_credentials']) await db.query('DELETE FROM anvil.' + table + ' WHERE user_id=ANY($1::uuid[])', [ownedUsers]);
-      await db.query('DELETE FROM anvil.users WHERE id=ANY($1::uuid[])', [ownedUsers]); await db.query('COMMIT');
-    } catch (error) { await db.query('ROLLBACK'); throw error; } finally { db.release(); await pool.end(); await admin.end(); }
+    // 자료는 일회용 DB와 함께 버린다.
+    await app.close(); await pool.end(); await admin.end();
   }
 });

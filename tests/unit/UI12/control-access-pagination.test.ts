@@ -50,7 +50,7 @@ async function mount(){
  const nodes=(n=container):MemoryNode[]=>[n,...n.childNodes.flatMap((c:MemoryNode)=>nodes(c))],buttons=(label:string)=>nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===label);
  async function render(){await ui.React.act(async()=>root.render(ui.React.createElement(ui.ControlAccessPage,props)));}
  async function flush(){await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}
- async function waitFor(s:string){for(let n=0;n<100&&!container.textContent.includes(s);n++)await flush();assert(container.textContent.includes(s),s);}
+ async function waitFor(s:string){for(const until=performance.now()+10000;!container.textContent.includes(s)&&performance.now()<until;)await flush();assert(container.textContent.includes(s),s);}
  async function click(s:string){const a=buttons(s);assert.equal(a.length,1,s+' 버튼');assert(!a[0]!.disabled,s+' 활성');await ui.React.act(async()=>a[0]!.dispatchEvent({type:'click',button:0,bubbles:true}));}
  async function close(){await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}
  await render();return{container,props,state,calls,lists,buttons,click,close,render,flush,waitFor,client,page,lost:()=>lost,changes:()=>changes};

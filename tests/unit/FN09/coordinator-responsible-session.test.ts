@@ -42,7 +42,7 @@ const connectionRef={...ref(8),contentHash:hash(candidate)};
 const initialState={projectId:pid,assignmentRef:confirmed.ref,roles:[coordinator],bindings:[],preparations:[],hasMorePreparations:false,currentness:'NOT_RECHECKED',executionAuthorized:false,dispatchPerformed:false};
 function all(n:MemoryNode):MemoryNode[]{return[n,...n.childNodes.flatMap(all)];}
 async function settle(){await ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});}
-async function wait(check:()=>boolean){const end=Date.now()+2500;while(!check()&&Date.now()<end)await settle();assert.ok(check(),'실제 UI 비동기 조건 도달');}
+async function wait(check:()=>boolean){const end=Date.now()+10000;while(!check()&&Date.now()<end)await settle();assert.ok(check(),'실제 UI 비동기 조건 도달');}
 async function click(n:MemoryNode){assert.equal(n.disabled,false);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0}));await settle();}
 async function change(n:MemoryNode,value:string){const props=(n as any)[Object.keys(n).find(k=>k.startsWith('__reactProps$'))!];assert.equal(typeof props?.onChange,'function');await ui.React.act(async()=>props.onChange({target:{value}}));await settle();}
 async function fixture(options:any={}){

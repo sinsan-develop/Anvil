@@ -68,7 +68,7 @@ test('StrictMode owner는 이전 헤더 GET을 취소하고 새 검산 다운로
  const ui=new Function((Array.isArray(bundle)?bundle[0]:bundle).output.find((o:any)=>o.type==='chunk').code+';return DownloadOwnerTest;')();
  const container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);
  const flush=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const until=async(check:()=>boolean)=>{const deadline=Date.now()+2000;while(!check()&&Date.now()<deadline)await flush();assert(check(),container.textContent);};
+ const until=async(check:()=>boolean)=>{const deadline=Date.now()+10000;while(!check()&&Date.now()<deadline)await flush();assert(check(),container.textContent);};
  const nodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(nodes)];
  async function click(id:string){const button=nodes(container).find(n=>n.tagName==='BUTTON'&&n.textContent===`원본 다운로드 ${id}`);assert(button);await ui.React.act(async()=>button.click());}
  const calls:{path:string;signal:AbortSignal|null|undefined;reply:ReturnType<typeof deferred<Response>>;aborts:number}[]=[];

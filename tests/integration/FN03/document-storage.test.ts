@@ -35,6 +35,7 @@ import {newKnowledge,newKnowledgeFromConversation,prepareKnowledge,sendKnowledge
 import {newConversation,prepareConversation,sendConversation,readConversationMessage,listConversations,listConversationMessages}from'../../../apps/web/src/features/knowledge/conversation-api.ts';
 import {newKnowledgeExclusion,prepareKnowledgeExclusion,sendKnowledgeExclusion}from'../../../apps/web/src/features/knowledge/exclusion-api.ts';
 import {newKnowledgeCorrection,prepareKnowledgeCorrection,sendKnowledgeCorrection}from'../../../apps/web/src/features/knowledge/correction-api.ts';
+import {createQaProject,requireDisposableDb,singleFlight} from '../support/disposable-db.ts';
 import{newKnowledgeDecision,prepareKnowledgeDecision,sendKnowledgeDecision}from'../../../apps/web/src/features/knowledge/decision-api.ts';
 import{readProjectConstitution}from'../../../apps/web/src/features/knowledge/constitution-api.ts';
 
@@ -42,24 +43,23 @@ test('문서 원문 파일은 명시 정책/현재 제어 아래 바이트 그�
   if (!process.env.ANVIL_DB_CONFIG || !process.env.ANVIL_MIGRATOR_CONFIG) throw Error('ACTUAL_PROTECTED_DB_REQUIRED_NOT_SKIP');
   const pool = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_DB_CONFIG, 'utf8')), 'app'));
   const admin = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG, 'utf8')), 'migrator'));
-  const user = randomUUID(), project = randomUUID(), outsider = randomUUID(), root = join(tmpdir(), 'anvil-v3-document-qa-' + user);
+  await requireDisposableDb(pool, admin);
+  let project = '';
+  const user = randomUUID(), outsider = randomUUID(), root = join(tmpdir(), 'anvil-v3-document-qa-' + user);
   const access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) });
   const options = { repository: access, origin: 'https://localhost:3830', artifactRoot: root };
-  const app = buildApp({}, undefined, options); let rootCreated = false, userCreated = false, outsiderCreated = false;
+  const app = buildApp({}, undefined, options); let rootCreated = false;
   try {
     await assert.rejects(lstat(root), (error: unknown) => (error as { code: string }).code === 'ENOENT');
     await mkdir(root, { mode: 0o700 }); rootCreated = true;
     const password = randomBytes(32).toString('base64url'), phc = await hashPassword(password);
     for (const id of [user, outsider]) {
       await pool.query("INSERT INTO anvil.users(id,login_name,normalized_login_name,display_name,status) VALUES($1,$2,$2,'문서 원문 합성 QA','ACTIVE')", [id, 'qa-document-storage-' + id]);
-      if (id === user) userCreated = true; else outsiderCreated = true;
       await pool.query('INSERT INTO anvil.password_credentials(user_id,argon2_phc,credential_generation) VALUES($1,$2,1)', [id, phc]);
     }
     let login = await access.login('qa-document-storage-' + user, password, '문서 QA', 'qa-document-storage-' + user);
     const other = await access.login('qa-document-storage-' + outsider, password, '격리 QA', 'qa-document-storage-' + outsider);
-    await admin.query("INSERT INTO anvil.projects(id,name,purpose,desired_outcome) VALUES($1,'문서 원문 QA','사용자가 소유한 자료','원본 바이트 유지')", [project]);
-    await admin.query("INSERT INTO anvil.project_members(project_id,user_id,participation) VALUES($1,$2,'OWNER')", [project, user]);
-    await admin.query('INSERT INTO anvil.project_control(project_id,actor_id,client_id,generation) VALUES($1,$2,$3,1)', [project, user, login.clientId]);
+    project=await createQaProject(access,login,{name:'문서 원문 QA',purpose:'사용자가 소유한 자료',desiredOutcome:'원본 바이트 유지'});
     login = await access.reauthenticate(login.token, login.csrfToken, password, 'qa-document-storage-' + user);
     const headers = { host: 'localhost:3830', origin: 'https://localhost:3830', cookie: '__Host-anvil.sid=' + login.token, 'x-anvil-csrf': login.csrfToken };
     const bytes = Buffer.from('\uFEFF# 요구사항\r\n\r\n사용자의 원본  \r\n<script>window.QA_SHOULD_NOT_RUN=1</script>\r\n', 'utf8');
@@ -656,7 +656,7 @@ test('문서 원문 파일은 명시 정책/현재 제어 아래 바이트 그�
     assert.equal((await send({...approvedUpload,commandId:randomUUID()})).statusCode,409,'다른 후보 명령은 같은 승인을 소비하지 못한다');
     assert.equal((await send({...approvedUpload,payload:{...context.payload,contentHash:'0'.repeat(64)}})).statusCode,409,'승인 뒤 변경된 본문 metadata는 소비하지 않는다');
     assert.equal((await send(approvedUpload,Buffer.from('잘못된 합성 바이트'))).statusCode,422,'본문 바이트 실패는 소비하지 않는다');assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.approval_consumptions WHERE project_id=$1',[project])).rows[0].n,0);
-    const consumedPair=await Promise.all([send(approvedUpload),send(approvedUpload)]),consumedUpload=consumedPair[0];assert.equal(consumedUpload.statusCode,201,consumedUpload.body);assert.deepEqual(consumedPair[1].json(),consumedUpload.json());assert.deepEqual((await send(approvedUpload)).json(),consumedUpload.json(),'같은 소비 명령은 업로드를 다시 만들지 않는다');assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.artifacts WHERE project_id=$1',[project])).rows[0].n,beforeApprovedUpload+1);
+    const consumedPair=await Promise.all([send(approvedUpload),send(approvedUpload)]),consumedUpload=singleFlight(consumedPair,201,'IDEMPOTENCY_CONFLICT');assert.deepEqual((await send(approvedUpload)).json(),consumedUpload.json(),'같은 소비 명령은 업로드를 다시 만들지 않는다');assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.artifacts WHERE project_id=$1',[project])).rows[0].n,beforeApprovedUpload+1);
     const consumedApproval=await app.inject({method:'GET',url:approvalPath,headers});assert.equal(consumedApproval.statusCode,200,consumedApproval.body);assert.equal(consumedApproval.json().storedStatus,'CONSUMED');assert.equal(consumedApproval.json().currentVersion,3);assert.equal(consumedApproval.json().consumption.commandId,approvalCandidateId);assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.approval_consumptions WHERE project_id=$1',[project])).rows[0].n,1);
     assert.equal((await pool.query('SELECT ar.approval_decision_ref FROM anvil.authorization_receipts ar JOIN anvil.commands c ON c.id=ar.command_id WHERE c.project_id=$1 AND c.command_id=$2',[project,approvalCandidateId])).rows[0].approval_decision_ref,savedDecision.id);assert.equal((await pool.query("SELECT count(*)::int n FROM anvil.audit_events WHERE project_id=$1 AND approval_ref->>'decisionId'=$2",[project,savedDecision.id])).rows[0].n,1);
     await assert.rejects(pool.query('DELETE FROM anvil.approval_consumptions WHERE project_id=$1',[project]),(e:unknown)=>(e as{code:string}).code==='42501');
@@ -708,70 +708,8 @@ test('문서 원문 파일은 명시 정책/현재 제어 아래 바이트 그�
     assert.deepEqual(await readFile(path),bytes,'지식 저장이 원문을 바꾸지 않는다');
     assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.delivery_outbox WHERE project_id=$1', [project])).rows[0].n, 0);
   } finally {
-    await app.close(); const owned = [...(userCreated ? [user] : []), ...(outsiderCreated ? [outsider] : [])], db = await admin.connect();
-    try {
-      await db.query('BEGIN'); await db.query('SET CONSTRAINTS ALL DEFERRED');
-      if((await db.query("SELECT to_regclass('anvil.project_constitutions') present")).rows[0].present){await db.query('DELETE FROM anvil.project_constitutions WHERE project_id=$1',[project]);await db.query('DELETE FROM anvil.constitution_applications WHERE project_id=$1',[project]);}
-      if((await db.query("SELECT to_regclass('anvil.design_changes') present")).rows[0].present){await db.query('DELETE FROM anvil.design_change_impacts WHERE project_id=$1',[project]);await db.query('DELETE FROM anvil.design_changes WHERE project_id=$1',[project]);}
-      if((await db.query("SELECT to_regclass('anvil.conversations') present")).rows[0].present){
-        await db.query('DELETE FROM anvil.conversation_messages WHERE project_id=$1',[project]);
-        await db.query('DELETE FROM anvil.conversations WHERE project_id=$1',[project]);
-      }
-      if((await db.query("SELECT to_regclass('anvil.knowledge_entries') present")).rows[0].present){
-        await db.query('DELETE FROM anvil.knowledge_events WHERE project_id=$1',[project]);
-        await db.query('DELETE FROM anvil.knowledge_versions WHERE project_id=$1',[project]);
-        await db.query('DELETE FROM anvil.knowledge_entries WHERE project_id=$1',[project]);
-      }
-      if((await db.query("SELECT to_regclass('anvil.trace_edges') present")).rows[0].present) await db.query('DELETE FROM anvil.trace_edges WHERE project_id=$1',[project]);
-      if((await db.query("SELECT to_regclass('anvil.work_plans') present")).rows[0].present) {
-        if((await db.query("SELECT to_regclass('anvil.work_plan_confirmations') present")).rows[0].present)await db.query('DELETE FROM anvil.work_plan_confirmations WHERE project_id=$1',[project]);
-        await db.query('DELETE FROM anvil.plan_dependencies WHERE project_id=$1',[project]);
-        await db.query('DELETE FROM anvil.plan_tasks WHERE project_id=$1',[project]);
-        await db.query('DELETE FROM anvil.work_plan_versions WHERE project_id=$1',[project]);
-        await db.query('DELETE FROM anvil.work_plans WHERE project_id=$1',[project]);
-      }
-      if((await db.query("SELECT to_regclass('anvil.screen_regions') present")).rows[0].present) await db.query('DELETE FROM anvil.screen_regions WHERE project_id=$1',[project]);
-      if((await db.query("SELECT to_regclass('anvil.design_items') present")).rows[0].present) await db.query('DELETE FROM anvil.design_items WHERE project_id=$1',[project]);
-      if ((await db.query("SELECT to_regclass('anvil.document_proposals') present")).rows[0].present) {
-        await db.query('DELETE FROM anvil.document_proposal_selections WHERE project_id=$1', [project]);
-        await db.query('DELETE FROM anvil.document_proposals WHERE project_id=$1', [project]);
-      }
-      if ((await db.query("SELECT to_regclass('anvil.document_imports') present")).rows[0].present) {
-        await db.query('DELETE FROM anvil.document_import_selections WHERE project_id=$1', [project]);
-        await db.query('DELETE FROM anvil.document_imports WHERE project_id=$1', [project]);
-      }
-      if ((await db.query("SELECT to_regclass('anvil.documents') present")).rows[0].present) {
-        if ((await db.query("SELECT to_regclass('anvil.document_confirmations') present")).rows[0].present) await db.query('DELETE FROM anvil.document_confirmations WHERE project_id=$1', [project]);
-        await db.query('DELETE FROM anvil.content_reviews WHERE project_id=$1', [project]);
-        await db.query('DELETE FROM anvil.document_version_events WHERE project_id=$1', [project]);
-        await db.query('DELETE FROM anvil.document_artifact_links WHERE project_id=$1', [project]);
-        await db.query('DELETE FROM anvil.document_versions WHERE project_id=$1', [project]);
-        await db.query('DELETE FROM anvil.documents WHERE project_id=$1', [project]);
-      }
-      if ((await db.query("SELECT to_regclass('anvil.artifacts') present")).rows[0].present) await db.query('DELETE FROM anvil.artifacts WHERE project_id=$1', [project]);
-      await db.query('DELETE FROM anvil.audit_events WHERE project_id=$1', [project]);
-      await db.query('UPDATE anvil.commands SET authorization_receipt_id=NULL,approval_consumption_id=NULL WHERE project_id=$1',[project]);
-      await db.query("DELETE FROM anvil.authorization_receipts WHERE scope_kind='PROJECT' AND scope_id=$1",[project]);
-      await db.query('DELETE FROM anvil.approval_consumptions WHERE project_id=$1',[project]);
-      await db.query('DELETE FROM anvil.approval_decisions WHERE project_id=$1',[project]);
-      await db.query('DELETE FROM anvil.approval_requests WHERE project_id=$1',[project]);
-      await db.query('UPDATE anvil.permission_policies SET head_version=head_version+1 WHERE project_id=$1', [project]);
-      await db.query('DELETE FROM anvil.permission_policy_versions WHERE project_id=$1', [project]);
-      await db.query('DELETE FROM anvil.permission_policies WHERE project_id=$1', [project]);
-      await db.query('UPDATE anvil.commands SET authorization_receipt_id=NULL WHERE project_id=$1', [project]);
-      await db.query("DELETE FROM anvil.authorization_receipts WHERE scope_kind='PROJECT' AND scope_id=$1", [project]);
-      await db.query('DELETE FROM anvil.commands WHERE project_id=$1', [project]);
-      await db.query('DELETE FROM anvil.project_control WHERE project_id=$1', [project]);
-      await db.query('DELETE FROM anvil.project_members WHERE project_id=$1', [project]);
-      await db.query('DELETE FROM anvil.projects WHERE id=$1', [project]);
-      await db.query('DELETE FROM anvil.auth_audit_events WHERE subject_ref=ANY($1::uuid[])', [owned]);
-      for (const table of ['auth_sessions', 'clients', 'password_credentials']) await db.query('DELETE FROM anvil.' + table + ' WHERE user_id=ANY($1::uuid[])', [owned]);
-      await db.query('DELETE FROM anvil.users WHERE id=ANY($1::uuid[])', [owned]);
-      await db.query('COMMIT');
-    } catch (error) { await db.query('ROLLBACK'); throw error; }
-    finally {
-      db.release(); await pool.end(); await admin.end();
-      if (rootCreated) { const stat = await lstat(root); if (stat.isSymbolicLink() || !stat.isDirectory() || await realpath(root) !== root || root !== join(tmpdir(), 'anvil-v3-document-qa-' + user)) throw Error('QA_ROOT_CHANGED_PRESERVE'); await rm(root, { recursive: true }); }
-    }
+    // 자료는 일회용 DB와 함께 버린다.
+    await app.close(); await pool.end(); await admin.end();
+    if (rootCreated) { const stat = await lstat(root); if (stat.isSymbolicLink() || !stat.isDirectory() || await realpath(root) !== root || root !== join(tmpdir(), 'anvil-v3-document-qa-' + user)) throw Error('QA_ROOT_CHANGED_PRESERVE'); await rm(root, { recursive: true }); }
   }
 });

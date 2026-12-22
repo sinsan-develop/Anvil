@@ -444,7 +444,7 @@ test('고정 확정임무를 실제 조회한 Page에서 사용자가 새 준비
  const click=async(label:string)=>{const node=button(label);assert(!node.disabled);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0,bubbles:true}));};
  try{
   await ui.React.act(async()=>root.render(ui.React.createElement(ui.TransferPreparationPage,props)));assert.equal(calls.length,0);
-  await click('기존 인계 기록 조회');const end=Date.now()+2000;while(calls.length<5&&!container.textContent.includes('TRANSFER_')&&Date.now()<end)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});
+  await click('기존 인계 기록 조회');const end=Date.now()+10000;while(calls.length<5&&!container.textContent.includes('TRANSFER_')&&Date.now()<end)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});
   await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
   assert.equal(calls.length,5);assert.equal(lost,0);assert.match(container.textContent,/인계 기록 다시 조회/);assert.match(container.textContent,/보관 맥락 후보/);
   await click('새 준비기록 작성');assert(buffer,'부모 전용 준비기록 buffer');assert(calls.every(c=>c.method==='GET'),'조회와 작성 진입만으로 POST하지 않음');

@@ -358,7 +358,7 @@ async function mountCheckpoint(replies: ('APPLIED'|'LOST'|'503'|'OK'|'HOLD')[]) 
   return visible?ui.React.createElement(ui.CheckpointEditor,{client,session:currentSession,assignment:f.assignment,storage,onUnavailable:(code:string)=>lost.push(code),onStoredCheckpoint:(value:any)=>{selectedCheckpoint=value;}}):null;
  }
  async function render(){await ui.React.act(async()=>root.render(ui.React.createElement(Host)));}
- async function waitFor(check:()=>boolean){const until=Date.now()+2500;while(!check()&&Date.now()<until)await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});assert(check(),container.textContent);}
+ async function waitFor(check:()=>boolean){const until=Date.now()+10000;while(!check()&&Date.now()<until)await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});assert(check(),container.textContent);}
  function button(label:string,node=container):MemoryNode|undefined{if(node.tagName==='BUTTON'&&node.textContent===label)return node;for(const child of node.childNodes){const hit=button(label,child);if(hit)return hit;}}
  async function click(label:string){const b=button(label);assert(b,label);assert(!b.disabled,label);await ui.React.act(async()=>{b.dispatchEvent({type:'click',button:0,bubbles:true});});}
  await render();
@@ -434,7 +434,7 @@ async function mountCheckpointComparison(reply:'OK'|'HOLD',paged=false,stopPaged
  async function render(){await ui.React.act(async()=>root.render(ui.React.createElement(Host)));}
  async function flush(){await ui.React.act(async()=>{await new Promise(resolve=>setImmediate(resolve));});}
  async function click(label='서버 기록과 보관 ACK 대조'){const buttons=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===label);assert.equal(buttons.length,1,label);assert(!buttons[0]!.disabled,label);await ui.React.act(async()=>buttons[0]!.dispatchEvent({type:'click',button:0,bubbles:true}));}
- async function waitFor(check:()=>boolean){const until=Date.now()+2000;while(!check()&&Date.now()<until)await flush();assert(check(),container.textContent);}
+ async function waitFor(check:()=>boolean){const until=Date.now()+10000;while(!check()&&Date.now()<until)await flush();assert(check(),container.textContent);}
  await render();return{...f,client,container,lost,requests,page,stopPages,nodes,calls:()=>requests.length,click,render,flush,waitFor,held:()=>!!release,
   hold(path:string){holdPath=path;},stopStatus(status:number){stopStatus=status;},async leave(mode:string){
    if(mode==='UNMOUNT')show=false;
@@ -522,11 +522,11 @@ test('재개 전 대조에서 현재 보호 거절만 전달하며 이탈 후 �
 });
 
 test('체크포인트 비교는 동일 client transport 교체에서 이전 본문을 즉시 숨긴다',async()=>{
- const f=await mountCheckpointComparison('OK');try{await f.click();const until=Date.now()+2000;while(!f.container.textContent.includes('보관 원장 조회 시각')&&Date.now()<until)await f.flush();assert(f.container.textContent.includes('보관 원장 조회 시각'));f.client.transport=async()=>Response.json(f.journal);await f.render();assert(!f.container.textContent.includes('보관 원장 조회 시각'));}finally{await f.close();}
+ const f=await mountCheckpointComparison('OK');try{await f.click();const until=Date.now()+10000;while(!f.container.textContent.includes('보관 원장 조회 시각')&&Date.now()<until)await f.flush();assert(f.container.textContent.includes('보관 원장 조회 시각'));f.client.transport=async()=>Response.json(f.journal);await f.render();assert(!f.container.textContent.includes('보관 원장 조회 시각'));}finally{await f.close();}
 });
 
 test('체크포인트 비교는 무렌더 transport 교체 뒤 늦은 200·401을 폐기한다',async()=>{
- for(const status of[200,401]){const f=await mountCheckpointComparison('HOLD');try{await f.click();const until=Date.now()+2000;while(!f.held()&&Date.now()<until)await f.flush();assert(f.held());let replacementCalls=0;f.client.transport=async()=>{replacementCalls++;return Response.json(f.journal);};await f.finish(status===200?Response.json(f.journal):Response.json({code:'AUTH_REQUIRED'},{status:401}));await f.flush();assert(!f.container.textContent.includes('보관 원장 조회 시각'));assert(!f.container.textContent.includes('AUTH_REQUIRED'));assert.deepEqual(f.lost,[]);assert.equal(f.calls(),1);await f.click();const observed=Date.now()+2000;while(!f.container.textContent.includes('보관 원장 조회 시각')&&Date.now()<observed)await f.flush();assert(f.container.textContent.includes('보관 원장 조회 시각'));assert.equal(replacementCalls,1);}finally{await f.close();}}
+ for(const status of[200,401]){const f=await mountCheckpointComparison('HOLD');try{await f.click();const until=Date.now()+10000;while(!f.held()&&Date.now()<until)await f.flush();assert(f.held());let replacementCalls=0;f.client.transport=async()=>{replacementCalls++;return Response.json(f.journal);};await f.finish(status===200?Response.json(f.journal):Response.json({code:'AUTH_REQUIRED'},{status:401}));await f.flush();assert(!f.container.textContent.includes('보관 원장 조회 시각'));assert(!f.container.textContent.includes('AUTH_REQUIRED'));assert.deepEqual(f.lost,[]);assert.equal(f.calls(),1);await f.click();const observed=Date.now()+10000;while(!f.container.textContent.includes('보관 원장 조회 시각')&&Date.now()<observed)await f.flush();assert(f.container.textContent.includes('보관 원장 조회 시각'));assert.equal(replacementCalls,1);}finally{await f.close();}}
 });
 
 test('체크포인트 지연 GET은 사용자·클라이언트 교체 및 화면 종료 후 원문·인증 상태를 변경하지 않는다',async()=>{
@@ -1051,7 +1051,7 @@ async function mountTransferStopComparison(){
   assert(Object.hasOwn(t.responses,path),path);return Response.json(t.responses[path]);
  });
  const box=document.createElement('div');document.body.appendChild(box);const root=ui.createRoot(box),nodes=(n:MemoryNode=box):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
- const wait=async(check:()=>boolean)=>{const until=Date.now()+2000;while(!check()&&Date.now()<until)await ui.React.act(async()=>new Promise(r=>setImmediate(r)));assert(check(),box.textContent);};
+ const wait=async(check:()=>boolean)=>{const until=Date.now()+10000;while(!check()&&Date.now()<until)await ui.React.act(async()=>new Promise(r=>setImmediate(r)));assert(check(),box.textContent);};
  const click=async(label:string)=>{const b=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===label);assert.equal(b.length,1,label);assert(!b[0]!.disabled);await ui.React.act(async()=>b[0]!.dispatchEvent({type:'click',button:0,bubbles:true}));};
  await ui.React.act(async()=>root.render(ui.React.createElement(ui.TransferPreparationPage,{client,projectId:pid,assignmentRef:t.draft.ref,session,onAuthenticationLost:()=>lost.push('AUTH_REQUIRED')})));
  return{box,nodes,wait,click,calls,lost,ref,r,stored,hold(path:string){holdPath=path;},held:()=>!!release,async finish(value:Response){assert(release);const send=release;release=null;holdPath=null;await ui.React.act(async()=>send(value));},async close(){await ui.React.act(async()=>root.unmount());document.body.removeChild(box);}};

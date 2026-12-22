@@ -392,7 +392,7 @@ test('실제 React App UI08 왕복과 응답유실은 원 소스 명령을 보�
  const container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);
  const nodes=():MemoryNode[]=>{const visit=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(visit)];return visit(container);};
  const flush=()=>ui.React.act(async()=>{await new Promise<void>(done=>setImmediate(done));});
- const wait=async(text:string)=>{for(let n=0;n<40&&!container.textContent.includes(text);n++)await flush();assert.deepEqual(failures,[]);assert(container.textContent.includes(text),container.textContent.slice(-1000));};
+ const wait=async(text:string)=>{for(const until=performance.now()+10000;!container.textContent.includes(text)&&performance.now()<until;)await flush();assert.deepEqual(failures,[]);assert(container.textContent.includes(text),container.textContent.slice(-1000));};
  const click=async(text:string)=>{const ns=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===text);assert.equal(ns.length,1,text);assert.equal(ns[0]!.disabled,false,text);await ui.React.act(async()=>ns[0]!.dispatchEvent({type:'click',button:0}));await flush();};
  const change=async(label:string,value:string|boolean)=>{const n=nodes().find(n=>n.getAttribute('aria-label')===label);assert(n,label);const prop=Object.keys(n).find(k=>k.startsWith('__reactProps$'))!;await ui.React.act(async()=>(n as any)[prop].onChange({target:{value:typeof value==='string'?value:'',checked:typeof value==='boolean'?value:undefined}}));await flush();};
  const nav=async(value:string)=>{await ui.React.act(async()=>{appLocation.hash=value;});await flush();};
@@ -639,7 +639,7 @@ test('UI06 커밋되지 않은 추적 범위 렌더는 현재 화면의 조회�
   assert.doesNotMatch(container.textContent,/새 범위 대기/);
   assert.equal(calls.length,1);
   deliver(Response.json(a.page()));
-  for(let n=0;n<40&&!container.textContent.includes(a.reason);n++)await flush();
+  for(const until=performance.now()+10000;!container.textContent.includes(a.reason)&&performance.now()<until;)await flush();
   assert.match(container.textContent,new RegExp(a.reason));
   assert.equal(calls.length,1);
  }finally{

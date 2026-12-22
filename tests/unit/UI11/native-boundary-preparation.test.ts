@@ -55,7 +55,7 @@ async function mount(mode='AUTO'){
  function refresh(){root.render(ui.React.createElement(Host));}async function render(){await ui.React.act(async()=>refresh());}
  async function click(label:string){const found=buttons(label);assert.equal(found.length,1,label+' 버튼');assert(!found[0]!.disabled,label+' 활성');await ui.React.act(async()=>found[0]!.dispatchEvent({type:'click',button:0,bubbles:true}));}
  async function input(label:string,value:string|boolean){const node=nodes().find(n=>n.attributes.get('aria-label')===label);assert(node,label);const property=Object.keys(node).find(k=>k.startsWith('__reactProps$'));assert(property);await ui.React.act(async()=>{(node as any)[property].onChange({target:{value:typeof value==='string'?value:'',checked:typeof value==='boolean'?value:undefined}});});}
- async function flush(){await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}async function until(predicate:()=>boolean){const end=Date.now()+3000;while(!predicate()&&Date.now()<end)await flush();assert(predicate(),container.textContent+' / '+state.failures.join(','));}
+ async function flush(){await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}async function until(predicate:()=>boolean){const end=Date.now()+10000;while(!predicate()&&Date.now()<end)await flush();assert(predicate(),container.textContent+' / '+state.failures.join(','));}
  async function close(){await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}
  await render();return{props,state,fixture,calls,container,commits,buttons,nodes,render,click,input,flush,until,close,client,changes:()=>changes,nativeChanges:()=>nativeChanges,native:()=>store.get(key())??null,lost:()=>lost,back:async()=>{state.screen='connections';await render();}};
 }

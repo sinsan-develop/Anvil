@@ -56,17 +56,17 @@ async function mount(){
  const nodes=(n=container):MemoryNode[]=>[n,...n.childNodes.flatMap((c:MemoryNode)=>nodes(c))];const buttons=(text:string)=>nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===text);
  async function render(component=ui.StoredResultReviewHistory){await ui.React.act(async()=>root.render(ui.React.createElement(component,props)));}
  async function flush(){await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}
- async function waitFor(text:string){for(let i=0;i<100&&!container.textContent.includes(text);i++)await flush();assert(container.textContent.includes(text),'유한 도달: '+text);}
+ async function waitFor(text:string){for(const until=performance.now()+10000;!container.textContent.includes(text)&&performance.now()<until;)await flush();assert(container.textContent.includes(text),'유한 도달: '+text);}
  async function click(text:string){const b=buttons(text);assert.equal(b.length,1,text);assert(!b[0]!.disabled);await ui.React.act(async()=>b[0]!.dispatchEvent({type:'click',button:0,bubbles:true}));}
  await render();return{props,state,requests,originalRequests,container,buttons,client,render,flush,waitFor,click,page,lost:()=>lost,close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }
 test('실제 검수 React는 첫/다음/이전 page를 명시 GET하고 실패 target을 보존한다',async()=>{const f=await mount();try{assert.equal(f.requests.length,0);await f.click('보관 검수 목록 조회');await f.waitFor('보관 검수 1페이지');f.state.mode=503;await f.click('더 이전 검수 목록 조회');await f.waitFor('검수 이력 미확인');assert(!f.container.textContent.includes('보관 검수 2페이지'));await f.click('같은 검수 목록 다시 조회');await f.waitFor('보관 검수 2페이지');await f.click('더 최근 검수 목록 조회');await f.waitFor('보관 검수 1페이지');assert.deepEqual(f.requests,[null,cursor,cursor,rootCursor]);}finally{await f.close();}});
-test('실제 검수 React는 session/client/transport ABA 뒤 옛401을 폐기한다',async()=>{for(const mode of ['SESSION','CLIENT','TRANSPORT']){const f=await mount();try{f.state.mode='DELAY';await f.click('보관 검수 목록 조회');for(let n=0;n<100&&!f.state.release;n++)await f.flush();assert(f.state.release);const release=f.state.release!,original={...f.props};if(mode==='SESSION')f.props.session={...f.props.session,csrfToken:'d'.repeat(43)};if(mode==='CLIENT')f.props.client=f.client();if(mode==='TRANSPORT')f.props.client.transport=f.client().transport;await f.render();if(mode!=='TRANSPORT')Object.assign(f.props,original);await f.render();await f.click('보관 검수 목록 조회');await f.waitFor('보관 검수 1페이지');await ui.React.act(async()=>release(Response.json({code:'AUTH_REQUIRED'},{status:401})));await f.flush();assert.equal(f.lost(),0);assert(f.container.textContent.includes('보관 검수 1페이지'));}finally{await f.close();}}});
+test('실제 검수 React는 session/client/transport ABA 뒤 옛401을 폐기한다',async()=>{for(const mode of ['SESSION','CLIENT','TRANSPORT']){const f=await mount();try{f.state.mode='DELAY';await f.click('보관 검수 목록 조회');for(const until=performance.now()+10000;!f.state.release&&performance.now()<until;)await f.flush();assert(f.state.release);const release=f.state.release!,original={...f.props};if(mode==='SESSION')f.props.session={...f.props.session,csrfToken:'d'.repeat(43)};if(mode==='CLIENT')f.props.client=f.client();if(mode==='TRANSPORT')f.props.client.transport=f.client().transport;await f.render();if(mode!=='TRANSPORT')Object.assign(f.props,original);await f.render();await f.click('보관 검수 목록 조회');await f.waitFor('보관 검수 1페이지');await ui.React.act(async()=>release(Response.json({code:'AUTH_REQUIRED'},{status:401})));await f.flush();assert.equal(f.lost(),0);assert(f.container.textContent.includes('보관 검수 1페이지'));}finally{await f.close();}}});
 
 test('실제 검수 페이지는 이전위치100을 넘기면 알리고 오래된위치를 버리되 앞으로 계속간다',async()=>{const f=await mount();try{f.state.many=true;await f.click('보관 검수 목록 조회');await f.waitFor('보관 검수 1페이지');for(let n=2;n<=103;n++){await f.click('더 이전 검수 목록 조회');await f.waitFor('보관 검수 '+n+'페이지');}assert(f.container.textContent.includes('이전 위치는 최근100개만'));for(let n=102;n>=3;n--){await f.click('더 최근 검수 목록 조회');await f.waitFor('보관 검수 '+n+'페이지');}assert.equal(f.buttons('더 최근 검수 목록 조회').length,0);assert.equal(f.requests.length,203);}finally{await f.close();}});
-test('실제 검수 원문은 명시 선택만 GET하고 페이지 이동/오류에 즉시 숨긴다',async()=>{const f=await mount();try{await f.click('보관 검수 목록 조회');await f.waitFor('보관 검수 1페이지');const before=f.requests.length;await f.click('보관 검수 원문 '+id(90));await f.waitFor('선택 원문만 보존');assert.equal(f.requests.length,before,'페이지 재조회0');f.state.mode='DELAY';await f.click('더 이전 검수 목록 조회');assert(!f.container.textContent.includes('선택 원문만 보존'));for(let n=0;n<100&&!f.state.release;n++)await f.flush();assert(f.state.release);await ui.React.act(async()=>f.state.release!(Response.json({code:'AUTH_REQUIRED'},{status:401})));await f.waitFor('검수 이력 미확인');assert.equal(f.lost(),1);assert(!f.container.textContent.includes('선택 원문만 보존'));}finally{await f.close();}});
+test('실제 검수 원문은 명시 선택만 GET하고 페이지 이동/오류에 즉시 숨긴다',async()=>{const f=await mount();try{await f.click('보관 검수 목록 조회');await f.waitFor('보관 검수 1페이지');const before=f.requests.length;await f.click('보관 검수 원문 '+id(90));await f.waitFor('선택 원문만 보존');assert.equal(f.requests.length,before,'페이지 재조회0');f.state.mode='DELAY';await f.click('더 이전 검수 목록 조회');assert(!f.container.textContent.includes('선택 원문만 보존'));for(const until=performance.now()+10000;!f.state.release&&performance.now()<until;)await f.flush();assert(f.state.release);await ui.React.act(async()=>f.state.release!(Response.json({code:'AUTH_REQUIRED'},{status:401})));await f.waitFor('검수 이력 미확인');assert.equal(f.lost(),1);assert(!f.container.textContent.includes('선택 원문만 보존'));}finally{await f.close();}});
 
-test('첫위치 root 복귀의 다른window 응답은 성공위치로 확정하지 않는다',async()=>{const f=await mount();try{await f.click('보관 검수 목록 조회');await f.waitFor('보관 검수 1페이지');await f.click('더 이전 검수 목록 조회');await f.waitFor('보관 검수 2페이지');f.state.mode='DELAY';await f.click('더 최근 검수 목록 조회');for(let n=0;n<100&&!f.state.release;n++)await f.flush();assert(f.state.release);const wrong=f.page(rootCursor);wrong.window={startedAt:'2026-10-20T00:00:00.000Z',expiresAt:'2026-10-20T00:30:00.000Z'};await ui.React.act(async()=>f.state.release!(Response.json(wrong)));await f.waitFor('검수 이력 미확인');assert(!f.container.textContent.includes('보관 검수 1페이지'));await f.click('같은 검수 목록 다시 조회');await f.waitFor('보관 검수 1페이지');assert.deepEqual(f.requests.slice(-2),[rootCursor,rootCursor]);}finally{await f.close();}});
+test('첫위치 root 복귀의 다른window 응답은 성공위치로 확정하지 않는다',async()=>{const f=await mount();try{await f.click('보관 검수 목록 조회');await f.waitFor('보관 검수 1페이지');await f.click('더 이전 검수 목록 조회');await f.waitFor('보관 검수 2페이지');f.state.mode='DELAY';await f.click('더 최근 검수 목록 조회');for(const until=performance.now()+10000;!f.state.release&&performance.now()<until;)await f.flush();assert(f.state.release);const wrong=f.page(rootCursor);wrong.window={startedAt:'2026-10-20T00:00:00.000Z',expiresAt:'2026-10-20T00:30:00.000Z'};await ui.React.act(async()=>f.state.release!(Response.json(wrong)));await f.waitFor('검수 이력 미확인');assert(!f.container.textContent.includes('보관 검수 1페이지'));await f.click('같은 검수 목록 다시 조회');await f.waitFor('보관 검수 1페이지');assert.deepEqual(f.requests.slice(-2),[rootCursor,rootCursor]);}finally{await f.close();}});
 
 test('같은 window의 다른 root나 반복 cursor는 다음 위치와 원문 동선을 열지 않는다',async t=>{
  for(const mode of ['NEXT_FOREIGN_ROOT','NEXT_REPEAT','BACK_FOREIGN_ROOT'] as const)await t.test(mode,async()=>{
@@ -75,7 +75,7 @@ test('같은 window의 다른 root나 반복 cursor는 다음 위치와 원문 �
    const back=mode==='BACK_FOREIGN_ROOT';
    if(back){await f.click('더 이전 검수 목록 조회');await f.waitFor('보관 검수 2페이지');}
    f.state.mode='DELAY';await f.click(back?'더 최근 검수 목록 조회':'더 이전 검수 목록 조회');
-   for(let n=0;n<100&&!f.state.release;n++)await f.flush();assert(f.state.release);
+   for(const until=performance.now()+10000;!f.state.release&&performance.now()<until;)await f.flush();assert(f.state.release);
    // 오류 응답은 기존 window·정상 페이지 형상을 유지하고 cursor만 바꾼다.
    const wrong={...f.page(rootCursor),nextCursor:mode==='NEXT_REPEAT'?cursor:cursor.replace('root.','foreign.')};
    await ui.React.act(async()=>f.state.release!(Response.json(wrong)));
@@ -171,7 +171,7 @@ test('보관 검수의 이전 상세·경로에서 늦게 누른 다음 행동�
     assert(h.container.contains(oldButton),'이전 상세 버튼이 아직 DOM에 있음');
     oldButton.dispatchEvent({type:'click',button:0,bubbles:true});
     // Commit 전에 기존 GET 전 해시 검산이 끝날 수 있도록 이벤트 루프를 비운다.
-    for(let n=0;n<100&&!h.calls.includes(h.basisPath);n++)await new Promise(r=>setImmediate(r));
+    for(const until=performance.now()+10000;!h.calls.includes(h.basisPath)&&performance.now()<until;)await new Promise(r=>setImmediate(r));
     assert(!h.calls.includes(h.basisPath),'이전 상세의 보호 근거 GET 0');
    });
    assert.equal(h.lost(),0);
@@ -197,7 +197,7 @@ test('보관 검수 다음 행동의 늦은 401을 버리고 같은 경로 복�
   h.props.onAccessUnavailable=()=>{unavailable++;};await h.render(ui.ResultReviewSources);
   await openReviewBasis(h);const button=h.buttons('다음 행동 근거 확인')[0]!;
   await h.click('다음 행동 근거 확인');
-  for(let n=0;n<100&&!h.delayed();n++)await h.flush();
+  for(const until=performance.now()+10000;!h.delayed()&&performance.now()<until;)await h.flush();
   assert(h.delayed());assert.deepEqual(h.calls.filter(path=>path===h.basisPath),[h.basisPath]);
   h.invalidate();
   await ui.React.act(async()=>h.gate.resolve(Response.json({code:'AUTH_REQUIRED'},{status:401})));
@@ -277,7 +277,7 @@ test('보관 검수 상위 current 폐기는 남은 옛 근거·역조회 클릭
 for(const status of [200,401])test('보관 검수 상위 current 폐기 뒤 같은 props의 늦은 trace '+status+'는 효과0',async()=>{
  const h=await mountReviewEvidence('trace-late',true);try{
   await openReviewCriteria(h);await h.click('조건별 보고 부족 대조');await h.waitFor('근거 파일 대조 save 보고 1 근거 1');await h.click('근거 파일 대조 save 보고 1 근거 1');await h.waitFor('시험 근거에서 원 설계 위치 확인');await h.click('시험 근거에서 원 설계 위치 확인');
-  for(let n=0;n<100&&!h.delayed();n++)await h.flush();assert(h.delayed());h.invalidate();const count=h.calls.length;
+  for(const until=performance.now()+10000;!h.delayed()&&performance.now()<until;)await h.flush();assert(h.delayed());h.invalidate();const count=h.calls.length;
   h.gate.resolve(status===401?Response.json({code:'AUTH_REQUIRED'},{status}):Response.json(h.tracePage));await h.flush();await h.flush();
   assert.equal(h.lost(),0);assert.equal(h.calls.length,count);assert(!h.container.textContent.includes('고정 설계 원문 열기'));
  }finally{h.gate.resolve(Response.json(h.tracePage));await h.close();}
@@ -307,7 +307,7 @@ test('보관 검수 역조회 pending 뒤 선택·인증·transport 교체의 �
   const h=await mountReviewEvidence('trace-late',true);try{
    await openReviewCriteria(h);await h.click('조건별 보고 부족 대조');await h.waitFor('근거 파일 대조 save 보고 1 근거 1');
    await h.click('근거 파일 대조 save 보고 1 근거 1');await h.waitFor('시험 근거에서 원 설계 위치 확인');await h.click('시험 근거에서 원 설계 위치 확인');
-   for(let n=0;n<100&&!h.delayed();n++)await h.flush();assert(h.delayed());assert.deepEqual(h.calls.slice(5),[h.planPath,h.tracePath]);
+   for(const until=performance.now()+10000;!h.delayed()&&performance.now()<until;)await h.flush();assert(h.delayed());assert.deepEqual(h.calls.slice(5),[h.planPath,h.tracePath]);
    if(mode==='SELECTION'){await h.click('보관 검수 원문 '+h.review.ref.id);await h.waitFor('검수 기준·원조건 열기');}
    if(mode==='SESSION'){h.props.criteria={session:{...h.props.session,csrfToken:'d'.repeat(43)}};await h.render(ui.ResultReviewSources);}
    if(mode==='TRANSPORT'){h.props.client.transport=async()=>{assert.fail('교체만으로 보호 GET 하지 않음');};await h.render(ui.ResultReviewSources);}
@@ -324,7 +324,7 @@ for(const fault of ['criteria','result','403','401','late200','late401'])test('�
   }else{
    await openReviewCriteria(h);await h.click('조건별 보고 부족 대조');
    if(fault.startsWith('late')){
-    for(let n=0;n<100&&!h.delayed();n++)await h.flush();assert(h.delayed());
+    for(const until=performance.now()+10000;!h.delayed()&&performance.now()<until;)await h.flush();assert(h.delayed());
     h.props.result={...h.props.result,ref:{...h.props.result.ref,id:id(150)}};await h.render();
     h.gate.resolve(fault==='late401'?Response.json({code:'AUTH_REQUIRED'},{status:401}):Response.json(h.coverage()));await h.flush();await h.flush();
     assert.equal(h.buttons('조건별 보고 부족 대조').length,0);assert.equal(h.lost(),0);

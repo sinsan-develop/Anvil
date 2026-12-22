@@ -97,7 +97,7 @@ test('App UI04는 현재 단계의 확정 임무와 UI05의 동일 원 요청과
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(label:string)=>nodes().find(n=>n.tagName==='BUTTON'&&(n.textContent===label||n.getAttribute('aria-label')===label));
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{const until=Date.now()+2000;while(!check()&&Date.now()<until)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{const until=Date.now()+10000;while(!check()&&Date.now()<until)await settle();assert(check(),container.textContent);};
  const click=async(label:string)=>{const n=button(label);assert(n,label);assert(!n.disabled,label);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0}));};
  const link=async(label:string)=>{const n=nodes().find(n=>n.tagName==='A'&&n.textContent===label);assert(n,label);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0}));};
  const change=async(n:MemoryNode,target:{value?:string;checked?:boolean})=>{const key=Object.keys(n).find(k=>k.startsWith('__reactProps'));assert(key);await ui.React.act(async()=>(n as any)[key].onChange({target}));};

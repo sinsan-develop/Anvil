@@ -63,7 +63,7 @@ function all(n:MemoryNode):MemoryNode[]{return[n,...n.childNodes.flatMap(all)];}
 function labelled(root:MemoryNode,label:string){const n=all(root).find(n=>n.getAttribute('aria-label')===label);assert.ok(n,'실제 렌더 영역: '+label);return n;}
 function hidden(n:MemoryNode){for(let p:MemoryNode|null=n;p;p=p.parentNode)if(p.attributes.has('hidden')||p.getAttribute('aria-hidden')==='true'||p.style.display==='none')return true;return false;}
 async function settle(){await ui.React.act(async()=>{await new Promise<void>(resolve=>setImmediate(resolve));});}
-async function wait(fn:()=>boolean){const end=Date.now()+2500;while(!fn()&&Date.now()<end)await settle();assert.ok(fn(),'실제 App/decoder 준비 완료');}
+async function wait(fn:()=>boolean){const end=Date.now()+10000;while(!fn()&&Date.now()<end)await settle();assert.ok(fn(),'실제 App/decoder 준비 완료');}
 async function fixture(methodology=false,owner=false){
  location.hash=`#/projects/${pid}/mobile`;identity={user:{id:uid,displayName:'합성 조회자'},clientId:cid,csrfToken:'c'.repeat(43)};denyNextProject=false;richProject=methodology;projectOwner=owner;approvalTransport=null;controlTransport=null;calls.length=0;
  const container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);

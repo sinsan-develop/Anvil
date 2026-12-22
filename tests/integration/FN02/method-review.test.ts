@@ -7,11 +7,13 @@ import { validateDevelopmentDbConfig } from '../../../apps/server/storage/develo
 import { AccessRepository } from '../../../apps/server/modules/access/repository.ts';
 import { hashPassword } from '../../../apps/server/modules/access/service.ts';
 import { buildApp } from '../../../apps/server/app.ts';
+import { requireDisposableDb } from '../support/disposable-db.ts';
 
 test('방법론은 같은 내용 검토와 양식 준비를 확인해 확정하고 프로젝트 실행 권한을 만들지 않는다', async () => {
   if (!process.env.ANVIL_DB_CONFIG || !process.env.ANVIL_MIGRATOR_CONFIG) throw Error('ACTUAL_PROTECTED_DB_REQUIRED_NOT_SKIP');
   const pool = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_DB_CONFIG, 'utf8')), 'app'));
   const admin = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG, 'utf8')), 'migrator'));
+  await requireDisposableDb(pool, admin);
   const user = randomUUID(), access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) });
   const app = buildApp({}, undefined, { repository: access, origin: 'https://localhost:3830' });
   try {
@@ -81,25 +83,7 @@ test('방법론은 같은 내용 검토와 양식 준비를 확인해 확정하�
     assert.equal((await app.inject({ method: 'POST', url: '/api/v1/project-drafts', headers, payload: { ...draftBase, commandId: randomUUID(), methodologySelection: { ...selected, versionRef: { ...nextRef, contentHash: '0'.repeat(64) } } } })).statusCode, 409);
     assert.equal((await pool.query('SELECT count(*)::int AS count FROM anvil.projects WHERE name=$1', [draftBase.name])).rows[0].count, 0);
   } finally {
-    const db = await admin.connect();
-    try {
-      await db.query('BEGIN');
-      const drafts = (await db.query('SELECT id FROM anvil.project_drafts WHERE owner_user_id=$1', [user])).rows.map(row => row.id);
-      await db.query('DELETE FROM anvil.draft_audit_events WHERE draft_id=ANY($1::uuid[])', [drafts]);
-      await db.query('UPDATE anvil.commands SET authorization_receipt_id=NULL WHERE draft_id=ANY($1::uuid[])', [drafts]);
-      await db.query("DELETE FROM anvil.authorization_receipts WHERE scope_kind='DRAFT' AND scope_id=ANY($1::uuid[])", [drafts]);
-      await db.query('DELETE FROM anvil.commands WHERE draft_id=ANY($1::uuid[])', [drafts]);
-      await db.query('DELETE FROM anvil.project_drafts WHERE id=ANY($1::uuid[])', [drafts]);
-      await db.query('DELETE FROM anvil.methodology_reviews WHERE decided_by=$1', [user]); await db.query('DELETE FROM anvil.form_reviews WHERE decided_by=$1', [user]);
-      await db.query("DELETE FROM anvil.content_reviews WHERE scope_kind='USER_COMMON' AND scope_id=$1", [user]);
-      await db.query('DELETE FROM anvil.user_common_audit_events WHERE owner_user_id=$1', [user]);
-      await db.query("UPDATE anvil.commands SET authorization_receipt_id=NULL WHERE scope_kind='USER_COMMON' AND scope_id=$1", [user]);
-      await db.query("DELETE FROM anvil.authorization_receipts WHERE scope_kind='USER_COMMON' AND scope_id=$1", [user]); await db.query("DELETE FROM anvil.commands WHERE scope_kind='USER_COMMON' AND scope_id=$1", [user]);
-      for (const kind of ['methodology', 'form']) { await db.query(`DELETE FROM anvil.${kind}_versions WHERE definition_id IN (SELECT id FROM anvil.${kind}_definitions WHERE owner_user_id=$1)`, [user]); await db.query(`DELETE FROM anvil.${kind}_definitions WHERE owner_user_id=$1`, [user]); }
-      for (const table of ['auth_sessions', 'clients', 'password_credentials']) await db.query(`DELETE FROM anvil.${table} WHERE user_id=$1`, [user]);
-      await db.query('DELETE FROM anvil.users WHERE id=$1', [user]); await db.query('COMMIT');
-      assert.equal((await pool.query('SELECT count(*)::int AS count FROM anvil.users WHERE id=$1', [user])).rows[0].count, 0);
-    } catch (error) { await db.query('ROLLBACK'); throw error; } finally { db.release(); }
+    // 자료는 일회용 DB와 함께 버린다.
     await app.close(); await pool.end(); await admin.end();
   }
 });

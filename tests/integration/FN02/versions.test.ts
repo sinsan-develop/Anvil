@@ -51,6 +51,8 @@ test('내장 방법론3종의 실제 DB/HTTP 버전과 고정 양식·원문이 
     const predecessors = ['320f57b45ad2a1ff5d5befa75131d4a7055406901f8f61cddb741bf29111afa6', '36e80925407e23332b814c00d4745ba8e28868cbf6832744c6d0541709e76f3f', 'e377320eeb6cd8f0d04d05552f7808df6f829ab478dcaa71581a27c87aa0a885'];
     for (const [index, method] of methods.entries()) {
       const legacy = (await pool.query('SELECT graph_json,content_hash FROM anvil.methodology_versions WHERE definition_id=$1 AND version=1', [method.id])).rows[0];
+      // 새로 만든 DB에는 1판이 없다. 이때 2판으로 대신 보여주지 않는지 확인하고, 옛 DB를 올린 경우에만 1판 원문을 대조한다.
+      if (!legacy) { assert.equal((await app.inject({ method: 'GET', url: `/api/v1/methodologies/${method.id}/versions/1`, headers })).statusCode, 404); continue; }
       assert.equal(legacy.content_hash, predecessors[index]);
       assert.equal(legacy.graph_json.edges[0].condition.kind, 'REVIEW_DECISION');
       const old = await app.inject({ method: 'GET', url: `/api/v1/methodologies/${method.id}/versions/1`, headers });
