@@ -34,6 +34,6 @@ export async function openDefinitionQa(auto: string[], approval: string[] = [], 
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString(), rule = (ruleId: string, operations: string[], disposition: string) => ({ ruleId, subjectRef: { kind: 'HUMAN', userId: user }, operations, targetScopes: [{ kind: 'PROJECT', projectId }], disposition, limitPolicyRef: null, expiresAt });
     const policyRef = (await save('savePermissionPolicy', { rules: [rule('AUTO', auto, 'AUTO'), ...(approval.length ? [rule('APPROVAL', approval, 'REQUIRE_APPROVAL')] : [])], reason: '저장 확인', reviewRefs: [] })).ref;
     const define = () => save('registerConnection', { definition: { label: '도구', toolProduct: 'p', toolVersion: '1', adapterKind: 'cli', connectorId: null, accountRef: null, modelOptions: {}, environmentRef: null, policyRef, capabilityReportRef: null }, reason: '정의' });
-    return { pool, app, headers, user, own, projectId, command, send, save, read, policyRef, define, close };
+    return { pool, access, app, headers, user, loginName: name, password, own, projectId, command, send, save, read, policyRef, define, close };
   } catch (error) { await close(); throw error; }
 }

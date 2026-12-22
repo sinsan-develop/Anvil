@@ -1,3 +1,4 @@
+import { ControlTakeoverLink } from '../control-handoff/ControlTakeoverPanel.tsx';
 import { Help } from '../../shell/Help.ts';
 import {ProposalDiffTraceEditor} from './ProposalDiffTraceEditor.tsx';
 import {readDocumentSourceRefs} from './document-source-refs.ts';
@@ -170,7 +171,7 @@ export function DocumentEditor({ createdOriginal, preparationGate, client, sessi
     {!buffer.importCandidateRef ? <DocumentImport createdOriginal={createdOriginal} client={client} session={session} buffer={buffer} onChange={managedChange} onAuthenticationLost={onAuthenticationLost} disabled={!!buffer.formEntry||busy||!!buffer.pending||!!buffer.proposalState} /> : null}
     {buffer.importCandidateRef ? <p className="meta">가져오기 후보 {buffer.importCandidateRef} · 원본을 첨부로 보존합니다. 아직 별도 저장/확정 전이면 다음 동작을 직접 선택하세요.</p> : null}
     {buffer.savedRef ? <p role="status">초안 버전 {buffer.savedRef.version} 저장 확인</p> : null}
-    <QuarantinedOriginalNotice failure={buffer.failure}/>{buffer.failure ? <p role="alert">{new ApiError(buffer.failure.code, buffer.failure.status).message} · {buffer.failure.code} · 입력과 기존 명령을 보존했습니다.</p> : null}
+    <QuarantinedOriginalNotice failure={buffer.failure}/>{buffer.failure ? <p role="alert">{new ApiError(buffer.failure.code, buffer.failure.status).message} · {buffer.failure.code} · 입력과 기존 명령을 보존했습니다.<ControlTakeoverLink code={buffer.failure.code} projectId={buffer.projectId}/></p> : null}
     {buffer.pending ? <p>저장 결과 확인 전에는 입력을 바꾸거나 새 명령을 만들지 않습니다. <Help>자동 재전송하지 않습니다.</Help></p> : null}
     {proposal ? <section className="status-card" aria-label="문서 수정 제안"><div className="title-row"><h3>별도 수정 제안</h3><Help>이 기록만으로 현재 문서나 확정본은 바뀌지 않습니다.</Help></div>
       <QuarantinedOriginalNotice failure={proposal.failure}/>{proposal.failure ? <p role="alert">{proposal.failure.code} · 입력과 같은 명령을 보존했습니다.</p> : null}

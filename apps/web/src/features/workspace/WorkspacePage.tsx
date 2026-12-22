@@ -1,3 +1,4 @@
+import { ControlTakeoverLink } from '../control-handoff/ControlTakeoverPanel.tsx';
 import { Help } from '../../shell/Help.ts';
 import type {DefinitionReportSelection} from './execution-preparation-api.ts';
 import type {NormalInitialUnderstandingReviewStorage} from '../session-detail/understanding-review-write.ts';
@@ -83,7 +84,7 @@ export function WorkspacePage({providedDefinitionReport=null,normalInitialReview
           <button disabled>지시 전송 · 미연결</button>
           <h4>준비 상태</h4>{project.readinessIssues.length ? <ul>{project.readinessIssues.map((item, index) => <li key={index}>{issueLabel(item.code)}</li>)}</ul> : <p>프로젝트 조회에서 보고된 준비 부족 없음 <Help>실행 준비 완료 판정은 아닙니다.</Help></p>}
           <ProjectPermissionPolicyView key={JSON.stringify([projectId,session.user.id,session.clientId])} client={client} projectId={projectId} onAuthenticationLost={onAuthenticationLost}/>
-          <p className="meta">원본 참여: {project.participation === 'OWNER' ? '소유자' : project.participation === 'VIEWER' ? '조회자' : '인계 가능 참여자'} · 원본 편집 제어: {project.controlState.status === 'HELD' ? '현재 사용자·기기' : project.controlState.status === 'OTHER_CLIENT' ? '다른 사용자·기기' : '미할당/회수됨'} · 실행 권한은 별도이며 이 화면에서는 지시할 수 없습니다.</p>
+          <p className="meta">원본 참여: {project.participation === 'OWNER' ? '소유자' : project.participation === 'VIEWER' ? '조회자' : '인계 가능 참여자'} · 원본 편집 제어: {project.controlState.status === 'HELD' ? '현재 사용자·기기' : project.controlState.status === 'OTHER_CLIENT' ? '다른 사용자·기기' : '미할당/회수됨'}<ControlTakeoverLink code={project.participation === 'OWNER' && project.controlState.status === 'OTHER_CLIENT' ? 'PROJECT_CONTROL_REQUIRED' : undefined} projectId={projectId}/> · 실행 권한은 별도이며 이 화면에서는 지시할 수 없습니다.</p>
         </section>
         <section className="status-card" aria-label="프로젝트 자료" hidden={mobilePane!==undefined&&mobilePane!=='docs'}><div className="title-row"><h3>프로젝트 자료</h3><Help><span>상세 작성·검토는 자료 화면에서 진행합니다.</span><span>실제 실행·코드 변경·테스트 결과는 아직 연결되지 않았습니다.</span></Help></div><ul>
           <li><a href={routeHref('documents', projectId)}>문서·설계·작업계획 열기</a></li><li><a href={routeHref('knowledge', projectId)}>헌법·지식·결정 이유 열기</a></li>

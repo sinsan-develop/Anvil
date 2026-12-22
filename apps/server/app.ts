@@ -45,6 +45,7 @@ import type {SyntheticHumanExecutionPorts} from './modules/executions/project-ru
 import {registerProviderClaimHistoryRoutes} from './modules/executions/provider-session-claim-history-routes.ts';
 import {registerUnderstandingHistoryRoutes} from './modules/executions/understanding-history-routes.ts';
 import { registerControlHandoffRoutes, type ControlHandoffRoutesOptions } from './modules/control-handoff/routes.ts';
+import { registerControlTakeoverRoutes } from './modules/control-handoff/takeover-routes.ts';
 
 /** 명시 내부 ownership 조립이며 공개 GET reader는 이 권위를 대신하지 않는다. */
 export interface NativeWorkerOwnershipOptions {store:NativeWorkerDeploymentStore}
@@ -124,6 +125,7 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   if(nativeReceive?.enabled===true){if(nativeReceive.service instanceof NativeFirstReceiveService&&nativePreparation?.preparations)nativeReceive.service.connectNativeCommand(nativePreparation.preparations);registerNativeFirstReceiveRoutes(app,nativeReceive,access);}
   else if(access){const service=new NativeFirstReceiveService(access.repository,undefined,Date.now,nativePreparation?.preparations??null,undefined,access.origin);if(nativePreparation?.preparations)service.connectNativeCommand(nativePreparation.preparations);registerNativeFirstReceiveRoutes(app,{enabled:true,service},access);}
   if(writerAuthority?.enabled===true)registerWriterAuthorityRoutes(app,writerAuthority,access);
+  if (access) registerControlTakeoverRoutes(app, access);
   if (controlHandoff?.enabled === true) registerControlHandoffRoutes(app, controlHandoff);
   if (webRoot) {
     app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(await readFile(new URL('index.html', webRoot))));

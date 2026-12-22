@@ -4,6 +4,7 @@ import type {SourceLinkBuffer,SourceLinkChange} from './source-link-command-api.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { VersionRef } from '../../../../../contracts/generated-types.ts';
 import { ApiClient, ApiError } from '../../api/client.ts';
+import { ControlTakeoverLink } from '../control-handoff/ControlTakeoverPanel.tsx';
 import { listDocuments, readDocument, type DocumentPage, type DocumentSummary, type DocumentVersion } from './api.ts';
 import { documentControl, documentDraftHash, editDocument, type DocumentBuffer, type DocumentSession } from './editor-api.ts';
 import { DocumentEditor } from './DocumentEditor.tsx';
@@ -444,7 +445,7 @@ export function DocumentsPage({ client, projectId, session, requestedDocument, c
         <h3>저장 이력</h3><ul>{opened.document.statusHistory.map((event, index) => <li key={index}>{event.kind} · {event.reason} · {new Date(event.at).toLocaleString('ko-KR')}</li>)}</ul></> : null}
       {opened ? <><h3>양식의 내용 검토 기준</h3><ul>{opened.document.contentReviewCriteria.items.map(item => <li key={item.criterionId}>{item.title}<ul>{item.reviewCriteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul></li>)}</ul>
         <h3>기록된 내용 검토</h3>{!opened.document.contentReviews.length ? <p>아직 내용 검토가 기록되지 않았습니다.</p> : opened.document.contentReviews.map(review => <section className="status-card" key={review.ref.id}><p>{review.ref.outcome} · {new Date(review.reviewedAt).toLocaleString('ko-KR')}</p><p>{review.reason}</p><p className="meta">검토자 {review.reviewer.userId}</p>{review.reviewer.sameAsTargetRecorder ? <p>작성 기록자와 같은 사용자 · 독립 검수 아님</p> : null}<ul>{review.items.map(item => <li key={item.criterionId}>{item.criterionId} · {item.outcome} · {item.reason}</li>)}</ul><Help showLabel>내용 검토자의 판단이며 사용자 확정/실제 시험 합격/Agent 실행 승인이 아닙니다.</Help></section>)}</> : null}
-      {editingError ? <p role="alert">{editingError.message} · {editingError.code}</p> : null}
+      {editingError ? <p role="alert">{editingError.message} · {editingError.code}<ControlTakeoverLink code={editingError.code} projectId={projectId}/></p> : null}
       {ownsSourceDetach&&sourceDetach&&onSourceDetachChange?<SourceDetachEditor key={sourceDetach.bindingId} client={client} session={session} buffer={sourceDetach} onChange={onSourceDetachChange} onVerified={()=>setShowSourceLinks(false)} onAuthenticationLost={onAuthenticationLost}/>:null}
       {confirmation && !confirming ? <p>다른 사용자 또는 프로젝트의 확정 요청은 숨겨 보존했습니다.</p> : null}
       {confirming && confirmation ? <DocumentConfirmation key={confirmation.ref.id + ':' + confirmation.ref.version} client={client} session={session} buffer={confirmation} onChange={onConfirmationChange} onAuthenticationLost={onAuthenticationLost} onConfirmed={() => { setRefresh(value => value + 1); void refreshOpened(confirmation.ref); }} /> : null}

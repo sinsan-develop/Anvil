@@ -4,15 +4,16 @@ import type {ProtectedHandoffSummary} from '../../../../server/modules/control-h
 import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {routeHref} from '../../shell/routes.ts';
+import {ControlTakeoverPanel} from './ControlTakeoverPanel.tsx';
 import {ProjectAccessSummary} from '../projects/ProjectAccessSummary.tsx';
 import {ControlApi,ControlAcceptanceNotReady,same,type ControlSession,type ControlStateResult,type ControlRequestListResult,type ControlRequestReadResult,type HandoffSummaryReadResult,type ControlRef} from './api.ts';
 import {ControlScope,emptyControlBuffer,freezeControlCommand,freezeControlAcceptance,rejectControlAcceptance,unresolvedControlPending,selfRequestCommand,type ControlBuffer,type ControlTicket} from './state.ts';
-interface Props{isCurrent?:()=>boolean;client:ApiClient;projectId:string;session?:ControlSession;buffer?:ControlBuffer|null;onChange?:(expected:string|null,next:ControlBuffer)=>boolean;scope?:ControlScope;onAuthenticationLost:()=>void}
+interface Props{isCurrent?:()=>boolean;client:ApiClient;projectId:string;session?:ControlSession;buffer?:ControlBuffer|null;onChange?:(expected:string|null,next:ControlBuffer)=>boolean;scope?:ControlScope;onSession?:(session:unknown)=>void;onAuthenticationLost:()=>void}
 interface View{acceptanceOwner?:ControlBuffer['pending'];state:ControlStateResult|null;list:ControlRequestListResult|null;request:ControlRequestReadResult|null;summary:HandoffSummaryReadResult|null;headNone:boolean;protectedSummary:ProtectedHandoffSummary|null;protectedHeadState:'NONE'|'UNKNOWN'|null;acceptance:ControlAcceptanceChain['result']|null;error:ApiError|null;busy:boolean}
 const emptyView=():View=>({state:null,list:null,request:null,summary:null,headNone:false,protectedSummary:null,protectedHeadState:null,acceptance:null,error:null,busy:false});
 const labels={activeExecutions:'진행 작업',pendingCommands:'미결 명령',pendingApprovals:'미결 승인',sourceCheckpointRefs:'원본·체크포인트 참조'};
 /** 명시 조작만 원 명령을 보존해 전송한다. 실행 시작·자동 재전송은 하지 않는다. */
-export function ControlAccessPage({isCurrent,client,projectId,session,buffer=null,onChange,scope:parentScope,onAuthenticationLost}:Props){
+export function ControlAccessPage({isCurrent,client,projectId,session,buffer=null,onChange,scope:parentScope,onSession,onAuthenticationLost}:Props){
  const sourceCurrent=()=>!isCurrent||isCurrent();
  const localScope=useRef(new ControlScope()),scope=parentScope??localScope.current;scope.bind(session??null,projectId);
  const live=useRef({client,projectId,session,buffer,onChange});live.current={client,projectId,session,buffer,onChange};
@@ -135,6 +136,7 @@ export function ControlAccessPage({isCurrent,client,projectId,session,buffer=nul
  const canAccept=configured&&!!b?.reason.trim()&&!!request&&!request.current.expired&&request.current.baseControlState==='MATCHED'&&!!protectedSummary&&protectedSummary.snapshot.transferState==='READY'&&Date.parse(protectedSummary.snapshot.validUntil)>Date.now()&&protectedSummary.snapshot.targetActorRef.userId===session?.user.id&&protectedSummary.snapshot.targetClientRef.clientId===session?.clientId&&same(protectedSummary.snapshot.requestRef,request.requestRef)&&summaryConfirmed&&!currentView.busy&&!currentView.error&&!unresolved;
  void ticketRevision;
  return <section aria-label="작업 권한 인계"><h2>작업 권한 인계</h2>
+  {session&&onSession?<ControlTakeoverPanel key={projectId+':'+session.user.id+':'+session.clientId} client={client} projectId={projectId} session={session} onSession={onSession} onAuthenticationLost={onAuthenticationLost}/>:null}
   <p>실제 보호 근거가 없으면 수락할 수 없습니다. <Help><span>조회는 인수 요청·수락·새 권한 발급이 아닙니다. 미확인 자료로 권한을 부여하지 않습니다.</span><span>내 다른 기기의 인수 요청과 보호요약을 확인하고 명시적으로 수락합니다. 실행 작업은 자동 중단·재시작하지 않습니다.</span></Help></p>
   <ProjectAccessSummary key={projectId} client={client} projectId={projectId} name="선택 프로젝트" disabled={false} onAuthenticationLost={onAuthenticationLost}/>
   <section aria-label="현재 제어와 내 기기"><h3>현재 제어와 내 기기</h3>

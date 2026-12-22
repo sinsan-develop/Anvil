@@ -1,3 +1,4 @@
+import { ControlTakeoverLink } from '../control-handoff/ControlTakeoverPanel.tsx';
 import { Help } from '../../shell/Help.ts';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
@@ -64,7 +65,7 @@ export function DocumentReviewEditor({ client, session, buffer, onChange, onReco
       <button disabled={displayed === 'READING'} onClick={() => { void verify(); }}>저장된 검토 사건 조회</button>
       {displayed && <p role="status">{displayed === 'READING' ? '검토 사건 조회 중' : displayed === 'MATCH' ? '검토 사건 원문 일치' : '검토 사건 조회 미확인'}</p>}
     </> : null}
-    {buffer.failure ? <p role="alert">{new ApiError(buffer.failure.code, buffer.failure.status).message} · {buffer.failure.code} · 입력과 기존 명령을 보존했습니다.</p> : null}
+    {buffer.failure ? <p role="alert">{new ApiError(buffer.failure.code, buffer.failure.status).message} · {buffer.failure.code} · 입력과 기존 명령을 보존했습니다.<ControlTakeoverLink code={buffer.failure.code} projectId={buffer.projectId}/></p> : null}
     {buffer.pending ? <p>결과 확인 전 입력/대상 버전을 바꾸지 않습니다. <Help>자동 재전송하지 않습니다. 명확히 거절된 명령만 별도 선택으로 보관한 뒤 새 대상을 고릅니다.</Help></p> : null}
     {buffer.rejectedAttempts?.length ? <details open><summary>거절된 검토 입력 보관</summary><pre className="document-original" aria-label="거절된 검토 명령 이력">{JSON.stringify(buffer.rejectedAttempts,null,2)}</pre></details> : null}
     {retireError ? <p role="alert">{retireError.message} · {retireError.code}</p> : null}
