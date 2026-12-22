@@ -35,6 +35,19 @@ export class AccessRepository {
   }
   #hmac(value: string) { return createHmac('sha256', this.#key).update(value).digest('hex'); }
   #csrf(token: string) { return createHmac('sha256', this.#key).update('csrf:' + token).digest('base64url'); }
+  /** 이름을 사용자별로 나눠 한 브라우저를 쓰는 두 사용자가 서로의 값을 덮지 않게 한다. */
+  #deviceCookieName(userId: string) { return '__Host-anvil.device.' + this.#hmac('client-device-name:v1:' + userId).slice(0, 16); }
+  #deviceSignature(userId: string, clientId: string) { return this.#hmac('client-device:v1:' + userId + ':' + clientId); }
+  /** 로그인에 성공한 응답에만 싣는다. 이 값만으로는 로그인하거나 조회할 수 없다. */
+  deviceCookie(userId: string, clientId: string) { return this.#deviceCookieName(userId) + '=' + clientId + '.' + this.#deviceSignature(userId, clientId); }
+  /** 서명과 DB의 소유자·회수 상태가 모두 맞는 기기만 돌려준다. 비밀번호를 확인한 뒤에만 부른다. */
+  async #knownDevice(db: PoolClient, userId: string, cookieHeader: string): Promise<string | null> {
+    const prefix = this.#deviceCookieName(userId) + '=';
+    const values = cookieHeader.split(';').map(item => item.trim()).filter(item => item.startsWith(prefix));
+    const found = values.length === 1 ? /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([0-9a-f]{64})$/.exec(values[0]!.slice(prefix.length)) : null;
+    if (!found || !same(found[2]!, this.#deviceSignature(userId, found[1]!))) return null;
+    return (await db.query('SELECT id FROM anvil.clients WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR SHARE', [found[1], userId])).rows[0]?.id ?? null;
+  }
   signProjectCursor(encoded: string): string { return this.#hmac('project-list-cursor:v1:' + encoded); }
   signMethodCursor(encoded: string): string { return this.#hmac('method-list-cursor:v1:' + encoded); }
   signProviderClaimCursor(encoded: string): string { return this.#hmac('provider-claim-history-page:v1:' + encoded); }
@@ -144,7 +157,8 @@ export class AccessRepository {
       return { value: { user, recoverySecret } };
     });
   }
-  async login(loginName: string, password: string, label: string, source: string): Promise<SessionView & { token: string }> {
+  /** 같은 사용자가 같은 브라우저로 돌아오면 이전 기기(client)를 이어 쓴다. 작업 권한이 기기에 묶여 있기 때문이다. */
+  async login(loginName: string, password: string, label: string, source: string, cookieHeader = ''): Promise<SessionView & { token: string }> {
     const normalized = normalizeName(loginName);
     if (typeof password !== 'string' || password.length > 256 || typeof label !== 'string' || !label.trim() || label.length > 120 || typeof source !== 'string' || source.length > 128) throw new AuthFailure('INPUT_INVALID', 400);
     return this.#transaction<SessionView & { token: string }>(async db => {
@@ -158,9 +172,12 @@ export class AccessRepository {
         await this.#failedAttempts(db, buckets);
         await this.#audit(db, 'LOGIN', 'DENIED', 'AUTH_REQUIRED'); return { failure: 'AUTH_REQUIRED', status: 401 };
       }
-      const token = randomBytes(32).toString('base64url'), csrfToken = this.#csrf(token), clientId = randomUUID();
+      const token = randomBytes(32).toString('base64url'), csrfToken = this.#csrf(token), known = await this.#knownDevice(db, row.id, cookieHeader), clientId = known ?? randomUUID();
       const expiresAt = new Date(now.getTime() + 30 * 60_000).toISOString(), absoluteExpiresAt = new Date(now.getTime() + 12 * 60 * 60_000).toISOString();
-      await db.query('INSERT INTO anvil.clients(id,user_id,label) VALUES($1,$2,$3)', [clientId, row.id, label]);
+      if (known) {
+        const ended = await db.query('UPDATE anvil.auth_sessions SET revoked_at=$2 WHERE client_id=$1 AND revoked_at IS NULL RETURNING id', [clientId, now]);
+        for (const session of ended.rows) this.installationKeyRegistry?.invalidateSession(session.id);
+      } else await db.query('INSERT INTO anvil.clients(id,user_id,label) VALUES($1,$2,$3)', [clientId, row.id, label]);
       await db.query('INSERT INTO anvil.auth_sessions(id,token_digest,user_id,client_id,credential_generation,csrf_digest,idle_expires_at,absolute_expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [randomUUID(), digest(token), row.id, clientId, row.credential_generation, digest(csrfToken), expiresAt, absoluteExpiresAt]);
       await this.#audit(db, 'LOGIN', 'APPLIED', 'SESSION_CREATED', row.id, clientId);
       return { value: { user: { id: row.id, displayName: row.display_name, serverOwner: row.server_owner }, clientId, token, csrfToken, expiresAt, absoluteExpiresAt, reauthUntil: null } };

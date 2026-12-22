@@ -35,8 +35,10 @@ export function registerAccessRoutes(app: FastifyInstance, options: AccessRoutes
       schema: { body: body({ bootstrapSecret: { ...text(43), pattern: '^[A-Za-z0-9_-]{43}$' }, loginName: text(128), displayName: text(120), password: { ...text(128), minLength: 15 }, commandId: { ...text(36), pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' } }) },
     }, request => options.repository.claimOwner(request.body));
     auth.post<{ Body: { loginName: string; password: string; clientLabel: string } }>('/api/v1/auth/login', { schema: { body: body({ loginName: text(128), password: text(128), clientLabel: text(120) }) } }, async (request, reply) => {
-      const { token, ...result } = await options.repository.login(request.body.loginName, request.body.password, request.body.clientLabel, request.ip);
-      reply.header('set-cookie', `__Host-anvil.sid=${token}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`);
+      const { token, ...result } = await options.repository.login(request.body.loginName, request.body.password, request.body.clientLabel, request.ip, request.headers.cookie);
+      // 세션 쿠키를 첫 번째로 둔다. 기기 쿠키는 로그아웃해도 남고 로그인할 때마다 400일로 갱신한다.
+      reply.header('set-cookie', [`__Host-anvil.sid=${token}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`,
+        `${options.repository.deviceCookie(result.user.id, result.clientId)}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=34560000`]);
       return result;
     });
     auth.post('/api/v1/auth/logout', { schema: { body: body({}) } }, async (request, reply) => {
