@@ -42,3 +42,8 @@ test('네트워크 실패를 자동 재전송하지 않고 HTML·잘못된 JSON�
     await assert.rejects(new ApiClient(async () => response).get('/api/v1/session'), (e: unknown) => e instanceof ApiError && e.code === 'RESPONSE_INVALID');
   }
 });
+
+test('작업 권한이 없는 로그인에는 이유와 확인할 화면을 알린다', () => {
+  const { message } = new ApiError('PROJECT_CONTROL_REQUIRED', 403);
+  assert.match(message, /작업 권한이 없어 저장하지 않았습니다/); assert.match(message, /작업 권한 인계/);
+});

@@ -1,4 +1,5 @@
 import { Help } from '../../shell/Help.ts';
+import { NumberInput } from '../../shell/NumberInput.ts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import type { DraftMethodSelection } from '../../../../../contracts/project-drafts.ts';
@@ -57,8 +58,8 @@ export function DraftMethodEditor({ client, value, disabled, onChange, onAuthent
       {node ? <div>
         <label htmlFor={id + '-node-name'}>단계 이름 편집</label><input id={id + '-node-name'} value={node.name} onChange={event => patchNode({ name: event.target.value })} />
         <label htmlFor={id + '-node-purpose'}>단계 목적 편집</label><textarea id={id + '-node-purpose'} value={node.purpose} onChange={event => patchNode({ purpose: event.target.value })} />
-        <label htmlFor={id + '-x'}>단계 X 위치</label><input id={id + '-x'} type="number" value={node.position.x} onChange={event => { if (event.target.value !== '' && Number.isFinite(event.target.valueAsNumber)) patchNode({ position: { ...node.position, x: event.target.valueAsNumber } }); }} />
-        <label htmlFor={id + '-y'}>단계 Y 위치</label><input id={id + '-y'} type="number" value={node.position.y} onChange={event => { if (event.target.value !== '' && Number.isFinite(event.target.valueAsNumber)) patchNode({ position: { ...node.position, y: event.target.valueAsNumber } }); }} />
+        <label htmlFor={id + '-x'}>단계 X 위치</label><NumberInput id={id + '-x'} value={node.position.x} onChange={x => patchNode({ position: { ...node.position, x } })} />
+        <label htmlFor={id + '-y'}>단계 Y 위치</label><NumberInput id={id + '-y'} value={node.position.y} onChange={y => patchNode({ position: { ...node.position, y } })} />
         <label htmlFor={id + '-criteria'}>완료·검수 조건 편집</label><textarea id={id + '-criteria'} value={node.completionCriteria.join('\n')} onChange={event => patchNode({ completionCriteria: event.target.value.split('\n') })} />
         <label htmlFor={id + '-records'}>작업 기록 요구 편집</label><textarea id={id + '-records'} value={node.recordRequirements.join('\n')} onChange={event => patchNode({ recordRequirements: event.target.value.split('\n') })} />
         <NodeDefinitionFields node={node} nodes={value.graph.nodes} onChange={patchNode} />

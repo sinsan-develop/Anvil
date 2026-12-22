@@ -1,4 +1,5 @@
 import { Help } from '../../shell/Help.ts';
+import { NumberInput } from '../../shell/NumberInput.ts';
 import { useEffect, useId, useLayoutEffect, useMemo, useState, useRef, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { getMethod, type MethodVersion } from './api.ts';
@@ -206,8 +207,8 @@ export function CommonMethodEditor({ client, session, source, buffer, onChange, 
         <button onClick={addNode}>단계 추가</button>
         <DuplicateNodeRepair graph={buffer.graph} locked={locked} onRemove={removeDuplicateNode}/>
         {node ? <div><label>단계 이름 편집<input value={node.name} onChange={event => patchNode({ name: event.target.value })} /></label><label htmlFor={fieldId + '-node-purpose'}>단계 목적 편집</label><textarea id={fieldId + '-node-purpose'} value={node.purpose} onChange={event => patchNode({ purpose: event.target.value })} />
-          <label>단계 X 위치<input type="number" value={node.position.x} onChange={event => { if (event.target.value !== '' && Number.isFinite(event.target.valueAsNumber)) patchNode({ position: { ...node.position, x: event.target.valueAsNumber } }); }} /></label>
-          <label>단계 Y 위치<input type="number" value={node.position.y} onChange={event => { if (event.target.value !== '' && Number.isFinite(event.target.valueAsNumber)) patchNode({ position: { ...node.position, y: event.target.valueAsNumber } }); }} /></label>
+          <label>단계 X 위치<NumberInput value={node.position.x} onChange={x => patchNode({ position: { ...node.position, x } })} /></label>
+          <label>단계 Y 위치<NumberInput value={node.position.y} onChange={y => patchNode({ position: { ...node.position, y } })} /></label>
           <label htmlFor={fieldId + '-criteria'}>완료·검수 조건 편집</label><textarea id={fieldId + '-criteria'} value={node.completionCriteria.join('\n')} onChange={event => patchNode({ completionCriteria: event.target.value.split('\n') })} />
           <label htmlFor={fieldId + '-records'}>작업 기록 요구 편집</label><textarea id={fieldId + '-records'} value={node.recordRequirements.join('\n')} onChange={event => patchNode({ recordRequirements: event.target.value.split('\n') })} />
           <NodeDefinitionFields node={node} nodes={buffer.graph.nodes} onChange={patchNode} />

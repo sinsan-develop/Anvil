@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ApiError } from '../../../apps/web/src/api/errors.ts';
 import { openSessionChannel, resolveChangedSession } from '../../../apps/web/src/shell/session-sync.ts';
+import { waitLimit } from '../../support/wait-limit.ts';
 
 // 결함 검출 대상: 한 탭의 재인증으로 바뀐 CSRF 값을 다른 탭이 몰라 저장이 CSRF_INVALID로 막히는 경우.
 const user = (id: string) => ({ id, displayName: '합성 사용자' });
@@ -32,7 +33,9 @@ test('신호는 다른 탭에만 가고 세션 값은 담지 않으며 닫은 �
   const first = openSessionChannel(() => { calls.first++; }), second = openSessionChannel(() => { calls.second++; });
   const settle = () => new Promise(done => setTimeout(done, 50));
   try {
-    first.announce(); await settle();
+    first.announce();
+    for (const within = waitLimit(); within() && !(seen.length && calls.second);) await new Promise(done => setTimeout(done, 5));
+    await settle();
     assert.deepEqual(seen, ['CHANGED']); assert.deepEqual(calls, { first: 0, second: 1 });
     second.close(); first.announce(); await settle();
     assert.deepEqual(calls, { first: 0, second: 1 });

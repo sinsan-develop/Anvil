@@ -1,4 +1,5 @@
 import { Help } from '../../shell/Help.ts';
+import { NumberInput } from '../../shell/NumberInput.ts';
 import { useId, useState } from 'react';
 import type { MethodologyEdge, MethodologyGraph } from '../../../../../contracts/methodologies.ts';
 import { ConditionEditor } from './ConditionEditor.tsx';
@@ -35,7 +36,7 @@ export function GraphRelationsEditor({ graph, onChange }: { graph: MethodologyGr
       <label htmlFor={id + '-kind'}>연결 유형</label><select id={id + '-kind'} value={edge.kind} onChange={event => kind(event.target.value as MethodologyEdge['kind'])}><option value="SEQUENCE">순서</option><option value="BRANCH">조건 분기</option><option value="JOIN">합류 연결</option><option value="REWORK">재작업·반복</option></select>
       <label htmlFor={id + '-reason'}>연결 이유</label><textarea id={id + '-reason'} value={edge.reason} onChange={event => patchEdge({ reason: event.target.value })} />
       <ConditionEditor nodes={graph.nodes} value={edge.condition} label="연결 조건" onChange={condition => patchEdge({ condition })} />
-      {edge.kind === 'REWORK' && edge.retryPolicy ? <><label htmlFor={id + '-attempts'}>같은 실패의 최대 재작업 횟수</label><input id={id + '-attempts'} type="number" min={1} step={1} value={edge.retryPolicy.maxAttempts} onChange={event => { if (edge.retryPolicy && Number.isSafeInteger(event.target.valueAsNumber) && event.target.valueAsNumber > 0) patchEdge({ retryPolicy: { ...edge.retryPolicy, maxAttempts: event.target.valueAsNumber } }); }} /><p className="meta">동일 실패 지문 기준 <Help>초과하면 사용자 판단. 실제 호출/시간/비용의 한도 정책은 별도 연결해야 합니다.</Help></p></> : null}
+      {edge.kind === 'REWORK' && edge.retryPolicy ? <><label htmlFor={id + '-attempts'}>같은 실패의 최대 재작업 횟수</label><NumberInput id={id + '-attempts'} min={1} step={1} value={edge.retryPolicy.maxAttempts} accept={value => Number.isSafeInteger(value) && value > 0} onChange={maxAttempts => { if (edge.retryPolicy) patchEdge({ retryPolicy: { ...edge.retryPolicy, maxAttempts } }); }} /><p className="meta">동일 실패 지문 기준 <Help>초과하면 사용자 판단. 실제 호출/시간/비용의 한도 정책은 별도 연결해야 합니다.</Help></p></> : null}
       <button onClick={() => { if (confirm('이 초안의 선택 연결만 뺄까요? 기존 저장 버전은 유지합니다.')) { onChange({ ...graph, edges: graph.edges.filter((_, index) => index !== edgeIndex) }); setSelectedIndex(Math.max(0, Math.min(edgeIndex, graph.edges.length - 2))); } }}>이 초안의 연결 제거</button>
     </div> : null}
   </details>;
