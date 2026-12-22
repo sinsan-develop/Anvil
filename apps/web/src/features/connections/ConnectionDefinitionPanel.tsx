@@ -60,6 +60,7 @@ export function ConnectionDefinitionPanel({onTransferTarget,onHumanReport,client
  {environmentShown.view?<><p>저장 당시 환경 원형 검산 · {environmentShown.view.historyVerification}</p><p>{environmentShown.view.ref.id} · v{environmentShown.view.ref.version} · {environmentShown.view.ref.contentHash}</p><p>현재 구성 {environmentShown.view.current.configurationCurrentness} · 확인 {environmentShown.view.current.checkedAt}</p><p>{environmentShown.view.current.issues.map(issue=>issue.code).join(' · ')}</p><pre>{JSON.stringify(environmentShown.view.snapshot,null,2)}</pre><p>실제 실행 허가 false · 실제 관측 미확인</p></>:null}
  <button type="button" onClick={closeEnvironment}>당시 환경 원문 닫기</button></section>:null}
  {onTransferTarget?<button type="button" disabled={busy} onClick={()=>{if(shown&&displayed.current===shown&&shown.owner===scope&&current(scope.sequence)&&!scope.pending&&globalThis.location?.hash===renderedRoute)onTransferTarget(view);}}>이 등록 정의를 인계 준비 대상으로 선택</button>:null}
- {onHumanReport?<button type="button" onClick={()=>onHumanReport(view)}>이 정의로 사람 보고 작성</button>:null}<button type="button" onClick={()=>setShown(null)}>연결 정의 원문 닫기</button></section>:null}
+ {onHumanReport?<button type="button" disabled={!!view.definition.environmentRef} aria-describedby={view.definition.environmentRef?'definition-report-blocked':undefined} onClick={()=>onHumanReport(view)}>이 정의로 사람 보고 작성</button>:null}<button type="button" onClick={()=>setShown(null)}>연결 정의 원문 닫기</button>
+ {onHumanReport&&view.definition.environmentRef?<p className="meta"><span id="definition-report-blocked">환경이 연결된 정의로는 사람 보고를 보관할 수 없습니다.</span> <Help>연결된 환경을 확인하는 기능이 아직 없어 서버가 보관을 거절합니다. 사람 보고가 필요하면 환경을 연결하지 않은 정의에서 작성하세요.</Help></p>:null}</section>:null}
  </section>;
 }
