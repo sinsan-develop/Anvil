@@ -8,7 +8,7 @@ export type ApprovalAnswer='accept'|'decline';
 export type ApprovalRule={command:string;answer:ApprovalAnswer}|{file:string;answer:ApprovalAnswer};
 export interface ApprovalDecision{answer:ApprovalAnswer;reason:'RULE'|'READ_ONLY'|'ALREADY_USED'|'NOT_EXPECTED'}
 const shell=/^(?:"[A-Za-z]:\\[^"]*\\(?:powershell|pwsh|cmd)\.exe"|[A-Za-z]:\\[^\s"]*\\(?:powershell|pwsh|cmd)\.exe)(?: -NoProfile)? (?:-Command|-c|\/c) (?:'([^']*)'|"([^"]*)"|([^'"]*))$/i;
-const readOnly=/^(?:(?:Get-Content|gc|type|cat)(?: -Raw)?(?: -Path)? (?:\.\\)?(?:notes\.md|value\.txt)|(?:Get-ChildItem|ls|dir))$/i;
+const readOnly=/^(?:(?:Get-Content|gc|type|cat)(?: -Raw| -Encoding utf8)*(?: -(?:Literal)?Path)? ('?)(?:\.\\{1,2})?(?:notes\.md|value\.txt)\1(?: -Raw| -Encoding utf8)*|(?:Get-ChildItem|ls|dir))$/i;
 
 export class ApprovalGate{
  readonly #work:string;readonly #rule:ApprovalRule|null;#used=false;#reads=0;
@@ -77,9 +77,10 @@ export class TrialSession{
   let timer:NodeJS.Timeout|undefined;
   try{return await Promise.race([promise,this.#gone,new Promise<never>((_,fail)=>{timer=setTimeout(()=>fail(Error('TRIAL_TIMEOUT '+name)),ms);})]);}finally{clearTimeout(timer);}
  }
- async open():Promise<any>{
+ /** 실험 기능은 중지 뒤 남은 명령을 끝낼 때만 켠다. */
+ async open(o:{experimentalApi?:boolean}={}):Promise<any>{
   await this.#host.ready;
-  const result=await this.call('initialize',{clientInfo:{name:'Anvil',title:'Anvil',version:'0.1.0'}},30_000);
+  const result=await this.call('initialize',{clientInfo:{name:'Anvil',title:'Anvil',version:'0.1.0'},...(o.experimentalApi?{capabilities:{experimentalApi:true}}:{})},30_000);
   this.#codec.encodeInitialized();this.#send({method:'initialized'});return result;
  }
  async call(method:string,params:unknown,timeoutMs:number):Promise<any>{
