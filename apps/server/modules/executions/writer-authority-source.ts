@@ -21,10 +21,11 @@ const channelProfileRef=constantRef('c2000000-0000-4000-8000-000000000001',{chan
 /** 실행 부품 자리에 들어가는 Codex 실행 정보. 버전이나 해시가 바뀌면 참조도 바뀌어 예약이 거절된다. */
 export const writerRuntimeRef=(runtime:WriterRuntimeV1):RuntimeRefV1=>({id:'c2000000-0000-4000-8000-000000000002',version:1,contentHash:writerRuntimeHash(runtime)});
 
+/** 등록의 expires_at은 등록 절차의 기한이라 보지 않는다. 믿어도 되는지는 active로만 판단한다(0129의 writer_access_registration과 같은 규칙). */
 async function registrationRow(db:Pick<PoolClient,'query'>,pid:string,id:string){
  const rows=(await db.query('SELECT r.*,h.public_key_spki,h.status AS connector_status,h.revoked_at AS connector_revoked_at,anvil.connector_basis_current(r.id,false) AS basis_current FROM anvil.connector_registrations r JOIN anvil.connectors h ON h.project_id=r.project_id AND h.id=r.connector_id AND h.registration_id=r.id WHERE r.project_id=$1 AND r.id=$2',[pid,id])).rows;
  if(rows.length!==1)return writerFail('WRITER_REGISTRATION_CONFLICT');const r=rows[0];
- return{ref:registrationRef(r),connectorId:r.connector_id as string,fingerprint:r.expected_host_fingerprint as string,spki:r.public_key_spki as string,expiresAt:(r.expires_at as Date).toISOString(),active:r.state==='ISSUED'&&r.revoked_at===null&&r.connector_status==='TRUSTED'&&r.connector_revoked_at===null&&r.basis_current===true};
+ return{ref:registrationRef(r),connectorId:r.connector_id as string,fingerprint:r.expected_host_fingerprint as string,spki:r.public_key_spki as string,active:r.state==='ISSUED'&&r.revoked_at===null&&r.connector_status==='TRUSTED'&&r.connector_revoked_at===null&&r.basis_current===true};
 }
 const readState=async(db:Pick<PoolClient,'query'>,actor:AuthenticatedIdentity,pid:string)=>(await db.query('SELECT anvil.writer_authority_read($1,$2,$3,$4) AS state',[actor.authSession!.id,actor.actorId,actor.clientId,pid])).rows[0].state;
 
@@ -48,7 +49,7 @@ class RegisteredConnectorSource implements WriterPersistenceSource{
   const c=input.config!,r=await registrationRow(db,c.projectId,c.registrationRef.id),account=(await db.query('SELECT * FROM anvil.quota_account($1,$2,$3,$4)',[actor.authSession!.id,actor.actorId,actor.clientId,c.projectId])).rows[0],used=Number(account?.used_bytes),held=Number(account?.held_bytes);
   // subject·control·session·policy·approval은 저장소가 실제 행으로 덮어쓴다.
   return{subject:null,role:'OWNER',control:null,policy:null,approval:null,session:{status:'ACTIVE',reauthenticatedAt:new Date(actor.reauthUntil instanceof Date?actor.reauthUntil.getTime()-300000:0).toISOString()},
-   registration:{ref:r.ref,installationId:this.access.installationId,hostFingerprint:r.fingerprint,status:r.active?'ACTIVE':'REVOKED',expiresAt:r.expiresAt},scopeHash:writerHash(c.sourceScopes),
+   registration:{ref:r.ref,installationId:this.access.installationId,hostFingerprint:r.fingerprint,status:r.active?'ACTIVE':'REVOKED',expiresAt:actor.authSession!.absoluteExpiresAt},scopeHash:writerHash(c.sourceScopes),
    provenance:{ref:constantRef(c.projectId,{installationId:this.access.installationId,projectId:c.projectId}),projectId:c.projectId,installationId:this.access.installationId,historyHash:input.historyHash,origin:'NEW_PROJECT'},
    quota:{state:account?.coverage_state,usedBytes:used,heldBytes:held,proofRef:constantRef(c.projectId,{generation:String(account?.generation),used,held})}} as any;
  };
@@ -80,9 +81,9 @@ function preparationSource(access:AccessRepository,writer:ProjectWriterAuthority
  const checked=async(db:PoolClient,actor:AuthenticatedIdentity,pid:string,evidenceRefs:RuntimeRefV1[])=>{const state=await readState(db,actor,pid);for(const ref of evidenceRefs){const event=state.events.find((e:any)=>writerSame(e.ref,ref));if(event?.snapshot.payload.proofRef.contentHash!==factory.contentHash)throw new AuthFailure('NATIVE_SOURCE_UNAVAILABLE',503);}};
  return{transport:'REGISTERED_CONNECTOR',allocate:n=>crypto.allocate(n),
   options:async(db,actor,pid)=>{const v=await writer.nativePreparationOptions(db as PoolClient,actor,pid);await checked(db as PoolClient,actor,pid,v.evidenceRefs);const r=await registrationRow(db,pid,v.head.snapshot.registrationRef.id);
-   return{installationId:access.installationId,writerHead:v.head,observedAt:v.observedAt,expiresAt:v.expiresAt,items:[{registrationRef:v.head.snapshot.registrationRef,nativeFactoryRef:factory,label:`Codex ${runtime.version}`,sourceScopes:v.sourceScopes,support:r.active?'VERIFIED_PREPARATION_SUPPORTED':'UNVERIFIED',evidenceRefs:v.evidenceRefs,expiresAt:new Date(Math.min(Date.parse(v.expiresAt),Date.parse(r.expiresAt))).toISOString()}]};},
+   return{installationId:access.installationId,writerHead:v.head,observedAt:v.observedAt,expiresAt:v.expiresAt,items:[{registrationRef:v.head.snapshot.registrationRef,nativeFactoryRef:factory,label:`Codex ${runtime.version}`,sourceScopes:v.sourceScopes,support:r.active?'VERIFIED_PREPARATION_SUPPORTED':'UNVERIFIED',evidenceRefs:v.evidenceRefs,expiresAt:v.expiresAt}]};},
   current:async(db,actor,command)=>{const v=await writer.nativePreparationCurrent(db,actor,command);await checked(db,actor,command.projectId,v.evidenceRefs);const r=await registrationRow(db,command.projectId,v.head.snapshot.registrationRef.id);if(!r.active)throw new AuthFailure('NATIVE_CONTEXT_CHANGED',409);
-   return{registrationRef:v.head.snapshot.registrationRef,nativeFactoryRef:factory,sourceScopeHash:v.head.snapshot.scopeHash,hostPublicKeyFingerprint:v.hostPublicKeyFingerprint,channelProfileRef,expiresAt:new Date(Math.min(Date.parse(v.expiresAt),Date.parse(r.expiresAt))).toISOString()};},
+   return{registrationRef:v.head.snapshot.registrationRef,nativeFactoryRef:factory,sourceScopeHash:v.head.snapshot.scopeHash,hostPublicKeyFingerprint:v.hostPublicKeyFingerprint,channelProfileRef,expiresAt:v.expiresAt};},
   // 이 방식에는 전달할 비밀이 없다. 준비 기록이 요구하는 해시 자리만 채우고 원값은 바로 버린다.
   credential:(db,actor,input)=>crypto.credential(db,actor,{...input,acceptSecret:()=>{}})};
 }

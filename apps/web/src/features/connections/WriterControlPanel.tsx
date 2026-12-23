@@ -42,7 +42,7 @@ function WriterControlScope({client,projectId,session,onAuthenticationLost}:Prop
   {status?<><p role="status">쓰기 권한: {status.label}{status.remaining?` · 남은 기한 ${status.remaining}`:''}</p>{status.warning?<p role="alert">{status.warning}</p>:null}</>:null}
   {pending?<><p role="alert">보낸 요청의 결과를 확인하지 못했습니다. 새 요청을 만들지 않습니다.</p><button type="button" disabled={busy} onClick={()=>void send(()=>pending)}>같은 요청 결과 확인</button></>:null}
   {status?.canEstablish&&!pending?<fieldset disabled={busy}><legend>쓰기 경계 확인</legend>
-   <label>등록된 PC<select aria-label="등록된 PC" value={registration} onChange={e=>setRegistration(e.target.value)}><option value="">선택하세요</option>{shown!.registrations.map(v=><option key={v.registrationRef.id} value={v.registrationRef.id}>{v.hostLabel}{v.derivedExpired?' · 등록 기한 지남':''}</option>)}</select></label>
+   <label>등록된 PC<select aria-label="등록된 PC" value={registration} onChange={e=>setRegistration(e.target.value)}><option value="">선택하세요</option>{shown!.registrations.map(v=><option key={v.registrationRef.id} value={v.registrationRef.id}>{v.hostLabel}</option>)}</select></label>
    <label>작업 폴더<select aria-label="작업 폴더" value={root} onChange={e=>setRoot(e.target.value)}><option value="">선택하세요</option>{shown!.roots.map(v=><option key={v.ref.id} value={v.ref.id}>{v.displayName}</option>)}</select></label>
    <label>쓸 수 있는 파일<textarea aria-label="쓸 수 있는 파일" value={paths} placeholder="notes/result.txt" onChange={e=>setPaths(e.target.value)}/></label>
    <button type="button" disabled={!registrationRef||!rootRef||!paths.trim()} onClick={()=>void send(()=>prepareBoundary({projectId,session,generation:shown!.control.generation,registrationRef:registrationRef!,rootRef:rootRef!,paths,current:current!}))}>경계 확인 요청</button></fieldset>:null}

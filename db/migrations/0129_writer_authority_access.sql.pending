@@ -81,7 +81,9 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'WRITER_ACCESS_DENIED' USING ERRCODE='42501';END IF;
 END;$$;
 
--- 내부: 등록된 PC가 지금 유효한지는 이 한 곳에서만 판단한다. 등록 기한 규칙을 바꿀 때 여기만 고친다.
+-- 내부: 등록된 PC가 지금 유효한지는 이 한 곳에서만 판단한다.
+-- 등록의 expires_at은 등록 절차를 끝낼 기한이므로 여기서는 보지 않는다. 등록을 마친 PC는 신뢰를 해제할 때까지 믿되,
+-- connector_basis_current가 등록한 사람의 로그인·작업 기기·정책이 그대로인지 매번 확인한다.
 CREATE FUNCTION anvil.writer_access_registration(rid uuid) RETURNS uuid LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 DECLARE pid uuid;
 BEGIN
@@ -89,7 +91,7 @@ BEGIN
  SELECT project_id INTO pid FROM anvil.connector_registrations WHERE id=rid;
  PERFORM 1 FROM anvil.projects x WHERE x.id=pid AND x.archived_at IS NULL FOR UPDATE;
  PERFORM 1 FROM anvil.connector_registrations r JOIN anvil.connectors h ON h.project_id=r.project_id AND h.id=r.connector_id AND h.registration_id=r.id
-  WHERE r.id=rid AND r.state='ISSUED' AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp() AND h.status='TRUSTED' AND h.revoked_at IS NULL FOR SHARE OF r,h;
+  WHERE r.id=rid AND r.state='ISSUED' AND r.revoked_at IS NULL AND h.status='TRUSTED' AND h.revoked_at IS NULL FOR SHARE OF r,h;
  IF NOT FOUND OR NOT COALESCE(anvil.connector_basis_current(rid,false),false) THEN RAISE EXCEPTION 'WRITER_REGISTRATION_CONFLICT' USING ERRCODE='42501';END IF;
  RETURN pid;
 END;$$;

@@ -13,16 +13,16 @@ import { requireDisposableDb } from './disposable-db.ts';
 
 type Ref = { id: string; version: number; contentHash: string };
 export const runtime: WriterRuntimeV1 = { agent: 'CODEX', version: '0.172.0', executableSha256: 'a'.repeat(64), helperSha256: 'b'.repeat(64), isolation: 'WINDOWS_MXC' };
-const operations = ['registerConnector', 'confirmConnectorRegistration', 'saveSourceRoot', 'establishProjectWriterBoundary', 'revokeProjectWriterAuthority', 'readProjectWriterAuthority', 'prepareNativeBoundary', 'readNativePreparationAuthority'];
+const operations = ['registerConnector', 'revokeConnector', 'confirmConnectorRegistration', 'saveSourceRoot', 'establishProjectWriterBoundary', 'revokeProjectWriterAuthority', 'readProjectWriterAuthority', 'prepareNativeBoundary', 'readNativePreparationAuthority'];
 export const openAdmin = async () => { const admin = new Pool({ ...validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG!, 'utf8')), 'migrator'), max: 1 }); await requireDisposableDb(admin); return admin; };
 
 /** 실제 등록 API로 PC를 등록하고, 등록 키로 서명하는 PC 역할을 한다. */
-export async function openWriterQa() {
+export async function openWriterQa(registrationMs = 600_000) {
   const qa = await openDefinitionQa(operations, [], undefined, runtime), host = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const spki = host.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'), fingerprint = publicKeyFingerprint(spki);
   const signed = (bytes: Buffer, key: KeyObject = host.privateKey) => sign('sha256', bytes, { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
   const connector = async (url: string, payload: Record<string, unknown>) => { const r = await qa.app.inject({ method: 'POST', url: '/api/v1/connectors/' + url, headers: { host: qa.headers.host, origin: qa.headers.origin }, payload }); assert.equal(r.statusCode, 200, url + ' ' + r.body); return r.json(); };
-  const expiresAt = new Date(Date.now() + 600_000).toISOString();
+  const expiresAt = new Date(Date.now() + registrationMs).toISOString();
   const made = await qa.save('registerConnector', { kind: 'HOST_TRUST_REGISTRATION', hostLabel: '시험 PC', expectedHostFingerprint: fingerprint, policyRef: qa.policyRef, expiresAt, reason: 'PC 연결' }), id = made.registrationRef.id;
   const { challenge } = await connector('enroll', { registrationId: id, oneTimeCode: made.oneTimeCode, observedHostFingerprint: fingerprint, clientNonce: randomBytes(32).toString('base64url'), connectorVersion: 'synthetic-qa-1', publicKeySpki: spki });
   const proved = await connector(`registrations/${id}/proof`, { challengeId: challenge.id, payload: challenge.payload, signature: signed(proofBytes(challenge.payload)) });
@@ -48,5 +48,5 @@ export async function openWriterQa() {
   const establish = (expectedHeadRef: Ref | null) => human('writer-boundaries/establish', 'establishProjectWriterBoundary', { authorityEpoch: 1, registrationRef: registration, sourceScopes: scopes, expectedHeadRef });
   const reserve = (head: Ref, factory = writerRuntimeRef(runtime)) => human('native-boundary-preparations', 'prepareNativeBoundary', { registrationRef: registration, nativeFactoryRef: factory, sourceScopes: scopes, expectedWriterHeadRef: head, reason: '쓰기 예약' }, { targetId: head.id, expectedVersion: head.version, baselineRefs: [head] });
   const revoke = (head: any) => human(`writer-authorities/${head.snapshot.leaseId}/revoke`, 'revokeProjectWriterAuthority', { expectedHeadRef: head.ref, leaseId: head.snapshot.leaseId });
-  return { qa, host, registration, scopes, post, poll, readRequest, signed, observation, factsFor, answer, establish, reserve, revoke, ok };
+  return { qa, host, registration, registrationExpiresAt: Date.parse(expiresAt), connectorRef: made.connectorRef as Ref, scopes, post, poll, readRequest, signed, observation, factsFor, answer, establish, reserve, revoke, ok };
 }
