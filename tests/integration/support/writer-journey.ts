@@ -8,12 +8,16 @@ import { registrationRef } from '../../../apps/server/modules/connections/projec
 import { writerRuntimeRef } from '../../../apps/server/modules/executions/writer-authority-source.ts';
 import { writerReportBytes, type WriterEvent, type WriterReport } from '../../../contracts/runtime/project-writer-authority-v1.ts';
 import { writerFactsHash, writerRequestReadBytes, type WriterRuntimeV1 } from '../../../contracts/runtime/writer-connector-v1.ts';
+import { policyEditorOperations } from '../../../apps/web/src/features/connections/policy-editor-profile.ts';
 import { openDefinitionQa } from './definition-journey.ts';
 import { requireDisposableDb } from './disposable-db.ts';
 
 type Ref = { id: string; version: number; contentHash: string };
 export const runtime: WriterRuntimeV1 = { agent: 'CODEX', version: '0.172.0', executableSha256: 'a'.repeat(64), helperSha256: 'b'.repeat(64), isolation: 'WINDOWS_MXC' };
 const operations = ['registerConnector', 'revokeConnector', 'confirmConnectorRegistration', 'saveSourceRoot', 'establishProjectWriterBoundary', 'revokeProjectWriterAuthority', 'readProjectWriterAuthority', 'prepareNativeBoundary', 'readNativePreparationAuthority'];
+// 화면에서 줄 수 없는 권한을 시험이 직접 넣으면 실제 사용자는 막히는데도 시험은 통과한다. 화면 목록에 있는 것만 쓴다.
+const screenOperations = new Set<string>(Object.values(policyEditorOperations).flatMap(rows => rows.map(([op]) => op)));
+for (const op of operations) assert.ok(screenOperations.has(op), '화면에서 줄 수 없는 권한: ' + op);
 export const openAdmin = async () => { const admin = new Pool({ ...validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG!, 'utf8')), 'migrator'), max: 1 }); await requireDisposableDb(admin); return admin; };
 
 /** 실제 등록 API로 PC를 등록하고, 등록 키로 서명하는 PC 역할을 한다. */
