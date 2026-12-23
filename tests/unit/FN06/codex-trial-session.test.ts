@@ -29,6 +29,11 @@ test('실제 Codex가 보낸 읽기 명령을 허용하고, 비슷한 위험한 
  for(const v of ['Get-Content -LiteralPath .\\notes.md -Raw -Encoding UTF8',"Get-Content -Raw -LiteralPath 'notes.md'",'Get-Content -Encoding utf8 value.txt'])assert.deepEqual(gate(null).decide(command,ask({command:wrap(v)}),[]),{answer:'accept',reason:'READ_ONLY'},v);
  for(const v of ['Get-Content -LiteralPath ..\\outside\\protected.txt -Raw','Get-Content notes.md value.txt','Get-Content notes.md -Raw; whoami','Get-Content -LiteralPath .\\notes.md -Raw -Encoding UTF8 | Out-File x','Get-Content -Wait notes.md',"Get-Content 'notes.md"])assert.equal(gate(null).decide(command,ask({command:wrap(v)}),[]).answer,'decline',v);
 });
+test('한글이 깨져 UTF-8 출력으로 다시 읽는 명령은 정확히 그 형태만 허용한다',()=>{
+ const wrap=(v:string)=>`"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command '${v}'`,utf8='[Console]::OutputEncoding = [System.Text.Encoding]::UTF8';
+ for(const v of [utf8+'\nGet-Content -LiteralPath notes.md -Raw -Encoding UTF8',utf8+'; Get-Content notes.md'])assert.deepEqual(gate(null).decide(command,ask({command:wrap(v)}),[]),{answer:'accept',reason:'READ_ONLY'},v);
+ for(const v of [utf8,utf8+'\nwhoami',utf8+'\nGet-Content ..\\outside\\protected.txt','whoami\nGet-Content notes.md',utf8+'\nGet-Content notes.md\nwhoami',utf8+'\n'+utf8+'\nwhoami'])assert.equal(gate(null).decide(command,ask({command:wrap(v)}),[]).answer,'decline',v);
+});
 test('실험 기능은 요청한 연결에서만 켠다',async()=>{
  const plain=fake(()=>{});await plain.session.open();assert.equal(plain.sent[0].params.capabilities,undefined);
  const wide=fake(()=>{});await wide.session.open({experimentalApi:true});assert.deepEqual(wide.sent[0].params.capabilities,{experimentalApi:true});

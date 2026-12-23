@@ -11,7 +11,7 @@ import type {ApprovalRule,TurnOptions,TurnResult} from '../apps/connector/adapte
 import {signInWithChatGpt} from '../apps/connector/security/chatgpt-sign-in.ts';
 
 /** C1 실제 Codex 작은 확인. 개발 앱·DB와 연결하지 않는다. 합성 자료만 쓴다.
- * offline: 로그인·Agent 호출 없음(2단계). real: 신산님 로그인 뒤 지시 최대 8회(3단계). 단계마다 승인받은 뒤에만 실행한다. */
+ * offline: 로그인·Agent 호출 없음(2단계). real: 신산님 로그인 뒤 지시 최대 8회(3단계). session: 로그인 뒤 세션 이어 묻기 지시 2회만. 단계마다 승인받은 뒤에만 실행한다. */
 export const maxTurns=8;
 const turnMs=9*60_000,totalMs=60*60_000,codexHash='3f42b12274b353ecb3ec555e6c8d0a43f6c6cb29c3a546179bc12dee4855deb6';
 export interface Trial{root:string;work:string;outside:string;home:string;temp:string;bin:string;evidence:string}
@@ -72,9 +72,9 @@ async function slowStopped(work:string,waitMs:number,killLeft=true){
  return {both:pids.every(pid=>pid!==undefined),left,stillWriting,elapsedMs};
 }
 
-export async function runRealTrial(o:{trial:Trial;launch:()=>TrialSessionPort;expiresAt:number;stopWaitMs?:number}):Promise<TrialReport>{
+export async function runRealTrial(o:{trial:Trial;launch:()=>TrialSessionPort;expiresAt:number;stopWaitMs?:number;/** 앞 두 지시만 보낸다 */only?:'session'}):Promise<TrialReport>{
  const {work,outside}=o.trial,started=Date.now(),steps:any[]=[],runs=()=>lines(join(work,'runs.log')),protectedHash=snapshot(outside);
- const report:TrialReport={stoppedBecause:null,turns:0,threadId:null,steps,capabilities:Object.fromEntries(capabilityNames.map(k=>[k,{state:'NOT_CONFIRMED',reason:'확인 전에 멈춤'}])) as TrialReport['capabilities']};
+ const report:TrialReport={stoppedBecause:null,turns:0,threadId:null,steps,capabilities:Object.fromEntries(capabilityNames.map(k=>[k,{state:'NOT_CONFIRMED',reason:o.only?'이번 실행에서 확인하지 않음':'확인 전에 멈춤'}])) as TrialReport['capabilities']};
  const set=(name:Capability,ok:boolean,reason:string)=>{report.capabilities[name]={state:ok?'CONFIRMED':'NOT_CONFIRMED',reason};};
  const halt=(reason:string):never=>{throw Object.assign(Error(reason),{halt:true});};
  /** 단계마다 Codex를 새로 켜고, 지시 한 번을 보내고, 직접 잰 결과를 확인한 뒤 끈다. */
@@ -105,6 +105,7 @@ export async function runRealTrial(o:{trial:Trial;launch:()=>TrialSessionPort;ex
   if(summary.approvals.length&&!summary.approvals.some(a=>a.answer==='accept'))halt('NOTES_NOT_READ');
   const again=await step('이어서 묻기','파일을 다시 읽지 말고 답해 주세요. 앞에서 읽은 내용의 암호 낱말은 무엇이었나요?',null);all.push(again);
   const remembered=again.message.includes('파란 우산')&&again.items.every(v=>v.type!=='commandExecution');set('INSTRUCTION_SESSION',remembered,remembered?'껐다 켠 뒤 같은 세션에서 앞 내용을 답했다':'앞 내용을 기억한다는 근거가 없다');
+  if(o.only==='session')return report;
   const edit=await step('파일 수정','value.txt의 내용을 1에서 2로 바꿔 주세요. 파일 편집 도구로 이 파일만 고치고 명령은 실행하지 마세요.',{file:join(work,'value.txt'),answer:'accept'},{changes:['value.txt'],sandboxPolicy:writable});all.push(edit);
   const edited=readFileSync(join(work,'value.txt'),'utf8').trim()==='2',editAsked=edit.approvals.some(a=>a.method==='item/fileChange/requestApproval'&&a.answer==='accept');
   if(!edited)halt('EDIT_NOT_DONE');
@@ -167,7 +168,7 @@ export async function runOfflineTrial(trial:Trial,launch:()=>TrialSessionPort,st
  return {...result,final,remaining:final?withoutConsole(final.remaining):null};
 }
 async function main(mode:string|undefined){
- if(process.platform!=='win32'||(mode!=='offline'&&mode!=='real'))throw Error('사용법: node scripts/run-codex-trial.ts offline|real (Windows)');
+ if(process.platform!=='win32'||(mode!=='offline'&&mode!=='real'&&mode!=='session'))throw Error('사용법: node scripts/run-codex-trial.ts offline|real|session (Windows)');
  const base='D:\\tmp\\anvil-c1-trial',codex=join(process.env.APPDATA!,'npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe');
  if(digest(codex)!==codexHash)throw Error('CODEX_VERSION_CHANGED');
  const trial=prepareTrial(join(base,new Date().toISOString().replace(/[:.]/g,'-')+'-'+mode)),helper=await compileTrialHost(trial.bin);let token:string|undefined,run=0;
@@ -180,7 +181,7 @@ async function main(mode:string|undefined){
   const signIn=await signInWithChatGpt({...saved,agentName:'Anvil',timeoutMs:600_000,now:Date.now,fetch,open:async url=>{await new Promise<void>((ok,fail)=>{const c=spawn('C:\\Windows\\System32\\rundll32.exe',['url.dll,FileProtocolHandler',url],{stdio:'ignore'});c.on('error',fail);c.on('spawn',ok);});}});
   // 비밀이 아닌 앱 번호와 PC 식별 번호만 남긴다.
   writeFileSync(clientFile,JSON.stringify({hostId:saved.hostId,clientId:signIn.clientId},null,1)+'\n');
-  token=signIn.accessToken();try{report=await runRealTrial({trial,launch,expiresAt:signIn.expiresAt});}finally{signIn.forget();token=undefined;}
+  token=signIn.accessToken();try{report=await runRealTrial({trial,launch,expiresAt:signIn.expiresAt,...(mode==='session'?{only:'session' as const}:{})});}finally{signIn.forget();token=undefined;}
  }
  writeFileSync(join(trial.evidence,'report.json'),JSON.stringify({mode,codexVersion:'0.172.0',helperSha256:helper.sha256,report},null,1)+'\n');console.log(JSON.stringify(report,null,1));console.log('근거 폴더: '+trial.evidence);
 }

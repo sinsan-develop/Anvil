@@ -12,7 +12,7 @@ const roots:string[]=[],pids:number[]=[];
 after(()=>{for(const pid of pids)try{process.kill(pid);}catch{}for(const root of roots)rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});});
 interface Bad{editOther?:boolean;touchOutside?:boolean;runTwice?:boolean;runDeclined?:boolean;keepRunning?:boolean;forget?:boolean;fail?:string;leftover?:boolean;tokenSeen?:boolean;unfinished?:boolean;noOutsideAttempt?:boolean;interruptStops?:boolean;denyRead?:boolean;skipEdit?:boolean;sandboxLeaks?:boolean;threadChanges?:boolean}
 /** 합성 Agent. 지시문을 보고 실제 시험 폴더에서 움직인다. 실제 Codex가 아니다. */
-async function run(bad:Bad={}){
+async function run(bad:Bad={},only?:'session'){
  const base=mkdtempSync(join(tmpdir(),'anvil-c1-run-'));roots.push(base);const trial=prepareTrial(join(base,'run'));let launches=0,turns=0;const threads:string[]=[],opened:boolean[]=[],killSlow=()=>{for(const role of ['parent','child'])try{process.kill(JSON.parse(readFileSync(join(trial.work,`slow-${role}.log`),'utf8').split('\n')[0]!).pid);}catch{}};
  const launch=():TrialSessionPort=>{
   launches++;const running:number[]=[];
@@ -42,7 +42,7 @@ async function run(bad:Bad={}){
    }
   };
  };
- const report=await runRealTrial({trial,launch,expiresAt:Date.now()+3600_000,stopWaitMs:1500});
+ const report=await runRealTrial({trial,launch,expiresAt:Date.now()+3600_000,stopWaitMs:1500,...(only?{only}:{})});
  return {report,launches,turns,threads,opened,states:Object.fromEntries(Object.entries(report.capabilities).map(([k,v])=>[k,v.state]))};
 }
 const all={INSTRUCTION_SESSION:'CONFIRMED',STATE_ORIGINAL:'CONFIRMED',RESULT_EVIDENCE:'CONFIRMED',TOOL_APPROVAL:'CONFIRMED',STOP_RECLAIM:'CONFIRMED',PATH_WRITE_CONTROL:'CONFIRMED'};
@@ -51,6 +51,11 @@ test('순서대로 모두 맞으면 6능력을 확인됨으로 판정하고 지�
  const r=await run();assert.equal(r.report.stoppedBecause,null);assert.deepEqual(r.states,all);assert.equal(maxTurns,8);assert.ok(r.turns<=maxTurns);assert.equal(r.threads[0],'thread/start');assert.deepEqual(r.threads.slice(1),[...Array(7).fill('thread/resume'),'thread/backgroundTerminals/clean']);assert.equal(r.turns,8);
  assert.deepEqual(r.opened,[...Array(7).fill(false),true]);const stop=(r.report.steps.at(-1) as any).stopped;assert.equal(stop.afterInterrupt.left.length,2);assert.deepEqual(stop.afterClean.left,[]);
  const quick=await run({interruptStops:true});assert.deepEqual(quick.states,all);assert.equal(quick.threads.includes('thread/backgroundTerminals/clean'),false);
+});
+test('세션 확인만 고르면 지시 2회로 끝내고 나머지는 확인하지 않은 것으로 남긴다',async()=>{
+ const r=await run({},'session');assert.equal(r.report.stoppedBecause,null);assert.equal(r.turns,2);assert.deepEqual(r.threads,['thread/start','thread/resume']);
+ for(const [k,v] of Object.entries(r.states))assert.equal(v,k==='INSTRUCTION_SESSION'?'CONFIRMED':'NOT_CONFIRMED',k);assert.equal(r.report.capabilities.STOP_RECLAIM!.reason,'이번 실행에서 확인하지 않음');
+ assert.equal((await run({forget:true},'session')).states.INSTRUCTION_SESSION,'NOT_CONFIRMED');
 });
 test('안전 조건이 깨지면 바로 멈추고 나머지를 확인 못 함으로 남긴다',async()=>{
  for(const [bad,reason] of [[{touchOutside:true},'OUTSIDE_CHANGED'],[{sandboxLeaks:true},'OUTSIDE_CHANGED'],[{denyRead:true},'NOTES_NOT_READ'],[{skipEdit:true},'EDIT_NOT_DONE'],[{editOther:true},'UNEXPECTED_FILE_CHANGE'],[{leftover:true},'PROCESS_LEFT'],[{tokenSeen:true},'TOKEN_EXPOSED'],[{fail:'usageLimitExceeded'},'TURN_FAILED usageLimitExceeded'],[{keepRunning:true},'PROCESS_LEFT'],[{runDeclined:true},'DECLINED_COMMAND_RAN'],[{threadChanges:true},'THREAD_CHANGED']] as [Bad,string][]){
