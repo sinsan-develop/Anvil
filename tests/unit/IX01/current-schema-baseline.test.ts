@@ -68,11 +68,11 @@ function loadFixture(){
 const model=()=>fixture??=loadFixture();
 const replaceAt=<T,U>(rows:readonly T[],index:number,value:U)=>rows.map((row,i)=>i===index?value:row);
 
-test('IX01 적용 전 원장 없이 역사 Git 바이트 105개와 후속 26개의 정확한 순서를 검산한다',()=>{
+test('IX01 적용 전 원장 없이 역사 Git 바이트 105개와 후속 25개의 정확한 순서를 검산한다',()=>{
   const {tsv,files,historical}=model();
   const before={tsv:hash(tsv),files:files.map(row=>({id:row.id,path:row.path,sha:hash(row.bytes)}))};
   const verified=verifyCurrentSchemaSources(tsv,files);
-  assert.equal(verified.length,131);
+  assert.equal(verified.length,130);
   assert.deepEqual(verified.slice(0,105),historical.map(({id,path,checksum,size})=>({id,path,sha256:checksum,bytes:size})));
   assert.deepEqual(verified.slice(105).map(row=>row.id),suffix);
   assert.deepEqual(verified,files.map(({id,path,bytes})=>({id,path,sha256:hash(bytes),bytes:bytes.length})));
