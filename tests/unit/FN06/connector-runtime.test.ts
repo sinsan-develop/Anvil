@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {test} from 'node:test';
-import {requireReadySandbox,stopCodex} from '../../../apps/connector/runtime/codex-agent-process.ts';
+import {codexAgentArguments,requireReadySandbox,stopCodex} from '../../../apps/connector/runtime/codex-agent-process.ts';
 import {registerHost} from '../../../apps/connector/runtime/register-host.ts';
-import {separateFolders} from '../../../apps/connector/runtime/connector-home.ts';
+import {boundaryAllowsToken,boundaryRecord,separateFolders} from '../../../apps/connector/runtime/connector-home.ts';
 import {writerServer} from '../../../apps/connector/runtime/writer-https.ts';
 import type {SavedChatGptLogin} from '../../../apps/connector/security/chatgpt-sign-in.ts';
 import {endSavedLogin,savedAccessToken} from '../../../apps/connector/security/saved-login.ts';
@@ -41,6 +41,19 @@ test('격리가 준비되지 않았거나 PowerShell이 제한 모드이면 시�
  await requireReadySandbox(session('ready','MODE FullLanguage\r\nCODEPAGE 65001\r\n'),'D:\\x');
  await assert.rejects(requireReadySandbox(session('notConfigured',''),'D:\\x'),{message:'CODEX_SANDBOX_NOT_READY'});
  for(const out of ['MODE ConstrainedLanguage\r\nCODEPAGE 65001','MODE FullLanguage\r\nCODEPAGE 949'])await assert.rejects(requireReadySandbox(session('ready',out),'D:\\x'),{message:'CODEX_SHELL_NOT_READY'});
+});
+test('Agent는 작업 폴더와 기본 도구 경로만 읽는 권한으로 켜고, 시작 확인도 같은 권한으로 한다',async()=>{
+ for(const login of [false,true]){
+  const args=codexAgentArguments(login);for(const v of ['default_permissions="anvil"','permissions.anvil.filesystem={":minimal"="read",":workspace_roots"="write"}','permissions.anvil.network={enabled=false}','windows.sandbox="mxc"'])assert.equal(args[args.indexOf(v)-1],'-c',v);
+  assert.deepEqual(args.slice(-4),['app-server','--listen','stdio://','--strict-config']);assert.equal(/sandbox_mode|sandbox_workspace_write|:root/.test(args.join(' ')),false);
+ }
+ const sent:any[]=[];await requireReadySandbox({open:async()=>{},call:async(m,p)=>{sent.push(p);return m==='windowsSandbox/readiness'?{status:'ready'}:{exitCode:0,stdout:'MODE FullLanguage\r\nCODEPAGE 65001\r\n'};}},'D:\\x');
+ assert.equal(sent[1].permissionProfile,'anvil');assert.equal('sandboxPolicy' in sent[1],false);
+});
+test('로그인 보관은 지금 실행 정보와 지금 권한 설정으로 읽기 차단을 확인했을 때만 허용한다',()=>{
+ const runtime={agent:'CODEX',version:'0.172.0',executableSha256:h,helperSha256:h,isolation:'WINDOWS_MXC'} as const,ok=boundaryRecord(runtime,'BLOCKED');assert.equal(boundaryAllowsToken(JSON.stringify(ok),runtime),true);
+ const {permissionsHash:_,...old}=ok;for(const bad of [boundaryRecord(runtime,'READABLE'),boundaryRecord(runtime,'NOT_CHECKED'),old,{...ok,permissionsHash:h},{...ok,runtimeHash:h}])assert.equal(boundaryAllowsToken(JSON.stringify(bad),runtime),false);
+ assert.equal(boundaryAllowsToken('{',runtime),false);assert.equal(boundaryAllowsToken(JSON.stringify(ok),{...runtime,version:'0.173.0'}),false);
 });
 
 const login:SavedChatGptLogin={schemaVersion:1,clientId:'oaiapp_synthetic',hostId:'urn:uuid:'+randomUUID(),subject:'s',scope:'openid chatgpt.tokens.use.direct',refreshToken:'OLD'};
