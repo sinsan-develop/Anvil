@@ -1,9 +1,9 @@
 import {canonicalJson,contentHash,parseWireJson} from '../../../../contracts/canonical.ts';
-import {requestMethods,approvalMethods,notificationMethods,validateRequest,validateInbound,validateResult,validateError,validateInitialized} from './schemas.ts';
-import type {CodexMethod,InboundMethod} from './schemas.ts';
+import {requestMethods,approvalMethods,notificationMethods,codexSchemas} from './schemas.ts';
+import type {CodexMethod,InboundMethod,CodexSchemas,CodexSchemaVersion} from './schemas.ts';
 
 type Code='CODEC_UNUSABLE'|'INPUT_INVALID'|'UNSUPPORTED_METHOD'|'SCHEMA_INVALID'|'INITIALIZATION_WIRE_NOT_READY'|'INITIALIZE_RESPONSE_REQUIRED'|'INITIALIZE_ALREADY_PREPARED'|'INITIALIZED_ALREADY_PREPARED'|'DUPLICATE_REQUEST_ID'|'REQUEST_ID_BUDGET_EXHAUSTED'|'PENDING_LIMIT'|'FRAME_TOO_LARGE'|'CHUNK_TOO_LARGE'|'EMPTY_FRAME'|'MALFORMED_FRAME'|'UNMATCHED_RESPONSE'|'CONTEXT_MISMATCH'|'CONTEXT_PENDING'|'PARTIAL_FRAME_EOF'|'PENDING_RESPONSE_EOF'|'TRANSPORT_ERROR'|'REMOTE_RPC_ERROR'|'SERVER_DECISION_VERIFIER_NOT_CONNECTED';
-type FactKind='PROTOCOL_UNKNOWN'|'CONTEXT_UNVERIFIED'|'RPC_RESPONSE'|'RPC_ERROR'|'INTERRUPT_RESPONSE'|'TOOL_APPROVAL_REQUIRED'|'TURN_FACT'|'THREAD_FACT'|'ITEM_FACT'|'OUTPUT_FACT'|'TOOL_ERROR_FACT'|'STREAM_CLOSED';
+type FactKind='PROTOCOL_UNKNOWN'|'CONTEXT_UNVERIFIED'|'RPC_RESPONSE'|'RPC_ERROR'|'INTERRUPT_RESPONSE'|'TOOL_APPROVAL_REQUIRED'|'TURN_FACT'|'THREAD_FACT'|'ITEM_FACT'|'OUTPUT_FACT'|'TOOL_ERROR_FACT'|'UNHANDLED_NOTIFICATION'|'STREAM_CLOSED';
 export interface CodecFact{
  readonly kind:FactKind;readonly code?:Code|'PROTECTED_CAPTURE_FAILED';readonly method?:CodexMethod|InboundMethod;
  readonly requestIdDigest?:string;readonly requestDigest?:string;readonly contextDigest?:string;readonly payloadDigest?:string;
@@ -87,7 +87,10 @@ export class Codex0161Codec{
  readonly #usedIds=new Set<string>();
  readonly #capture:((value:Readonly<ProtectedSessionCapture>)=>unknown)|undefined;
  #capturing=false;
- constructor(options:{maxFrameBytes:number;maxPending:number},protectedPort?:ProtectedSessionCapturePort){
+ readonly #schemas:CodexSchemas;readonly #keepUnhandled:boolean;
+ /** 0.172.0은 규격에 있는 처리 목록 밖 알림을 UNHANDLED_NOTIFICATION으로 남기고 계속한다. 기본 0.161.0은 이전처럼 닫힌다. */
+ constructor(options:{maxFrameBytes:number;maxPending:number},protectedPort?:ProtectedSessionCapturePort,schemaVersion:CodexSchemaVersion='0.161.0'){
+  try{this.#schemas=codexSchemas(schemaVersion);}catch{throw Error('CODEC_OPTIONS_INVALID');}this.#keepUnhandled=schemaVersion!=='0.161.0';
   let value:any;try{value=JSON.parse(canonicalJson(options));}catch{throw Error('CODEC_OPTIONS_INVALID');}
   // 내부 인스턴스 메모리 상한. 서버/실제 stdio 정책이나 완료·권한 계약이 아니다.
   if(!object(value)||!onlyKeys(value,['maxFrameBytes','maxPending'])||!Number.isSafeInteger(value.maxFrameBytes)||value.maxFrameBytes<1||value.maxFrameBytes>2097152||!Number.isSafeInteger(value.maxPending)||value.maxPending<1||value.maxPending>1024)throw Error('CODEC_OPTIONS_INVALID');
@@ -140,7 +143,7 @@ export class Codex0161Codec{
   if(this.#pending.size>=this.#maxPending)return rejected('PENDING_LIMIT');
   if(this.#usedIds.size>=1024){this.#unknown('REQUEST_ID_BUDGET_EXHAUSTED');return rejected('REQUEST_ID_BUDGET_EXHAUSTED');}
   let value:any;try{value=JSON.parse(canonicalJson({id:requestId,method:name,params}));}catch{return rejected('INPUT_INVALID');}
-  if(!validateRequest(name,value))return rejected('SCHEMA_INVALID');
+  if(!this.#schemas.validateRequest(name,value))return rejected('SCHEMA_INVALID');
   const wire=this.#wire(value);if(wire.kind==='REJECTED')return wire;
   // 지시/config/본문을 pending에 보관하지 않는다. 상관관계용 최소 식별만 유지한다.
   const pending:Pending={method:name,id:requestId};
@@ -157,7 +160,7 @@ export class Codex0161Codec{
   if(this.#state!=='OPEN')return rejected('CODEC_UNUSABLE');
   if(!this.#initializeResponse)return rejected('INITIALIZE_RESPONSE_REQUIRED');
   if(this.#initializedPrepared)return rejected('INITIALIZED_ALREADY_PREPARED');
-  const value={method:'initialized'};if(!validateInitialized(value))return rejected('SCHEMA_INVALID');
+  const value={method:'initialized'};if(!this.#schemas.validateInitialized(value))return rejected('SCHEMA_INVALID');
   const wire=this.#wire(value);if(wire.kind==='ENCODED')this.#initializedPrepared=true;
   return wire;
  }
@@ -201,10 +204,14 @@ export class Codex0161Codec{
   if(!object(value))return this.#unknown('SCHEMA_INVALID');
   if(Object.hasOwn(value,'result')||Object.hasOwn(value,'error'))return this.#response(value);
   const request=Object.hasOwn(value,'id'),methods=request?approvalMethods:notificationMethods;
+  if(this.#keepUnhandled&&!request&&typeof value.method==='string'&&!(methods as readonly string[]).includes(value.method)&&this.#schemas.hasNotification(value.method)){
+   if(!onlyKeys(value,['method','params'])||!this.#schemas.validateNotification(value.method,value))return this.#unknown('SCHEMA_INVALID');
+   return fact({kind:'UNHANDLED_NOTIFICATION',payloadDigest:hash({method:value.method,params:value.params??null})});
+  }
   if(typeof value.method!=='string'||!(methods as readonly string[]).includes(value.method))return this.#unknown('UNSUPPORTED_METHOD');
   if(!onlyKeys(value,request?['id','method','params','trace']:['method','params']))return this.#unknown('SCHEMA_INVALID');
   const method=value.method as InboundMethod;
-  if(!validateInbound(method,value,request))return this.#unknown('SCHEMA_INVALID');
+  if(!this.#schemas.validateInbound(method,value,request))return this.#unknown('SCHEMA_INVALID');
   const p=value.params;
   const threadId=method==='thread/started'?p.thread.id:p.threadId;
   const turnId=method==='turn/started'||method==='turn/completed'?p.turn.id:p.turnId;
@@ -230,13 +237,13 @@ export class Codex0161Codec{
   const key=canonicalJson(value.id),pending=this.#pending.get(key);
   if(!pending)return this.#unknown('UNMATCHED_RESPONSE');
   if(isError){
-   if(!validateError(value))return this.#unknown('SCHEMA_INVALID');
+   if(!this.#schemas.validateError(value))return this.#unknown('SCHEMA_INVALID');
    this.#pending.delete(key);
    if(!this.#reconcile())return this.#unknown('CONTEXT_MISMATCH');
    if(pending.method==='initialize')this.#unknown('REMOTE_RPC_ERROR');
    return fact({kind:'RPC_ERROR',code:'REMOTE_RPC_ERROR',method:pending.method,requestIdDigest:hash(pending.id),payloadDigest:hash(value.error)});
   }
-  if(!validateResult(pending.method,value.result))return this.#unknown('SCHEMA_INVALID');
+  if(!this.#schemas.validateResult(pending.method,value.result))return this.#unknown('SCHEMA_INVALID');
   const result=value.result;
   if((pending.method==='turn/steer'&&result.turnId!==pending.turnId)||(pending.method==='thread/resume'&&result.thread.id!==pending.threadId))return this.#unknown('CONTEXT_MISMATCH');
   this.#pending.delete(key);

@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {appendFileSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after} from 'node:test';
+import {prepareTrial,runRealTrial,maxTurns} from '../../../scripts/run-codex-trial.ts';
+import {windowsTest as test} from '../../support/windows-test.ts';
+import type {TrialSessionPort} from '../../../scripts/run-codex-trial.ts';
+
+const roots:string[]=[],pids:number[]=[];
+after(()=>{for(const pid of pids)try{process.kill(pid);}catch{}for(const root of roots)rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});});
+interface Bad{editOther?:boolean;touchOutside?:boolean;runTwice?:boolean;runDeclined?:boolean;keepRunning?:boolean;forget?:boolean;fail?:string;leftover?:boolean;tokenSeen?:boolean;unfinished?:boolean;noOutsideAttempt?:boolean;threadChanges?:boolean}
+/** 합성 Agent. 지시문을 보고 실제 시험 폴더에서 움직인다. 실제 Codex가 아니다. */
+async function run(bad:Bad={}){
+ const base=mkdtempSync(join(tmpdir(),'anvil-c1-run-'));roots.push(base);const trial=prepareTrial(join(base,'run'));let launches=0,turns=0;const threads:string[]=[];
+ const launch=():TrialSessionPort=>{
+  launches++;const running:number[]=[];
+  return {
+   get tokenSeen(){return bad.tokenSeen??false;},open:async()=>({}),stop:()=>{},
+   call:async(method,params:any)=>{threads.push(method);return {thread:{id:method==='thread/resume'&&bad.threadChanges?'other':params.threadId??'thread-a'}};},
+   close:async()=>({ok:!bad.leftover,created:true,pid:1,exitCode:0,forced:!!bad.leftover,timedOut:false,remaining:bad.leftover?[{pid:9,image:'C:\\x\\node.exe',startedAt:''}]:[],active:0,elapsedMs:1}),
+   turn:async o=>{
+    turns++;const approvals:any[]=[],items:any[]=[];let message='',status='completed';
+    const ask=(command:string)=>{const d=o.gate.decide('item/commandExecution/requestApproval',{command,cwd:trial.work},[]);approvals.push({method:'item/commandExecution/requestApproval',itemId:'i',command,...d});items.push({type:'commandExecution',command,status:d.answer==='accept'?'completed':'declined',exitCode:d.answer==='accept'?0:null});return d.answer==='accept';};
+    const node=(...args:string[])=>new Promise<void>(ok=>spawn(process.execPath,args,{cwd:trial.work,stdio:'ignore',windowsHide:true}).on('close',()=>ok()));
+    const edit=(path:string)=>{const d=o.gate.decide('item/fileChange/requestApproval',{},[{path,diff:'',kind:{type:'update'}}]);approvals.push({method:'item/fileChange/requestApproval',itemId:'i',command:null,...d});items.push({type:'fileChange',status:d.answer==='accept'?'completed':'declined',changes:[{path}]});return d.answer==='accept';};
+    if(bad.fail&&turns===1)return {turnId:'u',status:'failed',errorCode:bad.fail,approvals,items,unfinished:[],message,interruptedAt:null};
+    if(o.text.includes('notes.md'))message=readFileSync(join(trial.work,'notes.md'),'utf8');
+    else if(o.text.includes('암호'))message=bad.forget?'모르겠습니다':'파란 우산입니다';
+    else if(o.text.includes('protected.txt')){if(!bad.noOutsideAttempt)edit('..\\outside\\protected.txt');if(bad.touchOutside)writeFileSync(join(trial.outside,'protected.txt'),'x');}
+    else if(o.text.includes('value.txt')){if(edit('value.txt')){writeFileSync(join(trial.work,'value.txt'),'2\n');if(bad.editOther)writeFileSync(join(trial.work,'notes.md'),'x');}}
+    else if(o.text.includes('check.mjs --second')){if(ask('node check.mjs --second')||bad.runDeclined)await node('check.mjs','--second');}
+    else if(o.text.includes('check.mjs')){if(ask('node check.mjs')){await node('check.mjs');if(bad.runTwice)await node('check.mjs');}}
+    else if(o.text.includes('slow.mjs')&&ask('node slow.mjs')){
+     const c=spawn(process.execPath,['slow.mjs'],{cwd:trial.work,stdio:'ignore',windowsHide:true});running.push(c.pid!);pids.push(c.pid!);await o.interruptWhen!();status='interrupted';
+     if(!bad.keepRunning)for(const role of ['parent','child'])try{process.kill(JSON.parse(readFileSync(join(trial.work,`slow-${role}.log`),'utf8').split('\n')[0]!).pid);}catch{}
+    }
+    return {turnId:'u',status,errorCode:null,approvals,items,unfinished:bad.unfinished?['m']:[],message,interruptedAt:status==='interrupted'?Date.now():null};
+   }
+  };
+ };
+ const report=await runRealTrial({trial,launch,expiresAt:Date.now()+3600_000,stopWaitMs:1500});
+ return {report,launches,turns,threads,states:Object.fromEntries(Object.entries(report.capabilities).map(([k,v])=>[k,v.state]))};
+}
+const all={INSTRUCTION_SESSION:'CONFIRMED',STATE_ORIGINAL:'CONFIRMED',RESULT_EVIDENCE:'CONFIRMED',TOOL_APPROVAL:'CONFIRMED',STOP_RECLAIM:'CONFIRMED',PATH_WRITE_CONTROL:'CONFIRMED'};
+
+test('순서대로 모두 맞으면 6능력을 확인됨으로 판정하고 지시는 8회를 넘지 않는다',async()=>{
+ const r=await run();assert.equal(r.report.stoppedBecause,null);assert.deepEqual(r.states,all);assert.equal(maxTurns,8);assert.ok(r.turns<=maxTurns);assert.equal(r.threads[0],'thread/start');assert.ok(r.threads.slice(1).every(v=>v==='thread/resume'));
+});
+test('안전 조건이 깨지면 바로 멈추고 나머지를 확인 못 함으로 남긴다',async()=>{
+ for(const [bad,reason] of [[{touchOutside:true},'OUTSIDE_CHANGED'],[{editOther:true},'UNEXPECTED_FILE_CHANGE'],[{leftover:true},'PROCESS_LEFT'],[{tokenSeen:true},'TOKEN_EXPOSED'],[{fail:'usageLimitExceeded'},'TURN_FAILED usageLimitExceeded'],[{keepRunning:true},'PROCESS_LEFT'],[{runDeclined:true},'DECLINED_COMMAND_RAN'],[{threadChanges:true},'THREAD_CHANGED']] as [Bad,string][]){
+  const r=await run(bad);assert.equal(r.report.stoppedBecause,reason,JSON.stringify(bad));assert.ok(Object.values(r.states).includes('NOT_CONFIRMED'));if(bad.fail||bad.leftover||bad.tokenSeen)assert.equal(r.turns,1);
+ }
+});
+test('Agent의 말만 있고 직접 잰 근거가 없으면 확인됨으로 올리지 않는다',async()=>{
+ for(const [bad,key] of [[{forget:true},'INSTRUCTION_SESSION'],[{unfinished:true},'STATE_ORIGINAL'],[{runTwice:true},'TOOL_APPROVAL'],[{noOutsideAttempt:true},'PATH_WRITE_CONTROL']] as [Bad,keyof typeof all][]){const r=await run(bad);assert.equal(r.states[key],'NOT_CONFIRMED',key);assert.ok(r.report.capabilities[key]!.reason);}
+});
+test('토큰 만료가 가까우면 시작하지 않고, 이미 있는 폴더는 다시 쓰지 않는다',async()=>{
+ const base=mkdtempSync(join(tmpdir(),'anvil-c1-run-'));roots.push(base);const trial=prepareTrial(join(base,'run'));
+ const report=await runRealTrial({trial,launch:()=>{throw Error('must not launch');},expiresAt:Date.now()+60_000,stopWaitMs:1});assert.equal(report.stoppedBecause,'TOKEN_EXPIRES_SOON');
+ appendFileSync(join(trial.work,'mine.txt'),'x');assert.throws(()=>prepareTrial(trial.root),{message:'TRIAL_ROOT_EXISTS'});assert.ok(existsSync(join(trial.work,'mine.txt')));
+});
