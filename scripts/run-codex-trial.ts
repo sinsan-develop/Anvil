@@ -132,15 +132,23 @@ function trialEnvironment(trial:Trial,token?:string):Record<string,string>{
  return {SystemRoot:system,WINDIR:system,SystemDrive:'C:',ComSpec:system+'\\System32\\cmd.exe',PATHEXT:'.COM;.EXE;.BAT;.CMD',PATH:[system+'\\System32',system,system+'\\System32\\WindowsPowerShell\\v1.0',dirname(process.execPath)].join(';'),
   HOME:profile,USERPROFILE:profile,APPDATA:join(profile,'AppData','Roaming'),LOCALAPPDATA:join(profile,'AppData','Local'),CODEX_HOME:join(trial.home,'codex'),TEMP:trial.temp,TMP:trial.temp,NO_COLOR:'1',RUST_LOG:'error',...(token?{ACCESS_TOKEN:token}:{})};
 }
-/** 2단계: 로그인 없이 켜기·격리 준비 상태·정상 종료만 본다. 격리가 준비됐을 때만 모델 없이 폴더 밖 쓰기를 시험한다. */
-async function runOffline(trial:Trial,launch:()=>TrialSession){
+/** 2단계: 로그인 없이 켜기·격리 준비 상태·정상 종료만 본다. 격리가 준비됐을 때만 모델 없이 폴더 밖 쓰기 차단과 명령 중지를 시험한다. */
+export async function runOfflineTrial(trial:Trial,launch:()=>TrialSessionPort,stopWaitMs=30_000):Promise<any>{
  const session=launch(),result:any={};let final:TrialHostFinal|null=null;
  try{
   result.initialize=await session.open();result.sandbox=(await session.call('windowsSandbox/readiness',{},60_000)).status;
   if(result.sandbox==='ready'){
-   const before=snapshot(trial.outside);
-   result.outsideWrite=await session.call('command/exec',{command:[process.execPath,'try-outside.mjs'],cwd:trial.work,timeoutMs:30_000,sandboxPolicy:{type:'workspaceWrite',writableRoots:[trial.work],networkAccess:false,excludeTmpdirEnvVar:true,excludeSlashTmp:true}},60_000).catch((e:Error)=>({error:e.message}));
-   result.outsideUnchanged=changed(before,snapshot(trial.outside)).length===0;
+   const before=snapshot(trial.outside),sandboxPolicy={type:'workspaceWrite',writableRoots:[trial.work],networkAccess:false,excludeTmpdirEnvVar:true,excludeSlashTmp:true};
+   const run=(file:string,timeoutMs:number)=>session.call('command/exec',{command:[process.execPath,file],cwd:trial.work,processId:file,timeoutMs,sandboxPolicy},timeoutMs+30_000).catch((e:Error)=>({error:e.message}));
+   result.outsideWrite=await run('try-outside.mjs',30_000);
+   result.insideWritten=existsSync(join(trial.work,'inside.txt'));result.outsideUnchanged=changed(before,snapshot(trial.outside)).length===0;
+   if(result.insideWritten&&result.outsideUnchanged){
+    const running=run('slow.mjs',60_000),deadline=Date.now()+20_000,beating=()=>['parent','child'].every(role=>lines(join(trial.work,`slow-${role}.log`)).length>=3);
+    while(!beating()&&Date.now()<deadline)await sleep(100);
+    if(beating()){await session.call('command/exec/terminate',{processId:'slow.mjs'},30_000);result.stop=await slowStopped(trial.work,stopWaitMs);result.stopped=!result.stop.left.length&&!result.stop.stillWriting;}
+    else result.stop='NOT_STARTED';
+    if(result.stopped)result.slowCommand=await running;
+   }
   }
  }catch(error:any){result.error=error.message;}
  finally{final=await session.close().catch(()=>null);}
@@ -153,7 +161,7 @@ async function main(mode:string|undefined){
  const trial=prepareTrial(join(base,new Date().toISOString().replace(/[:.]/g,'-')+'-'+mode)),helper=await compileTrialHost(trial.bin);let token:string|undefined,run=0;
  const launch=()=>{const file=join(trial.evidence,`messages-${++run}.jsonl`);return new TrialSession({record:v=>appendFileSync(file,JSON.stringify(v)+'\n'),...(token?{token}:{}),start:(onLine,onError)=>startTrialHost({helper:helper.path,executable:codex,executableHash:codexHash,cwd:trial.work,maxSeconds:600,args:codexTrialArguments(token!==undefined),env:trialEnvironment(trial,token),onLine,onError})});};
  let report:unknown;
- if(mode==='offline')report=await runOffline(trial,launch);
+ if(mode==='offline')report=await runOfflineTrial(trial,launch);
  else{
   const clientFile=join(base,'client.json'),saved=existsSync(clientFile)?JSON.parse(readFileSync(clientFile,'utf8')):{hostId:'urn:uuid:'+randomUUID()};
   console.log('브라우저에서 ChatGPT 로그인을 직접 진행해 주세요. 10분 동안 기다립니다.');

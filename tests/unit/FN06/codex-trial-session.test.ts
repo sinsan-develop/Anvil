@@ -77,7 +77,7 @@ test('원문에 토큰이 보이면 가리고 노출로 표시한다',async()=>{
 });
 test('실행 인자에 토큰이 없고, 하위 명령에 토큰을 넘기지 않으며, 외부 전송을 끈다',()=>{
  const offline=codexTrialArguments(false),real=codexTrialArguments(true),text=real.join(' ');
- for(const v of ['shell_environment_policy.ignore_default_excludes=false','shell_environment_policy.inherit="core"','shell_environment_policy.exclude=["ACCESS_TOKEN"]','analytics.enabled=false','otel.exporter="none"','web_search="disabled"','cli_auth_credentials_store="ephemeral"','approvals_reviewer="user"'])for(const list of [offline,real])assert.equal(list[list.indexOf(v)-1],'-c',v);
+ for(const v of ['shell_environment_policy.ignore_default_excludes=false','shell_environment_policy.inherit="core"','shell_environment_policy.exclude=["ACCESS_TOKEN"]','analytics.enabled=false','otel.exporter="none"','web_search="disabled"','cli_auth_credentials_store="ephemeral"','approvals_reviewer="user"','windows.sandbox="mxc"'])for(const list of [offline,real])assert.equal(list[list.indexOf(v)-1],'-c',v);
  assert.ok(text.includes('model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"'));assert.equal(offline.join(' ').includes('openai_chatgpt_plan'),false);
  assert.deepEqual(real.slice(-4),['app-server','--listen','stdio://','--strict-config']);assert.equal(/danger|bypass|full-access/i.test(text),false);
 });

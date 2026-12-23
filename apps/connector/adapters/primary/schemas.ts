@@ -40,7 +40,8 @@ function pinned(version:CodexSchemaVersion){
   const validate=compile(file+':'+method,()=>{
    const doc=load(file),found=entry(file,method);
    if(!found)throw Error('PINNED_SCHEMA_BRANCH_MISSING');
-   return {...found,$schema:doc.$schema,definitions:doc.definitions??{}};
+   // 모든 갈래에 공통인 항목(emittedAtMs)은 문서 맨 위에 있다.
+   return {...found,properties:{...doc.properties,...found.properties},$schema:doc.$schema,definitions:doc.definitions??{}};
   });
   return validate(value)===true;
  }

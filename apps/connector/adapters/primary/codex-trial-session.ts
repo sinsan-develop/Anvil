@@ -117,7 +117,9 @@ export function codexTrialArguments(withChatGpt:boolean):string[]{
  const provider='model_providers.openai_chatgpt_plan.';
  const settings=[
   'cli_auth_credentials_store="ephemeral"','analytics.enabled=false','otel.exporter="none"','otel.trace_exporter="none"','otel.metrics_exporter="none"','check_for_update_on_startup=false',
-  'web_search="disabled"','approvals_reviewer="user"','allow_login_shell=false','features.multi_agent=false','features.apps=false','features.hooks=false','features.memories=false','features.plugins=false',
+  'web_search="disabled"','approvals_reviewer="user"',
+  // 관리자 권한·별도 Windows 계정·방화벽 변경이 필요 없는 격리. 지원하지 않는 PC면 실패하고 다른 방식으로 넘어가지 않는다.
+  'windows.sandbox="mxc"','allow_login_shell=false','features.multi_agent=false','features.apps=false','features.hooks=false','features.memories=false','features.plugins=false',
   // Codex 기본값은 이름에 TOKEN이 든 환경변수도 하위 명령에 넘긴다. 반드시 막는다.
   'shell_environment_policy.inherit="core"','shell_environment_policy.ignore_default_excludes=false','shell_environment_policy.exclude=["ACCESS_TOKEN"]',
   ...(withChatGpt?['model_provider="openai_chatgpt_plan"',provider+'name="ChatGPT plan"',provider+'base_url="https://api.openai.com/v1"',provider+'env_key="ACCESS_TOKEN"',provider+'wire_api="responses"',provider+'requires_openai_auth=false',provider+'supports_websockets=false']:[])

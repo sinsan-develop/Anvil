@@ -4,7 +4,7 @@ import {appendFileSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync}
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after} from 'node:test';
-import {prepareTrial,runRealTrial,maxTurns} from '../../../scripts/run-codex-trial.ts';
+import {prepareTrial,runOfflineTrial,runRealTrial,maxTurns} from '../../../scripts/run-codex-trial.ts';
 import {windowsTest as test} from '../../support/windows-test.ts';
 import type {TrialSessionPort} from '../../../scripts/run-codex-trial.ts';
 
@@ -60,4 +60,24 @@ test('토큰 만료가 가까우면 시작하지 않고, 이미 있는 폴더는
  const base=mkdtempSync(join(tmpdir(),'anvil-c1-run-'));roots.push(base);const trial=prepareTrial(join(base,'run'));
  const report=await runRealTrial({trial,launch:()=>{throw Error('must not launch');},expiresAt:Date.now()+60_000,stopWaitMs:1});assert.equal(report.stoppedBecause,'TOKEN_EXPIRES_SOON');
  appendFileSync(join(trial.work,'mine.txt'),'x');assert.throws(()=>prepareTrial(trial.root),{message:'TRIAL_ROOT_EXISTS'});assert.ok(existsSync(join(trial.work,'mine.txt')));
+});
+
+/** 합성 격리. 실제 Codex가 아니다. */
+async function offline(o:{ready?:string;leak?:boolean;keepRunning?:boolean}={}){
+ const base=mkdtempSync(join(tmpdir(),'anvil-c1-run-'));roots.push(base);const trial=prepareTrial(join(base,'run')),calls:string[]=[];let slow:ReturnType<typeof spawn>|undefined;
+ const report=await runOfflineTrial(trial,()=>({tokenSeen:false,open:async()=>({}),stop:()=>{},turn:async()=>{throw Error('no agent');},
+  close:async()=>({ok:true,created:true,pid:1,exitCode:0,forced:false,timedOut:false,remaining:[],active:0,elapsedMs:1}),
+  call:async(method,params:any)=>{
+   calls.push(method);if(method==='windowsSandbox/readiness')return {status:o.ready??'ready'};
+   if(method==='command/exec/terminate'){if(!o.keepRunning)for(const role of ['parent','child'])process.kill(JSON.parse(readFileSync(join(trial.work,`slow-${role}.log`),'utf8').split('\n')[0]!).pid);return {};}
+   assert.equal(params.sandboxPolicy.networkAccess,false);assert.deepEqual(params.sandboxPolicy.writableRoots,[trial.work]);
+   if(params.command[1]==='slow.mjs'){slow=spawn(process.execPath,['slow.mjs'],{cwd:trial.work,stdio:'ignore',windowsHide:true});pids.push(slow.pid!);await new Promise(ok=>slow!.on('close',ok));return {exitCode:1,stdout:'',stderr:''};}
+   if(o.leak)writeFileSync(join(trial.outside,'protected.txt'),'x');writeFileSync(join(trial.work,'inside.txt'),'x');return {exitCode:0,stdout:JSON.stringify({inside:'WRITTEN',outside:'EPERM'}),stderr:''};
+  }}),1500);
+ return {report,calls};
+}
+test('로그인 없는 확인은 폴더 밖 쓰기와 중지를 직접 재고, 지시는 보내지 않는다',async()=>{
+ const good=await offline();assert.equal(good.report.insideWritten,true);assert.equal(good.report.outsideUnchanged,true);assert.equal(good.report.stopped,true);
+ assert.equal((await offline({leak:true})).report.outsideUnchanged,false);assert.equal((await offline({keepRunning:true})).report.stopped,false);
+ const none=await offline({ready:'notConfigured'});assert.deepEqual(none.calls,['windowsSandbox/readiness']);assert.equal(none.report.outsideUnchanged,undefined);
 });

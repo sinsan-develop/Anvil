@@ -88,6 +88,8 @@ export class Codex0161Codec{
  readonly #capture:((value:Readonly<ProtectedSessionCapture>)=>unknown)|undefined;
  #capturing=false;
  readonly #schemas:CodexSchemas;readonly #keepUnhandled:boolean;
+ /** 실제 0.172.0 알림에는 발신 시각이 붙는다(2026-12-23 확인). */
+ get #notificationKeys():readonly string[]{return this.#keepUnhandled?['method','params','emittedAtMs']:['method','params'];}
  /** 0.172.0은 규격에 있는 처리 목록 밖 알림을 UNHANDLED_NOTIFICATION으로 남기고 계속한다. 기본 0.161.0은 이전처럼 닫힌다. */
  constructor(options:{maxFrameBytes:number;maxPending:number},protectedPort?:ProtectedSessionCapturePort,schemaVersion:CodexSchemaVersion='0.161.0'){
   try{this.#schemas=codexSchemas(schemaVersion);}catch{throw Error('CODEC_OPTIONS_INVALID');}this.#keepUnhandled=schemaVersion!=='0.161.0';
@@ -205,11 +207,11 @@ export class Codex0161Codec{
   if(Object.hasOwn(value,'result')||Object.hasOwn(value,'error'))return this.#response(value);
   const request=Object.hasOwn(value,'id'),methods=request?approvalMethods:notificationMethods;
   if(this.#keepUnhandled&&!request&&typeof value.method==='string'&&!(methods as readonly string[]).includes(value.method)&&this.#schemas.hasNotification(value.method)){
-   if(!onlyKeys(value,['method','params'])||!this.#schemas.validateNotification(value.method,value))return this.#unknown('SCHEMA_INVALID');
+   if(!onlyKeys(value,this.#notificationKeys)||!this.#schemas.validateNotification(value.method,value))return this.#unknown('SCHEMA_INVALID');
    return fact({kind:'UNHANDLED_NOTIFICATION',payloadDigest:hash({method:value.method,params:value.params??null})});
   }
   if(typeof value.method!=='string'||!(methods as readonly string[]).includes(value.method))return this.#unknown('UNSUPPORTED_METHOD');
-  if(!onlyKeys(value,request?['id','method','params','trace']:['method','params']))return this.#unknown('SCHEMA_INVALID');
+  if(!onlyKeys(value,request?['id','method','params','trace']:this.#notificationKeys))return this.#unknown('SCHEMA_INVALID');
   const method=value.method as InboundMethod;
   if(!this.#schemas.validateInbound(method,value,request))return this.#unknown('SCHEMA_INVALID');
   const p=value.params;
