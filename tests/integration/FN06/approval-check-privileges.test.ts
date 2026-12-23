@@ -43,8 +43,8 @@ async function trustedConnector(qa: Qa) {
 }
 type Command = ReturnType<Qa['command']>;
 /** 실제 요청·결정 API를 거친 승인 참조. */
-async function decided(qa: Qa, command: Command, targetRef: Ref | null, decision = 'APPROVE') {
-  const details = { reason: '소스 확인', risks, rollback: { method: '연결 해제', limitations: '이력은 남는다', evidenceRefs: [] }, expiresAt: new Date(Date.now() + 1_800_000).toISOString(), actionScope: { operation: command.operation, targetRef, expectedVersion: command.expectedVersion, payloadHash: hash(command.payload), baselineRefs: [], environmentRef: null, sourceScopes: [], limitsRef: null, requestedSubjectRef: { kind: 'HUMAN', userId: qa.user, clientId: qa.own.clientId }, controlGeneration: 1 }, candidateCommandId: command.commandId };
+async function decided(qa: Qa, command: Command, targetRef: Ref | null, decision = 'APPROVE', baselineRefs: Ref[] = []) {
+  const details = { reason: '소스 확인', risks, rollback: { method: '연결 해제', limitations: '이력은 남는다', evidenceRefs: [] }, expiresAt: new Date(Date.now() + 1_800_000).toISOString(), actionScope: { operation: command.operation, targetRef, expectedVersion: command.expectedVersion, payloadHash: hash(command.payload), baselineRefs, environmentRef: null, sourceScopes: [], limitsRef: null, requestedSubjectRef: { kind: 'HUMAN', userId: qa.user, clientId: qa.own.clientId }, controlGeneration: 1 }, candidateCommandId: command.commandId };
   const { request } = await qa.save('requestApproval', { details });
   const saved = await qa.save('decideApproval', { requestId: request.id, expectedVersion: 1, scopeDigest: request.scopeDigest, decision, reason: '이번만 결정' }, { targetId: request.id, expectedVersion: 1 });
   return { requestId: request.id, decisionId: saved.decision.id, scopeDigest: request.scopeDigest } as any;
@@ -215,6 +215,48 @@ test('도구 경계 준비의 승인 대상은 자기 요청이 가리킨 현재
     // 자기 요청에 없는 대상·다른 명령·다른 프로젝트로는 현재 기록을 알아낼 수 없다.
     assert.equal(await check('requestApproval', stale, scope(head)), false); assert.equal(await check('decideApproval', scope(head), scope(head)), false); assert.equal(await check('requestApproval', scope(head), scope(head), randomUUID()), false);
     assert.equal((await qa.pool.query('SELECT anvil.native_preparation_target_current($1,$2) ok', [qa.projectId, JSON.stringify(scope(head))])).rows[0].ok, false);
+  } finally { await admin.end(); await qa.close(); }
+});
+
+test('도구 경계 준비는 요청·승인·사용이 끝까지 통과하고 기준이 대상 하나와 다르면 거절된다', async () => {
+  const qa = await openDefinitionQa(['requestApproval', 'decideApproval'], ['prepareNativeBoundary']), admin = await openAdmin();
+  try {
+    const eventId = randomUUID(), head = { id: randomUUID(), version: 1, contentHash: 'd'.repeat(64) }, expires = new Date(Date.now() + 3_600_000);
+    // 쓰기 권한 기록은 제공자가 연결될 때까지 제품이 잠가 둔다. 일회용 DB에서만 푼다.
+    for (const table of ['events', 'heads']) await admin.query(`ALTER TABLE anvil.project_writer_authority_${table} DISABLE ROW LEVEL SECURITY`);
+    await seed(admin, [['project_writer_authority_events', { project_id: qa.projectId, id: eventId, version: 1, authority_epoch: 1, sequence: 1, kind: 'BOUNDARY_ESTABLISHED', previous_ref: 'null', content_hash: 'e'.repeat(64), payload_json: {}, at: new Date(), expires_at: expires, subject_json: {}, registration_ref: {}, host_fingerprint: 'f'.repeat(64), source_scopes_json: '[]', scope_hash: 'f'.repeat(64), command_ref: {}, authorization_receipt_ref: {}, audit_ref: {}, request_ref: 'null' }],
+      ['project_writer_authority_heads', { project_id: qa.projectId, id: head.id, authority_epoch: 1, head_generation: 1, current_event_ref: { id: eventId, version: 1, contentHash: 'e'.repeat(64) }, phase: 'EMPTY_AT', registration_ref: {}, scope_hash: 'f'.repeat(64), expires_at: expires, content_hash: head.contentHash }]]);
+    const native = () => ({ ...qa.command('prepareNativeBoundary', { registrationRef: ref(), nativeFactoryRef: ref(), sourceScopes: [], expectedWriterHeadRef: head, reason: '경계 준비' }, { targetId: head.id, expectedVersion: 1 }), baselineRefs: [head] }) as any;
+    const command = native(), approval = await decided(qa, command, head, 'APPROVE', [head]);
+    const status = async () => (await qa.pool.query('SELECT status FROM anvil.approval_requests WHERE id=$1', [approval.requestId])).rows[0].status; assert.equal(await status(), 'APPROVED');
+
+    // 서버가 먼저 막는 잘못된 기준을 DB 저장 검사까지 보내, 두 곳이 각각 거절하는지 확인한다.
+    const stale = { ...head, contentHash: 'b'.repeat(64) }, other = ref();
+    for (const [name, target, refs] of [['0개', head, []], ['2개', head, [head, head]], ['다른 대상', head, [other]], ['예전 기록', stale, [stale]]] as [string, Ref, Ref[]][]) await assert.rejects(decided(qa, native(), target, 'APPROVE', refs), name);
+    const row = (await admin.query('SELECT * FROM anvil.approval_requests WHERE id=$1', [approval.requestId])).rows[0], policyRef = row.policy_ref;
+    const store = (baselineRefs: Ref[], operation = 'prepareNativeBoundary', target: Ref = head) => inApp(qa, async db => {
+      const id = randomUUID(), candidate = randomUUID(), actionScope = { ...row.action_scope_json, operation, targetRef: target, baselineRefs }, scopeDigest = hash(actionScope), expiresAt = new Date(Date.now() + 600_000).toISOString(), createdAt = new Date(Date.now() - 1000).toISOString();
+      const details = { ...row.details_json, actionScope, candidateCommandId: candidate, expiresAt }, { id: _i, version: _v, status: _s, createdAt: _c, ...sealed } = row.request_json, core = { ...sealed, details, scopeDigest }, request = { id, version: 1, status: 'PENDING', ...core, createdAt }, command = randomUUID();
+      await receipt(db, qa, { id: command, commandId: randomUUID(), operation: 'requestApproval', policyRef, target: { id, version: 1, contentHash: hash(core) }, reason: 'EXPLICIT_ONE_TIME_APPROVAL_REQUEST', data: { status: 'APPROVAL_REQUESTED', request }, request: { id } });
+      await insertRow(db, 'approval_requests', { id, project_id: qa.projectId, version: 1, candidate_command_id: candidate, action_scope_json: actionScope, scope_digest: scopeDigest, details_json: details, required_decider_ref: row.required_decider_ref, status: 'PENDING', expires_at: expiresAt, created_by: qa.user, client_id: qa.own.clientId, command_id: command, policy_ref: policyRef, content_hash: hash(core), request_json: request, created_at: createdAt });
+      return true;
+    });
+    assert.equal(await store([head]), true);
+    for (const [name, refs, operation, target] of [['0개', []], ['2개', [head, head]], ['다른 대상', [other]], ['예전 기록', [stale], 'prepareNativeBoundary', stale], ['다른 작업', [head], 'uploadArtifact']] as [string, Ref[], string?, Ref?][]) await assert.rejects(store(refs, operation, target), /^error: APPROVAL_REQUEST_EXACT_CURRENT_SCOPE_REQUIRED$/, name);
+
+    // 승인 사용: 저장된 결정으로 같은 명령만 통과한다.
+    const use = (change: (sent: any) => void, project = qa.projectId) => inApp(qa, async db => {
+      const id = randomUUID(), consumptionId = randomUUID(), sent = structuredClone({ ...command, approvalRef: approval }); change(sent);
+      const intent = { purpose: 'NATIVE_BOUNDARY_PREPARATION_INTENT', expectedWriterHeadRef: sent.payload.expectedWriterHeadRef, policyRef, codingAgentExecutionAuthorized: false, agentDispatchPerformed: false };
+      await receipt(db, qa, { id, commandId: command.commandId, operation: 'prepareNativeBoundary', policyRef, approval, consumptionId, reason: 'EXPLICIT_NATIVE_BOUNDARY_PREPARATION', target: ref(), payloadRef: { kind: 'ONE_TIME_APPROVAL_SCOPE', payloadHash: hash(sent.payload), scopeDigest: approval.scopeDigest }, data: { status: 'NATIVE_BOUNDARY_PREPARATION_RECORDED', preparationIntent: intent, commandSnapshot: sent }, request: sent });
+      const allowed = (await db.query('SELECT anvil.one_time_consumption_command_authorized($1,$2,$3) ok', [project, id, approval.decisionId])).rows[0].ok;
+      if (allowed) { await insertRow(db, 'approval_consumptions', { id: consumptionId, project_id: qa.projectId, decision_id: approval.decisionId, command_id: id, scope_digest: approval.scopeDigest, policy_id: policyRef.id, policy_version: policyRef.version }); assert.equal((await db.query("UPDATE anvil.approval_requests SET status='CONSUMED',version=3 WHERE id=$1 AND version=2 AND status='APPROVED'", [approval.requestId])).rowCount, 1); }
+      return allowed;
+    });
+    assert.equal(await use(() => {}), true);
+    assert.equal(await use(() => {}, randomUUID()), false);
+    for (const change of [(c: any) => { c.baselineRefs = []; }, (c: any) => { c.baselineRefs = [head, head]; }, (c: any) => { c.baselineRefs = [other]; }, (c: any) => { c.payload.expectedWriterHeadRef = stale; c.baselineRefs = [stale]; }, (c: any) => { c.payload.reason = '바꾼 내용'; }]) assert.equal(await use(change), false);
+    assert.equal(await status(), 'APPROVED');
   } finally { await admin.end(); await qa.close(); }
 });
 

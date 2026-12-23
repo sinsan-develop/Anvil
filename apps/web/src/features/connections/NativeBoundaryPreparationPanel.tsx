@@ -1,4 +1,5 @@
 import { Help } from '../../shell/Help.ts';
+import { FailureLine } from '../../shell/FailureLine.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentSession} from '../design-trace/editor-api.ts';
@@ -34,7 +35,7 @@ export function NativeBoundaryPreparationPanel({client,projectId,session,buffer,
  {['PREPARED','BOUND','UNKNOWN'].includes(b.pending.state)?<button type="button" disabled={busy||!!b.receive?.window&&(!b.receive.offer||b.receive.offer.state!=='STORED'||!b.receive.armHeader)} onClick={()=>void save()}>{b.pending.state==='UNKNOWN'?'같은 실행 경계 명령 결과 재확인':'실행 경계 준비 요청 저장'}</button>:null}
  {b.pending.state==='REJECTED'?<button type="button" disabled={busy} onClick={()=>replace(b,editRejectedNative(b))}>거절된 실행 경계 입력 수정</button>:null}
  {b.pending.receipt?<><p>원 요청 저장 영수증을 보존했습니다. <Help>고정 조회 실패는 저장 실패와 다릅니다.</Help></p><button type="button" disabled={busy} onClick={()=>void run(async active=>{const value=await readNativeView(client,projectId,b.pending!.receipt.data.ref,active);if(active())setShown({owner:scope,value});})}>저장 실행 경계 기록 조회</button></>:null}</>}
- <button type="button" disabled={busy||!!b.pending&&!['STORED','REJECTED'].includes(b.pending.state)} onClick={()=>replace(b,null)}>실행 경계 작성 닫기</button>{b.failure?<p role="alert">{b.failure.code} · 원 입력·명령·영수증 보존</p>:null}</section>:null}
+ <button type="button" disabled={busy||!!b.pending&&!['STORED','REJECTED'].includes(b.pending.state)} onClick={()=>replace(b,null)}>실행 경계 작성 닫기</button>{b.failure?<FailureLine code={b.failure.code}> · 원 입력·명령·영수증 보존</FailureLine>:null}</section>:null}
  {view?<section aria-label="실행 경계 고정 기록"><p>준비 기록 {view.preparationRef.id} v{view.preparationRef.version}</p><p>기록 상태: {view.currentStatus} · 사건 {view.events.length}개</p><p>원 기록 기한: {view.authority.snapshot.expiresAt}</p><Help showLabel>저장·소비 기록은 실제 실행·쓰기 허가·회수 완료 증거가 아닙니다.</Help><button type="button" onClick={()=>{scope.sequence++;setShown(null);}}>실행 경계 원문 숨기기</button></section>:null}
- {busy?<p role="status">실행 경계 보호 자료 확인 중</p>:null}{problem?<p role="alert">{['NATIVE_SOURCE_UNAVAILABLE','NATIVE_OUTCOME_UNKNOWN'].includes(problem)?'공급자 미연결 또는 결과 미확인 · ':''}{problem}</p>:null}</>:null}</section>;
+ {busy?<p role="status">실행 경계 보호 자료 확인 중</p>:null}{problem==='AUTHORIZATION_CHECK_FAILED'?<FailureLine code={problem}/>:problem?<p role="alert">{['NATIVE_SOURCE_UNAVAILABLE','NATIVE_OUTCOME_UNKNOWN'].includes(problem)?'공급자 미연결 또는 결과 미확인 · ':''}{problem}</p>:null}</>:null}</section>;
 }

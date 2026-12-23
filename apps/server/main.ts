@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { buildApp } from './app.ts';
 import { readConfig } from './config.ts';
+import { checkExecutionParts } from './execution-parts.ts';
 import { validateDevelopmentDbConfig } from './storage/development-config.ts';
 import { Pool } from 'pg';
 import { AccessRepository } from './modules/access/repository.ts';
@@ -17,6 +18,7 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
 
   async function boot() {
     const config = readConfig(env);
+    await checkExecutionParts(env);
     const [key, cert] = await Promise.all([readFile(config.tlsKey), readFile(config.tlsCert)]);
     const dbConfig = validateDevelopmentDbConfig(JSON.parse(await readFile(config.dbConfig, 'utf8')), 'app');
     await readFile(new URL('../web/dist/index.html', import.meta.url));

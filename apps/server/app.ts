@@ -27,6 +27,7 @@ import { readFile } from 'node:fs/promises';
 import type { ServerOptions as HttpsOptions } from 'node:https';
 import { registerAccessRoutes, type AccessRoutesOptions } from './modules/access/routes.ts';
 import { AuthFailure } from './modules/access/repository.ts';
+import { authorizationCheckFailure, reportAuthorizationCheckFailure } from './http/db-failure.ts';
 import { registerProjectRoutes } from './modules/projects/routes.ts';
 import { registerDocumentRoutes } from './modules/documents/routes.ts';
 import { registerMethodologyRoutes } from './modules/methodologies/routes.ts';
@@ -144,9 +145,10 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   }));
   app.setErrorHandler((error, request, reply) => {
     const declared = typeof error === 'object' && error !== null && 'statusCode' in error ? Number(error.statusCode) : 0;
-    const status = declared >= 400 && declared < 500 ? declared : 503;
+    const status = declared >= 400 && declared < 500 ? declared : 503, unchecked = authorizationCheckFailure(error);
+    if (unchecked) reportAuthorizationCheckFailure(request.id, unchecked);
     return reply.code(status).send({
-      code: error instanceof AuthFailure ? error.message : status === 413 ? 'PAYLOAD_TOO_LARGE' : status >= 500 ? 'STORAGE_FAILED' : 'INPUT_INVALID',
+      code: error instanceof AuthFailure ? error.message : unchecked ? 'AUTHORIZATION_CHECK_FAILED' : status === 413 ? 'PAYLOAD_TOO_LARGE' : status >= 500 ? 'STORAGE_FAILED' : 'INPUT_INVALID',
       message: '요청을 처리하지 못했습니다', requestId: request.id, targetId: null,
       retryDisposition: status >= 500 ? 'reconcile-first' : 'not-retryable', details: {},
     });
