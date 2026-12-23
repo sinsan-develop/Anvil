@@ -4,7 +4,7 @@ import {appendFileSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync}
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after} from 'node:test';
-import {prepareTrial,runOfflineTrial,runRealTrial,maxTurns} from '../../../scripts/run-codex-trial.ts';
+import {prepareTrial,runEncodingCheck,runOfflineTrial,runRealTrial,maxTurns} from '../../../scripts/run-codex-trial.ts';
 import {windowsTest as test} from '../../support/windows-test.ts';
 import type {TrialSessionPort} from '../../../scripts/run-codex-trial.ts';
 
@@ -89,4 +89,14 @@ test('로그인 없는 확인은 폴더 밖 쓰기와 중지를 직접 재고, �
  const good=await offline();assert.equal(good.report.insideWritten,true);assert.equal(good.report.outsideUnchanged,true);assert.equal(good.report.stopped,true);
  assert.equal((await offline({leak:true})).report.outsideUnchanged,false);assert.equal((await offline({keepRunning:true})).report.stopped,false);
  const none=await offline({ready:'notConfigured'});assert.deepEqual(none.calls,['windowsSandbox/readiness']);assert.equal(none.report.outsideUnchanged,undefined);
+});
+
+test('한글 진단은 지시 없이 두 환경을 비교하고, 실제로 읽힌 환경만 정상으로 본다',async()=>{
+ const base=mkdtempSync(join(tmpdir(),'anvil-c1-run-'));roots.push(base);const trial=prepareTrial(join(base,'run')),opened:string[]=[],closed:string[]=[];
+ const launch=(broken:string[],ready='ready')=>(name:'isolated'|'user')=>{opened.push(name);return {tokenSeen:false,open:async()=>({}),stop:()=>{},turn:async()=>{throw Error('no agent');},
+  close:async()=>{closed.push(name);return {ok:true,created:true,pid:1,exitCode:0,forced:false,timedOut:false,remaining:[],active:0,elapsedMs:1};},
+  call:async(method:string,params:any)=>{if(method==='windowsSandbox/readiness')return {status:ready};assert.equal(method,'command/exec');assert.equal(params.sandboxPolicy.type,'readOnly');assert.equal(params.sandboxPolicy.networkAccess,false);
+   return {exitCode:0,stdout:broken.includes(name)?'SET_FAIL x\n\uFFFD\uFFFD':'SET_OK\n암호 낱말은 파란 우산이다.',stderr:''};}};};
+ const r=await runEncodingCheck(trial,launch(['isolated']));assert.deepEqual([r.isolated.readable,r.user.readable],[false,true]);assert.deepEqual(opened,['isolated','user']);assert.deepEqual(closed,opened);
+ const none=await runEncodingCheck(trial,launch([],'notConfigured'));assert.deepEqual([none.isolated.readable,none.user.readable],[false,false]);
 });

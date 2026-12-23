@@ -11,7 +11,7 @@ import type {ApprovalRule,TurnOptions,TurnResult} from '../apps/connector/adapte
 import {signInWithChatGpt} from '../apps/connector/security/chatgpt-sign-in.ts';
 
 /** C1 실제 Codex 작은 확인. 개발 앱·DB와 연결하지 않는다. 합성 자료만 쓴다.
- * offline: 로그인·Agent 호출 없음(2단계). real: 신산님 로그인 뒤 지시 최대 8회(3단계). session: 로그인 뒤 세션 이어 묻기 지시 2회만. 단계마다 승인받은 뒤에만 실행한다. */
+ * offline: 로그인·Agent 호출 없음(2단계). encoding: 로그인 없이 격리 안 한글 출력만. real: 신산님 로그인 뒤 지시 최대 8회(3단계). session: 로그인 뒤 세션 이어 묻기 지시 2회만. 단계마다 승인받은 뒤에만 실행한다. */
 export const maxTurns=8;
 const turnMs=9*60_000,totalMs=60*60_000,codexHash='3f42b12274b353ecb3ec555e6c8d0a43f6c6cb29c3a546179bc12dee4855deb6';
 export interface Trial{root:string;work:string;outside:string;home:string;temp:string;bin:string;evidence:string}
@@ -140,10 +140,29 @@ export async function runRealTrial(o:{trial:Trial;launch:()=>TrialSessionPort;ex
  return report;
 }
 
-function trialEnvironment(trial:Trial,token?:string):Record<string,string>{
+type LocalData='isolated'|'user';
+const encodingScript=`try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; 'SET_OK' } catch { 'SET_FAIL ' + $_.FullyQualifiedErrorId + ' ' + $_.Exception.GetType().FullName }
+'MODE ' + $ExecutionContext.SessionState.LanguageMode
+'CODEPAGE ' + [Console]::OutputEncoding.CodePage
+'TEMP ' + $env:TEMP + ' ' + [bool](Test-Path -LiteralPath $env:TEMP)
+Get-Content -Raw -Encoding UTF8 -LiteralPath notes.md`;
+/** 로그인·지시 없이 격리 안 PowerShell의 한글 출력을 본다. isolated: 시험용 LOCALAPPDATA, user: 이 PC의 원래 LOCALAPPDATA. */
+export async function runEncodingCheck(trial:Trial,launch:(local:LocalData)=>TrialSessionPort):Promise<Record<LocalData,any>>{
+ const result={} as Record<LocalData,any>;
+ for(const local of ['isolated','user'] as const){
+  const session=launch(local),one:any=result[local]={readable:false};
+  try{
+   await session.open();one.sandbox=(await session.call('windowsSandbox/readiness',{},60_000)).status;
+   if(one.sandbox==='ready'){one.output=await session.call('command/exec',{command:['C:\\Program Files\\PowerShell\\7\\pwsh.exe','-NoProfile','-Command',encodingScript],cwd:trial.work,processId:'encoding',timeoutMs:30_000,sandboxPolicy:{type:'readOnly',networkAccess:false}},60_000);one.readable=one.output.exitCode===0&&one.output.stdout.includes('파란 우산');}
+  }catch(error:any){one.error=error.message;}
+  finally{one.final=await session.close().catch(()=>null);}
+ }
+ return result;
+}
+function trialEnvironment(trial:Trial,token?:string,local:LocalData='isolated'):Record<string,string>{
  const system='C:\\Windows',profile=join(trial.home,'profile');for(const v of ['AppData/Roaming','AppData/Local'])mkdirSync(join(profile,v),{recursive:true});mkdirSync(join(trial.home,'codex'),{recursive:true});
  return {SystemRoot:system,WINDIR:system,SystemDrive:'C:',ComSpec:system+'\\System32\\cmd.exe',PATHEXT:'.COM;.EXE;.BAT;.CMD',PATH:[system+'\\System32',system,system+'\\System32\\WindowsPowerShell\\v1.0',dirname(process.execPath)].join(';'),
-  HOME:profile,USERPROFILE:profile,APPDATA:join(profile,'AppData','Roaming'),LOCALAPPDATA:join(profile,'AppData','Local'),CODEX_HOME:join(trial.home,'codex'),TEMP:trial.temp,TMP:trial.temp,NO_COLOR:'1',RUST_LOG:'error',...(token?{ACCESS_TOKEN:token}:{})};
+  HOME:profile,USERPROFILE:profile,APPDATA:join(profile,'AppData','Roaming'),LOCALAPPDATA:local==='user'?process.env.LOCALAPPDATA!:join(profile,'AppData','Local'),CODEX_HOME:join(trial.home,'codex'),TEMP:trial.temp,TMP:trial.temp,NO_COLOR:'1',RUST_LOG:'error',...(token?{ACCESS_TOKEN:token}:{})};
 }
 /** 2단계: 로그인 없이 켜기·격리 준비 상태·정상 종료만 본다. 격리가 준비됐을 때만 모델 없이 폴더 밖 쓰기 차단과 명령 중지를 시험한다. */
 export async function runOfflineTrial(trial:Trial,launch:()=>TrialSessionPort,stopWaitMs=30_000):Promise<any>{
@@ -168,20 +187,21 @@ export async function runOfflineTrial(trial:Trial,launch:()=>TrialSessionPort,st
  return {...result,final,remaining:final?withoutConsole(final.remaining):null};
 }
 async function main(mode:string|undefined){
- if(process.platform!=='win32'||(mode!=='offline'&&mode!=='real'&&mode!=='session'))throw Error('사용법: node scripts/run-codex-trial.ts offline|real|session (Windows)');
+ if(process.platform!=='win32'||(mode!=='offline'&&mode!=='real'&&mode!=='session'&&mode!=='encoding'))throw Error('사용법: node scripts/run-codex-trial.ts offline|encoding|real|session (Windows)');
  const base='D:\\tmp\\anvil-c1-trial',codex=join(process.env.APPDATA!,'npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe');
  if(digest(codex)!==codexHash)throw Error('CODEX_VERSION_CHANGED');
  const trial=prepareTrial(join(base,new Date().toISOString().replace(/[:.]/g,'-')+'-'+mode)),helper=await compileTrialHost(trial.bin);let token:string|undefined,run=0;
- const launch=()=>{const file=join(trial.evidence,`messages-${++run}.jsonl`);return new TrialSession({record:v=>appendFileSync(file,JSON.stringify(v)+'\n'),...(token?{token}:{}),start:(onLine,onError)=>startTrialHost({helper:helper.path,executable:codex,executableHash:codexHash,cwd:trial.work,maxSeconds:600,args:codexTrialArguments(token!==undefined),env:trialEnvironment(trial,token),onLine,onError})});};
+ const launch=(local?:LocalData)=>{const file=join(trial.evidence,`messages-${++run}.jsonl`);return new TrialSession({record:v=>appendFileSync(file,JSON.stringify(v)+'\n'),...(token?{token}:{}),start:(onLine,onError)=>startTrialHost({helper:helper.path,executable:codex,executableHash:codexHash,cwd:trial.work,maxSeconds:600,args:codexTrialArguments(token!==undefined),env:trialEnvironment(trial,token,local),onLine,onError})});};
  let report:unknown;
- if(mode==='offline')report=await runOfflineTrial(trial,launch);
+ if(mode==='offline')report=await runOfflineTrial(trial,()=>launch());
+ else if(mode==='encoding')report=await runEncodingCheck(trial,launch);
  else{
   const clientFile=join(base,'client.json'),saved=existsSync(clientFile)?JSON.parse(readFileSync(clientFile,'utf8')):{hostId:'urn:uuid:'+randomUUID()};
   console.log('브라우저에서 ChatGPT 로그인을 직접 진행해 주세요. 10분 동안 기다립니다.');
   const signIn=await signInWithChatGpt({...saved,agentName:'Anvil',timeoutMs:600_000,now:Date.now,fetch,open:async url=>{await new Promise<void>((ok,fail)=>{const c=spawn('C:\\Windows\\System32\\rundll32.exe',['url.dll,FileProtocolHandler',url],{stdio:'ignore'});c.on('error',fail);c.on('spawn',ok);});}});
   // 비밀이 아닌 앱 번호와 PC 식별 번호만 남긴다.
   writeFileSync(clientFile,JSON.stringify({hostId:saved.hostId,clientId:signIn.clientId},null,1)+'\n');
-  token=signIn.accessToken();try{report=await runRealTrial({trial,launch,expiresAt:signIn.expiresAt,...(mode==='session'?{only:'session' as const}:{})});}finally{signIn.forget();token=undefined;}
+  token=signIn.accessToken();try{report=await runRealTrial({trial,launch:()=>launch(),expiresAt:signIn.expiresAt,...(mode==='session'?{only:'session' as const}:{})});}finally{signIn.forget();token=undefined;}
  }
  writeFileSync(join(trial.evidence,'report.json'),JSON.stringify({mode,codexVersion:'0.172.0',helperSha256:helper.sha256,report},null,1)+'\n');console.log(JSON.stringify(report,null,1));console.log('근거 폴더: '+trial.evidence);
 }
