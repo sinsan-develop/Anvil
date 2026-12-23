@@ -1,3 +1,4 @@
+import {throughWriterFunctions} from './writer-function-model.ts';
 import {readNativeReturnAuthority} from '../../../contracts/runtime/native-preparation-ownership-return-v1.ts';
 import {NativePreparationClient,type NativeOwnedChannel} from '../../../apps/connector/runtime/native-preparation-client.ts';
 import type {NativeLocalJournal,NativeLocalRecord} from '../../../apps/connector/runtime/native-preparation-local-attempt.ts';
@@ -22,7 +23,7 @@ function routeFixture(hostRegistration=false){const pid=id(1),uid=id(2),cid=id(3
  return {app,model,headers,pid,command,queries,config,ports,actor,db,origin,repository,registration,deny:()=>{denied=true;},member:()=>{owner=false;}};
 }
 async function persistenceFixture(requireApproval=false,hostRegistration=false){const base=routeFixture(hostRegistration);await base.app.close();let data={events:[] as any[],heads:[] as any[],commands:[] as any[],receipts:[] as any[],audits:[] as any[],native:[] as any[],nativeEvents:[] as any[]},failEvent=0,commitUnknown=false,failHead=false,revokeAfterWrite=false,registrationActive=true,clockOffset=0,advanceOnWrite=0,consumptionMode='NORMAL';let approvalState:any=null;let hostBefore:any=null;const calls:string[]=[];const epoch=Date.parse('2030-01-01T00:00:00.000Z'),started=performance.now(),clockDate=()=>new Date(epoch+performance.now()-started+clockOffset);let transactionAt=clockDate();const date=()=>new Date(transactionAt),json=(v:any)=>v===null?null:JSON.parse(v);
- const db={async query(sql:string,args:any[]=[]):Promise<any>{calls.push(sql);
+ const db={async query(sql:string,args:any[]=[]):Promise<any>{calls.push(sql);const through=await throughWriterFunctions(sql,args,(s,a)=>db.query(s,a));if(through)return through;
   if(sql==='BEGIN'){hostBefore=structuredClone(data);return{rows:[]};}if(sql==='ROLLBACK'){if(hostBefore)data=hostBefore;hostBefore=null;return{rows:[]};}if(sql==='COMMIT'){hostBefore=null;if(commitUnknown){commitUnknown=false;throw Error('COMMIT_UNKNOWN');}return{rows:[]};}if(sql==='SELECT id FROM anvil.projects WHERE id=$1 FOR UPDATE')return{rows:[{id:base.pid}]};
   if(sql.startsWith('SELECT s.*,u.status AS user_status'))return{rows:[{id:base.actor.authSession.id,user_id:base.actor.actorId,client_id:base.actor.clientId,user_status:'ACTIVE',server_owner:false,current_generation:1,credential_generation:1,revoked_at:null,user_revoked_at:null,client_revoked_at:null,idle_expires_at:new Date(base.actor.authSession.idleExpiresAt),absolute_expires_at:new Date(base.actor.authSession.absoluteExpiresAt),reauth_until:base.actor.reauthUntil}]};
   if(sql.startsWith('SELECT r.*,h.public_key_spki'))return{rows:[structuredClone(base.registration)]};if(sql==='SELECT anvil.connector_basis_current($1,false) ok')return{rows:[{ok:registrationActive}]};

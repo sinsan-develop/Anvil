@@ -20,6 +20,7 @@ import {ApiClient,ApiError} from '../../api/client.ts';
 import {documentControl,type DocumentSession} from '../design-trace/editor-api.ts';
 import {candidateAccess,capabilityNames,listCandidates,newCandidate,prepareCandidate,readCandidate,sendCandidate,type CandidateBuffer,type CandidateHit,type CandidateKind,type CandidateView,type Ref} from './api.ts';
 import {TrustPanel} from './TrustPanel.tsx';
+import {WriterControlPanel} from './WriterControlPanel.tsx';
 import {LimitPolicyPanel} from './LimitPolicyPanel.tsx';
 import {CandidateDocumentationEditor,CandidateDocumentationFact} from './CandidateDocumentation.tsx';
 import {CandidateActionPolicy} from './CandidateActionPolicy.tsx';
@@ -98,6 +99,7 @@ export function ConnectionsPage({sources,onTransferTargetSelect,onDefinitionRepo
    </>},
    {id:'boundary',label:'실행 경계',content:<>
   <NativeBoundaryPreparationPanel client={client} projectId={projectId} session={session} buffer={nativeBuffer??null} onChange={onNativeChange??(()=>false)} onApprovalRequest={onNativeApproval??(()=>false)} approvalRequestId={nativeApprovalId??null} onAuthenticationLost={onAuthenticationLost}/>
+  <WriterControlPanel client={client} projectId={projectId} session={session} onAuthenticationLost={onAuthenticationLost}/>
   <WriterAuthorityCurrentPanel client={client} projectId={projectId} session={session} onAuthenticationLost={onAuthenticationLost}/>
    </>},
    {id:'trust',label:'신뢰',content:<>

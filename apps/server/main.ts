@@ -18,7 +18,7 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
 
   async function boot() {
     const config = readConfig(env);
-    await checkExecutionParts(env);
+    const parts = await checkExecutionParts(env);
     const [key, cert] = await Promise.all([readFile(config.tlsKey), readFile(config.tlsCert)]);
     const dbConfig = validateDevelopmentDbConfig(JSON.parse(await readFile(config.dbConfig, 'utf8')), 'app');
     await readFile(new URL('../web/dist/index.html', import.meta.url));
@@ -30,7 +30,10 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
       pool.on('error', () => console.error('ANVIL_DATABASE_CONNECTION_UNAVAILABLE'));
       access = { repository: new AccessRepository(pool, auth), origin: auth.origin, artifactRoot: env.ANVIL_ARTIFACT_ROOT, exportRoot: env.ANVIL_EXPORT_ROOT };
     }
-    app = buildApp({ https: { key, cert } }, new URL('../web/dist/', import.meta.url), access);
+    if (parts !== 'OFF' && !access) throw Error('EXECUTION_PARTS_NEED_LOGIN');
+    // 꺼져 있으면 실행 부품 코드를 불러오지도 않는다.
+    const writer = parts === 'OFF' ? undefined : { enabled: true as const, connector: new (await import('./modules/executions/writer-authority-source.ts')).WriterConnectorService(access!.repository, parts.runtime) };
+    app = buildApp({ https: { key, cert } }, new URL('../web/dist/', import.meta.url), access, undefined, undefined, writer);
     app.addHook('onClose', async () => { await pool?.end(); });
     poolOwnedByApp = true;
     await app.listen({ host: config.host, port: config.port });

@@ -41,6 +41,13 @@ internal static partial class ProtectedStore {
     using(var signer=new ECDsaCng(key)){byte[] signature=signer.SignHash(Digest(Canonical(payload)));if(signature.Length!=64)throw new Exception();return new {signature=B64(signature)};}
    }}finally{Array.Clear(secret,0,secret.Length);}
   }
+  if(op=="SIGN_WRITER") {
+   // 쓰기 경계 요청 조회와 관측 보고만 서명한다. 임의의 글은 서명하지 않는다.
+   Exact(r,"operation,keyId,document");string id=Id(r,"keyId");object raw;r.TryGetValue("document",out raw);var document=raw as Dictionary<string,object>;byte[] secret=Load(id,"key");
+   try{using(var key=CngKey.Import(secret,CngKeyBlobFormat.EccPrivateBlob))using(var signer=new ECDsaCng(key)){
+    byte[] signature=signer.SignHash(Digest(Utf8.GetBytes(WriterDomain(document,Hash(Spki(key)))+"\0"+Tree(document))));if(signature.Length!=64)throw new Exception();return new {signature=B64(signature)};
+   }}finally{Array.Clear(secret,0,secret.Length);}
+  }
   if(op=="VERIFY_PROOF") {
    Exact(r,"operation,publicKeySpki,signature,payload");byte[] spki=Unbase(Text(r,"publicKeySpki"),91),signature=Unbase(Text(r,"signature"),64);var payload=Payload(r);
    if(!spki.Take(SpkiPrefix.Length).SequenceEqual(SpkiPrefix)||Hash(spki)!=Text(payload,"publicKeyFingerprint"))return new {valid=false};
@@ -63,6 +70,25 @@ internal static partial class ProtectedStore {
   if(!(p["protocolVersion"] is int)||(int)p["protocolVersion"]!=1)throw new Exception();Id(p,"installationId");Id(p,"registrationId");RequireHash(Text(p,"scopeDigest"));RequireHash(Text(p,"publicKeyFingerprint"));Unbase(Text(p,"serverNonce"),32);Unbase(Text(p,"clientNonce"),32);
   string expires=Text(p,"expiresAt");DateTime parsed;if(!DateTime.TryParseExact(expires,"yyyy-MM-dd'T'HH:mm:ss.fff'Z'",CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out parsed))throw new Exception();return p;
  }
+ static string WriterDomain(Dictionary<string,object> d,string fingerprint) {
+  if(d==null||!(d["schemaVersion"] is int)||(int)d["schemaVersion"]!=1)throw new Exception();string purpose=Text(d,"purpose");Id(d,"installationId");Id(d,"projectId");Ref(d,"registrationRef",false);
+  double ms=(Time(d,"expiresAt")-Time(d,purpose=="WRITER_REQUEST_READ"?"issuedAt":"observedAt")).TotalMilliseconds;if(ms<=0)throw new Exception();
+  if(purpose=="WRITER_REQUEST_READ") {
+   Exact(d,"schemaVersion,purpose,installationId,projectId,registrationRef,nonce,issuedAt,expiresAt");Unbase(Text(d,"nonce"),32);if(ms>60000)throw new Exception();return "ANVIL_WRITER_REQUEST_READ_V1";
+  }
+  Exact(d,"schemaVersion,phase,purpose,installationId,projectId,authorityEpoch,leaseId,executionId,executionGeneration,expectedHeadRef,registrationRef,observerRef,requestRef,nonceDigest,scopeHash,factsHash,observedAt,expiresAt");
+  bool bootstrap=purpose=="WRITER_BOUNDARY"||purpose=="SOURCE_WRITE_BOUNDARY";if(Text(d,"phase")!=(bootstrap?"BOUNDARY_BOOTSTRAP":"LEASE_CURRENT")||ms>120000)throw new Exception();
+  Positive(d["authorityEpoch"]);Ref(d,"expectedHeadRef",true);Ref(d,"observerRef",false);Ref(d,"requestRef",false);foreach(string k in new[]{"nonceDigest","scopeHash","factsHash"})RequireHash(Text(d,k));
+  if(bootstrap){if(d["leaseId"]!=null||d["executionId"]!=null||d["executionGeneration"]!=null)throw new Exception();}else{Id(d,"leaseId");Id(d,"executionId");Positive(d["executionGeneration"]);}
+  // 이 키의 지문으로 보고할 때만 서명한다.
+  if(Text((Dictionary<string,object>)d["observerRef"],"contentHash")!=fingerprint)throw new Exception();
+  switch(purpose){case "WRITER_BOUNDARY":return "ANVIL_WRITER_BOUNDARY_BOOTSTRAP_OBSERVATION_V1";case "SOURCE_WRITE_BOUNDARY":return "ANVIL_SOURCE_WRITE_BOUNDARY_BOOTSTRAP_OBSERVATION_V1";case "WRITER_AUTHORITY":return "ANVIL_WRITER_AUTHORITY_OBSERVATION_V1";case "SOURCE_WRITE_FENCE":return "ANVIL_SOURCE_WRITE_FENCE_OBSERVATION_V1";default:throw new Exception();}
+ }
+ static void Positive(object v){if(!(v is int)||(int)v<1)throw new Exception();}
+ static void Ref(Dictionary<string,object> d,string key,bool optional){object raw;if(!d.TryGetValue(key,out raw)||raw==null&&!optional)throw new Exception();if(raw==null)return;var v=raw as Dictionary<string,object>;Exact(v,"id,version,contentHash");Id(v,"id");Positive(v["version"]);RequireHash(Text(v,"contentHash"));}
+ static DateTime Time(Dictionary<string,object> d,string key){return DateTime.ParseExact(Text(d,key),"yyyy-MM-dd'T'HH:mm:ss.fff'Z'",CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal);}
+ // 위에서 확인한 값(ASCII 문자열·정수·null·참조)만 온다.
+ static string Tree(object v){var d=v as Dictionary<string,object>;return d==null?Json.Serialize(v):"{"+String.Join(",",d.Keys.OrderBy(x=>x,StringComparer.Ordinal).Select(k=>Json.Serialize(k)+":"+Tree(d[k])))+"}";}
  static byte[] Canonical(Dictionary<string,object> p) {
   // 허용 필드는 ASCII UUID/hash/base64url/ISO 시각뿐이므로 양쪽 JSON escaping이 동일하다.
   return Utf8.GetBytes("{"+String.Join(",",p.Keys.OrderBy(x=>x,StringComparer.Ordinal).Select(k=>Json.Serialize(k)+":"+Json.Serialize(p[k])))+"}");

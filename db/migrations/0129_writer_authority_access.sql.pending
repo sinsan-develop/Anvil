@@ -1,0 +1,218 @@
+-- 쓰기 권한 기록 두 표를 함수로만 연다. 앱 역할에는 표 권한을 주지 않고 아래 함수 네 개의 실행 권한만 준다.
+-- 함께 만료 규칙을 고친다: 예약이 없는 만료 상태의 경계 재확인, 활성 연장, 활성 기한 최대 10분.
+-- 한계: PC 서명은 서버가 확인한다. 여기서는 형식과 요청의 짝만 확인하므로 서버가 침해되면 거짓 관측을 막지 못한다.
+-- 원문 해시나 바꿀 문장의 수가 다르면 아무것도 바꾸지 않고 멈춘다.
+DO $fix$
+DECLARE edit record;body text;definition text;changed text;target text;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'WRITER_ACCESS_MIGRATOR_REQUIRED';END IF;
+ IF (SELECT pg_catalog.md5(pg_catalog.pg_get_constraintdef(oid)) FROM pg_catalog.pg_constraint WHERE conrelid='anvil.project_writer_authority_events'::pg_catalog.regclass AND conname='project_writer_authority_events_kind_check') IS DISTINCT FROM '8dc915033c6fb216f3b5fa8167e95199'
+  THEN RAISE EXCEPTION 'WRITER_ACCESS_SOURCE_CHANGED: kind';END IF;
+ FOR edit IN SELECT * FROM (VALUES
+  (1,'writer_authority_report_valid(jsonb)','8ccf94dcd1e8fa29104dce31018eaed5',1,'AND r->''expectedHeadRef''=''null''::jsonb,false)',
+   'AND(r->''expectedHeadRef''=''null''::jsonb OR anvil.writer_authority_ref(r->''expectedHeadRef'')),false)'),
+  (2,'writer_authority_event_guard()','ed65d16e2b3679d3d49626410b04d784',1,'OR NEW.payload_json->''expectedHeadRef''<>''null''::jsonb OR NEW.payload_json->>''purpose'' NOT IN(''WRITER_BOUNDARY''',
+   'OR(NEW.payload_json->''expectedHeadRef''<>''null''::jsonb AND NOT anvil.writer_authority_ref(NEW.payload_json->''expectedHeadRef'')) OR NEW.payload_json->>''purpose'' NOT IN(''WRITER_BOUNDARY'''),
+  (3,'writer_authority_event_guard()','ed65d16e2b3679d3d49626410b04d784',1,'NOT IN(''ACTIVATE'',''RECLAIM'')',
+   'NOT IN(''ACTIVATE'',''EXTEND'',''RECLAIM'')'),
+  (4,'writer_authority_event_guard()','ed65d16e2b3679d3d49626410b04d784',1,'''RESERVED'',''ACTIVATED'',''REVOKE_REQUESTED''',
+   '''RESERVED'',''ACTIVATED'',''EXTENDED'',''REVOKE_REQUESTED'''),
+  (5,'writer_authority_event_guard()','ed65d16e2b3679d3d49626410b04d784',1,'AND(h.project_id IS NOT NULL OR EXISTS(SELECT 1 FROM anvil.project_writer_authority_events x WHERE x.project_id=NEW.project_id AND x.kind NOT IN(''BOUNDARY_OBSERVATION_REQUESTED'',''BOUNDARY_OBSERVATION_ACCEPTED'')))',
+   'AND(h.project_id IS NOT NULL AND NOT (h.expires_at<=NEW.at AND(h.phase IN(''EMPTY_AT'',''RECLAIMED_AT'') OR h.phase=''UNKNOWN'' AND h.lease_id IS NULL)) OR h.project_id IS NULL AND EXISTS(SELECT 1 FROM anvil.project_writer_authority_events x WHERE x.project_id=NEW.project_id AND x.kind NOT IN(''BOUNDARY_OBSERVATION_REQUESTED'',''BOUNDARY_OBSERVATION_ACCEPTED'')))'),
+  (6,'writer_authority_event_guard()','ed65d16e2b3679d3d49626410b04d784',1,'(NEW.payload_json->>''stage''=''RECLAIM'' AND h.phase',
+   '(NEW.payload_json->>''stage''=''EXTEND'' AND(h.phase IS DISTINCT FROM ''ACTIVE'' OR h.expires_at<=NEW.at)) OR (NEW.payload_json->>''stage''=''RECLAIM'' AND h.phase'),
+  (7,'writer_authority_event_guard()','ed65d16e2b3679d3d49626410b04d784',1,'NEW.kind IN(''BOUNDARY_ESTABLISHED'',''ACTIVATED'',''RECLAIM_CONFIRMED'')',
+   'NEW.kind IN(''BOUNDARY_ESTABLISHED'',''ACTIVATED'',''EXTENDED'',''RECLAIM_CONFIRMED'')'),
+  (8,'writer_authority_event_guard()','ed65d16e2b3679d3d49626410b04d784',1,'OR NEW.expires_at>LEAST(a.expires_at,z.expires_at) THEN',
+   'OR NEW.expires_at>(CASE WHEN NEW.kind IN(''ACTIVATED'',''EXTENDED'') THEN NEW.at+interval ''10 minutes'' ELSE LEAST(a.expires_at,z.expires_at) END) THEN'),
+  (9,'writer_authority_event_guard()','ed65d16e2b3679d3d49626410b04d784',1,'IF h.project_id IS NOT NULL OR NEW.lease_id IS NOT NULL OR a.kind',
+   'IF(h.project_id IS NOT NULL AND NOT (h.expires_at<=NEW.at AND(h.phase IN(''EMPTY_AT'',''RECLAIMED_AT'') OR h.phase=''UNKNOWN'' AND h.lease_id IS NULL))) OR NEW.lease_id IS NOT NULL OR a.kind'),
+  (10,'writer_authority_event_guard()','ed65d16e2b3679d3d49626410b04d784',1,'OR (NEW.kind=''RECLAIM_CONFIRMED'' AND',
+   'OR (NEW.kind=''EXTENDED'' AND(h.phase IS DISTINCT FROM ''ACTIVE'' OR h.expires_at<=NEW.at)) OR (NEW.kind=''RECLAIM_CONFIRMED'' AND'),
+  (11,'writer_authority_event_guard()','ed65d16e2b3679d3d49626410b04d784',1,'WHEN ''ACTIVATED'' THEN ''ACTIVATE'' ELSE',
+   'WHEN ''ACTIVATED'' THEN ''ACTIVATE'' WHEN ''EXTENDED'' THEN ''EXTEND'' ELSE'),
+  (12,'writer_authority_head_guard()','ae702e07a51a4b07fc8701d9503f91a0',1,'WHEN ''ACTIVATED'' THEN ''ACTIVE''',
+   'WHEN ''ACTIVATED'' THEN ''ACTIVE'' WHEN ''EXTENDED'' THEN ''ACTIVE'''),
+  (13,'writer_authority_final()','9d9a179b9b8b490fc76c983b52f36c47',2,'''BOUNDARY_ESTABLISHED'',''RESERVED'',''ACTIVATED'',''REVOKE_REQUESTED'',''RECLAIM_CONFIRMED'',''EXPIRED'',''UNKNOWN''',
+   '''BOUNDARY_ESTABLISHED'',''RESERVED'',''ACTIVATED'',''EXTENDED'',''REVOKE_REQUESTED'',''RECLAIM_CONFIRMED'',''EXPIRED'',''UNKNOWN'''),
+  (14,'native_preparation_authority_complete(uuid,uuid)','9b5d400e1879abc9979109c9b68935ce',1,'''BOUNDARY_ESTABLISHED'',''RESERVED'',''ACTIVATED'',''REVOKE_REQUESTED'',''RECLAIM_CONFIRMED'',''EXPIRED'',''UNKNOWN''',
+   '''BOUNDARY_ESTABLISHED'',''RESERVED'',''ACTIVATED'',''EXTENDED'',''REVOKE_REQUESTED'',''RECLAIM_CONFIRMED'',''EXPIRED'',''UNKNOWN''')
+ ) v(ord,fn,original_md5,hits,old_text,new_text) ORDER BY ord LOOP
+  IF target IS DISTINCT FROM edit.fn THEN
+   IF target IS NOT NULL THEN EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);END IF;
+   target=edit.fn;
+   SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid=('anvil.'||target)::pg_catalog.regprocedure;
+   IF pg_catalog.md5(body)<>edit.original_md5 OR pg_catalog.strpos(definition,'AS $function$'||body)=0 THEN RAISE EXCEPTION 'WRITER_ACCESS_SOURCE_CHANGED: %',target;END IF;
+   changed=body;
+  END IF;
+  IF pg_catalog.length(changed)-pg_catalog.length(pg_catalog.replace(changed,edit.old_text,''))<>edit.hits*pg_catalog.length(edit.old_text) THEN RAISE EXCEPTION 'WRITER_ACCESS_SOURCE_CHANGED: % %',target,edit.ord;END IF;
+  changed=pg_catalog.replace(changed,edit.old_text,edit.new_text);
+ END LOOP;
+ EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);
+END;$fix$;
+ALTER TABLE anvil.project_writer_authority_events DROP CONSTRAINT project_writer_authority_events_kind_check;
+ALTER TABLE anvil.project_writer_authority_events ADD CONSTRAINT project_writer_authority_events_kind_check CHECK(kind IN('BOUNDARY_OBSERVATION_REQUESTED','BOUNDARY_OBSERVATION_ACCEPTED','BOUNDARY_ESTABLISHED','RESERVED','NATIVE_CREATE_REQUESTED','OS_OBSERVATION_ACCEPTED','SOURCE_FENCE_OBSERVATION_ACCEPTED','ACTIVATED','EXTENDED','REVOKE_REQUESTED','RECLAIM_CONFIRMED','EXPIRED','UNKNOWN'));
+
+-- 기존 false 정책은 그대로 두고 표 소유자에게만 연다. 기록은 읽기·추가, 현재 상태는 읽기·추가·수정이다.
+CREATE POLICY writer_authority_owner_read ON anvil.project_writer_authority_events FOR SELECT TO anvil_v3_migrator USING(true);
+CREATE POLICY writer_authority_owner_insert ON anvil.project_writer_authority_events FOR INSERT TO anvil_v3_migrator WITH CHECK(true);
+CREATE POLICY writer_authority_owner_read ON anvil.project_writer_authority_heads FOR SELECT TO anvil_v3_migrator USING(true);
+CREATE POLICY writer_authority_owner_insert ON anvil.project_writer_authority_heads FOR INSERT TO anvil_v3_migrator WITH CHECK(true);
+CREATE POLICY writer_authority_owner_update ON anvil.project_writer_authority_heads FOR UPDATE TO anvil_v3_migrator USING(true) WITH CHECK(true);
+-- 준비 기록의 행 검사는 기록을 잠그고(FOR UPDATE) 읽는다. 잠그기에는 수정 정책이 필요하므로 잠금만 열고 실제 수정은 WITH CHECK(false)와 추가 전용 검사로 계속 막는다.
+CREATE POLICY native_authority_owner_lock ON anvil.native_preparation_authorities FOR UPDATE TO anvil_v3_migrator USING(true) WITH CHECK(false);
+
+-- 등록 유효 확인은 표 10개를 잇는다. 결합 순서를 찾는 데만 수백 ms가 걸려 저장 한 번이 수 초가 된다.
+-- 적힌 순서(등록 번호 → 기본 키)가 이미 알맞으므로 순서 탐색만 끈다. 본문과 결과는 바뀌지 않는다.
+ALTER FUNCTION anvil.connector_basis_current(uuid,boolean) SET join_collapse_limit=1;
+
+-- 내부: 함수 소유자와 앱 접속이 맞는지 확인한다.
+CREATE FUNCTION anvil.writer_access_caller() RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN IF session_user<>'anvil_v3_app' OR current_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'WRITER_ACCESS_DENIED' USING ERRCODE='42501';END IF;END;$$;
+
+-- 내부: 로그인 세션, 프로젝트 소유자, 현재 작업 기기.
+CREATE FUNCTION anvil.writer_access_human(s uuid,a uuid,c uuid,p uuid) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+ PERFORM anvil.writer_access_caller();PERFORM anvil.fn01_active(s,a,c);
+ PERFORM 1 FROM anvil.projects x WHERE x.id=p AND x.archived_at IS NULL FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'WRITER_ACCESS_DENIED' USING ERRCODE='42501';END IF;
+ PERFORM 1 FROM anvil.project_members m JOIN anvil.project_control k ON k.project_id=m.project_id
+  WHERE m.project_id=p AND m.user_id=a AND m.participation='OWNER' AND m.revoked_at IS NULL AND k.actor_id=a AND k.client_id=c AND k.revoked_at IS NULL;
+ IF NOT FOUND THEN RAISE EXCEPTION 'WRITER_ACCESS_DENIED' USING ERRCODE='42501';END IF;
+END;$$;
+
+-- 내부: 등록된 PC가 지금 유효한지는 이 한 곳에서만 판단한다. 등록 기한 규칙을 바꿀 때 여기만 고친다.
+CREATE FUNCTION anvil.writer_access_registration(rid uuid) RETURNS uuid LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE pid uuid;
+BEGIN
+ PERFORM anvil.writer_access_caller();
+ SELECT project_id INTO pid FROM anvil.connector_registrations WHERE id=rid;
+ PERFORM 1 FROM anvil.projects x WHERE x.id=pid AND x.archived_at IS NULL FOR UPDATE;
+ PERFORM 1 FROM anvil.connector_registrations r JOIN anvil.connectors h ON h.project_id=r.project_id AND h.id=r.connector_id AND h.registration_id=r.id
+  WHERE r.id=rid AND r.state='ISSUED' AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp() AND h.status='TRUSTED' AND h.revoked_at IS NULL FOR SHARE OF r,h;
+ IF NOT FOUND OR NOT COALESCE(anvil.connector_basis_current(rid,false),false) THEN RAISE EXCEPTION 'WRITER_REGISTRATION_CONFLICT' USING ERRCODE='42501';END IF;
+ RETURN pid;
+END;$$;
+
+CREATE FUNCTION anvil.writer_access_state(p uuid) RETURNS jsonb LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE h anvil.project_writer_authority_heads;events jsonb;
+BEGIN
+ PERFORM anvil.writer_access_caller();
+ SELECT * INTO h FROM anvil.project_writer_authority_heads WHERE project_id=p FOR UPDATE;
+ SELECT COALESCE(jsonb_agg(jsonb_build_object('ref',jsonb_build_object('id',e.id,'version',e.version,'contentHash',e.content_hash),'snapshot',anvil.writer_authority_event_snapshot(e)) ORDER BY e.authority_epoch,e.sequence),'[]'::jsonb)
+  INTO events FROM anvil.project_writer_authority_events e WHERE e.project_id=p;
+ RETURN jsonb_build_object('head',CASE WHEN h.project_id IS NULL THEN NULL ELSE jsonb_build_object('ref',jsonb_build_object('id',h.id,'version',h.head_generation,'contentHash',h.content_hash),'snapshot',anvil.writer_authority_head_snapshot(h)) END,'events',events);
+END;$$;
+
+-- 내부: 사건을 순서대로 넣고, 상태를 바꾸는 사건 바로 뒤에 현재 상태를 바꾼다. 나머지 검사는 기존 트리거가 한다.
+CREATE FUNCTION anvil.writer_access_apply(p uuid,events jsonb,head jsonb) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE e jsonb;s jsonb;h jsonb;done boolean=false;
+BEGIN
+ PERFORM anvil.writer_access_caller();
+ IF jsonb_typeof(events) IS DISTINCT FROM 'array' OR jsonb_array_length(events) NOT BETWEEN 1 AND 3 THEN RAISE EXCEPTION 'WRITER_ACCESS_INVALID';END IF;
+ FOR e IN SELECT value FROM jsonb_array_elements(events) LOOP
+  s=e->'snapshot';IF s->>'projectId' IS DISTINCT FROM p::text THEN RAISE EXCEPTION 'WRITER_ACCESS_INVALID';END IF;
+  IF (s->>'at')::timestamptz>clock_timestamp() OR (s->>'at')::timestamptz<clock_timestamp()-interval '10 seconds' OR (s->>'expiresAt')::timestamptz<=clock_timestamp() THEN RAISE EXCEPTION 'WRITER_ACCESS_TIME_INVALID';END IF;
+  INSERT INTO anvil.project_writer_authority_events(project_id,id,version,authority_epoch,sequence,kind,previous_ref,content_hash,payload_json,at,expires_at,lease_id,execution_id,execution_generation,subject_json,registration_ref,host_fingerprint,source_scopes_json,scope_hash,command_ref,authorization_receipt_ref,audit_ref,request_ref,nonce_digest)
+  VALUES(p,(e->'ref'->>'id')::uuid,1,(s->>'authorityEpoch')::bigint,(s->>'sequence')::bigint,s->>'kind',s->'previousRef',e->'ref'->>'contentHash',s->'payload',(s->>'at')::timestamptz,(s->>'expiresAt')::timestamptz,(s->>'leaseId')::uuid,(s->>'executionId')::uuid,(s->>'executionGeneration')::bigint,s->'subject',s->'registrationRef',s->>'hostFingerprint',s->'sourceScopes',s->>'scopeHash',s->'commandRef',s->'authorizationReceiptRef',s->'auditRef',s->'requestRef',s->>'nonceDigest');
+  IF head IS NOT NULL AND head->'snapshot'->'currentEventRef'=e->'ref' THEN
+   h=head->'snapshot';done=true;
+   IF (h->>'headGeneration')::bigint=1 THEN
+    INSERT INTO anvil.project_writer_authority_heads(project_id,id,authority_epoch,head_generation,current_event_ref,phase,lease_id,execution_id,execution_generation,registration_ref,scope_hash,expires_at,content_hash)
+    VALUES(p,(head->'ref'->>'id')::uuid,(h->>'authorityEpoch')::bigint,1,h->'currentEventRef',h->>'phase',(h->>'leaseId')::uuid,(h->>'executionId')::uuid,(h->>'executionGeneration')::bigint,h->'registrationRef',h->>'scopeHash',(h->>'expiresAt')::timestamptz,head->'ref'->>'contentHash');
+   ELSE
+    UPDATE anvil.project_writer_authority_heads SET authority_epoch=(h->>'authorityEpoch')::bigint,head_generation=(h->>'headGeneration')::bigint,current_event_ref=h->'currentEventRef',phase=h->>'phase',lease_id=(h->>'leaseId')::uuid,execution_id=(h->>'executionId')::uuid,execution_generation=(h->>'executionGeneration')::bigint,registration_ref=h->'registrationRef',scope_hash=h->>'scopeHash',expires_at=(h->>'expiresAt')::timestamptz,content_hash=head->'ref'->>'contentHash'
+     WHERE project_id=p AND id=(head->'ref'->>'id')::uuid;
+    IF NOT FOUND THEN RAISE EXCEPTION 'WRITER_HEAD_CAS_INVALID';END IF;
+   END IF;
+  END IF;
+ END LOOP;
+ IF head IS NOT NULL AND NOT done THEN RAISE EXCEPTION 'WRITER_ACCESS_INVALID';END IF;
+ -- 거래 끝의 검사는 앱 역할로 돌아 표를 볼 수 없다. 여기서 소유자로 먼저 검사하고 원래 방식으로 되돌린다.
+ SET CONSTRAINTS anvil.writer_authority_events_complete,anvil.writer_authority_heads_complete IMMEDIATE;
+ SET CONSTRAINTS anvil.writer_authority_events_complete,anvil.writer_authority_heads_complete DEFERRED;
+END;$$;
+
+-- ① 현재 상태 읽기.
+--    준비 기록 번호를 주면 그 준비 기록과 저장량을 대신 돌려준다. 비밀 해시는 돌려주지 않는다.
+CREATE FUNCTION anvil.writer_authority_read(s uuid,a uuid,c uuid,p uuid,preparation uuid DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE r anvil.native_preparation_authorities;
+BEGIN
+ PERFORM anvil.writer_access_human(s,a,c,p);IF preparation IS NULL THEN RETURN anvil.writer_access_state(p);END IF;
+ SELECT * INTO r FROM anvil.native_preparation_authorities x WHERE x.project_id=p AND x.intent_id=preparation;
+ RETURN jsonb_build_object('row',CASE WHEN r.id IS NULL THEN NULL ELSE to_jsonb(r)-'credential_digest' END,
+  'events',(SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY e.sequence),'[]'::jsonb) FROM anvil.native_preparation_authority_events e WHERE e.project_id=p AND e.authority_id=r.id),
+  'usage',(SELECT COALESCE(jsonb_agg(u.b),'[]'::jsonb) FROM(SELECT x.canonical_bytes b FROM anvil.native_preparation_authorities x WHERE x.project_id=p UNION ALL SELECT x.canonical_bytes FROM anvil.native_preparation_authority_events x WHERE x.project_id=p) u));
+END;$$;
+
+-- ② 사람 명령 저장. change는 {events,head} 또는 예약 뒤의 준비 기록 {authority,event,credentialDigest}이다.
+CREATE FUNCTION anvil.writer_authority_human_write(s uuid,a uuid,c uuid,p uuid,command uuid,change jsonb) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE k anvil.commands;kinds text[];expected text[];rule record;matched integer=0;approval boolean=false;w jsonb;v jsonb;seq bigint;
+BEGIN
+ PERFORM anvil.writer_access_human(s,a,c,p);
+ PERFORM 1 FROM anvil.auth_sessions x WHERE x.id=s AND x.reauth_until>clock_timestamp();
+ IF NOT FOUND THEN RAISE EXCEPTION 'WRITER_AUTH_REQUIRED' USING ERRCODE='42501';END IF;
+ SELECT * INTO k FROM anvil.commands x WHERE x.id=command AND x.scope_kind='PROJECT' AND x.project_id=p AND x.actor_id=a AND x.client_id=c AND x.state='APPLIED' AND x.received_at>clock_timestamp()-interval '30 seconds';
+ IF NOT FOUND OR k.operation NOT IN('establishProjectWriterBoundary','prepareNativeBoundary','revokeProjectWriterAuthority') THEN RAISE EXCEPTION 'WRITER_RECEIPT_INVALID' USING ERRCODE='42501';END IF;
+ FOR rule IN SELECT value r FROM anvil.permission_policies q JOIN anvil.permission_policy_versions n ON n.project_id=q.project_id AND n.policy_id=q.id AND n.version=q.head_version,LATERAL jsonb_array_elements(n.rules_json)
+  WHERE q.project_id=p AND k.policy_ref=jsonb_build_object('id',q.id,'version',q.head_version,'contentHash',n.content_hash) AND value->'subjectRef'->>'userId'=a::text AND value->'operations'?k.operation AND(value->>'expiresAt')::timestamptz>clock_timestamp() LOOP
+  matched=matched+1;approval=rule.r->>'disposition'='REQUIRE_APPROVAL';
+  IF rule.r->>'disposition' NOT IN('AUTO','REQUIRE_APPROVAL') THEN matched=100;END IF;
+ END LOOP;
+ IF matched<>1 THEN RAISE EXCEPTION 'WRITER_POLICY_DENIED' USING ERRCODE='42501';END IF;
+ IF approval AND NOT EXISTS(SELECT 1 FROM anvil.approval_consumptions u WHERE u.project_id=p AND u.id=k.approval_consumption_id AND u.command_id=k.id) THEN RAISE EXCEPTION 'WRITER_APPROVAL_INVALID' USING ERRCODE='42501';END IF;
+ IF change ? 'events' THEN
+  SELECT array_agg(value->'snapshot'->>'kind' ORDER BY n) INTO kinds FROM jsonb_array_elements(change->'events') WITH ORDINALITY t(value,n);
+  expected=CASE k.operation WHEN 'establishProjectWriterBoundary' THEN ARRAY['BOUNDARY_OBSERVATION_REQUESTED','BOUNDARY_OBSERVATION_REQUESTED'] WHEN 'prepareNativeBoundary' THEN ARRAY['RESERVED','NATIVE_CREATE_REQUESTED','NATIVE_CREATE_REQUESTED'] ELSE ARRAY['REVOKE_REQUESTED','NATIVE_CREATE_REQUESTED','NATIVE_CREATE_REQUESTED'] END;
+  IF kinds IS DISTINCT FROM expected OR EXISTS(SELECT 1 FROM jsonb_array_elements(change->'events') t WHERE t.value->'snapshot'->'commandRef' IS DISTINCT FROM jsonb_build_object('id',k.id,'version',1,'contentHash',k.request_hash) OR t.value->'snapshot'->'subject'->>'humanSessionId' IS DISTINCT FROM s::text)
+   OR EXISTS(SELECT 1 FROM anvil.project_writer_authority_events x WHERE x.project_id=p AND x.command_ref->>'id'=k.id::text) THEN RAISE EXCEPTION 'WRITER_ACCESS_INVALID' USING ERRCODE='42501';END IF;
+  PERFORM anvil.writer_access_registration((change->'events'->0->'snapshot'->'registrationRef'->>'id')::uuid);
+  PERFORM anvil.writer_access_apply(p,change->'events',NULLIF(change->'head','null'::jsonb));RETURN;
+ END IF;
+ w=change->'authority';v=change->'event';
+ IF k.operation<>'prepareNativeBoundary' OR w->'snapshot'->'parent'->'commandRef'->>'id' IS DISTINCT FROM k.id::text OR v->'snapshot'->>'kind' IS DISTINCT FROM 'AUTHORITY_CREATED' OR w->'snapshot'->'scope'->>'projectId' IS DISTINCT FROM p::text THEN RAISE EXCEPTION 'WRITER_PREPARATION_INVALID' USING ERRCODE='42501';END IF;
+ INSERT INTO anvil.native_preparation_authorities(project_id,id,version,content_hash,snapshot_json,intent_id,intent_hash,intent_json,credential_digest,server_command_id,lease_id,canonical_bytes)
+  VALUES(p,(w->'ref'->>'id')::uuid,1,w->'ref'->>'contentHash',w->'snapshot',(w->'preparationRef'->>'id')::uuid,w->'preparationRef'->>'contentHash',w->'preparationIntent',change->>'credentialDigest',k.id,(w->'snapshot'->'scope'->>'leaseId')::uuid,anvil.native_preparation_json_bytes(w));
+ SELECT COALESCE(max(project_sequence),0)+1 INTO seq FROM anvil.native_preparation_authority_events WHERE project_id=p;
+ INSERT INTO anvil.native_preparation_authority_events(project_id,id,version,authority_id,sequence,previous_ref,content_hash,snapshot_json,canonical_bytes,project_sequence)
+  VALUES(p,(v->'ref'->>'id')::uuid,1,(w->'ref'->>'id')::uuid,1,'null'::jsonb,v->'ref'->>'contentHash',v->'snapshot',anvil.native_preparation_json_bytes(v),seq);
+END;$$;
+
+-- ③ PC에 줄 요청 읽기. 이 PC가 아직 답하지 않은 유효한 요청과, 연장을 판단할 현재 상태만 돌려준다.
+CREATE FUNCTION anvil.writer_authority_connector_read(rid uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE pid uuid;state jsonb;
+BEGIN
+ pid=anvil.writer_access_registration(rid);state=anvil.writer_access_state(pid);
+ IF state->'head'<>'null'::jsonb AND state->'head'->'snapshot'->'registrationRef'->>'id'<>rid::text THEN RAISE EXCEPTION 'WRITER_REGISTRATION_CONFLICT' USING ERRCODE='42501';END IF;
+ RETURN jsonb_build_object('projectId',pid,'head',state->'head','subject',state->'events'->-1->'snapshot'->'subject','requests',
+  (SELECT COALESCE(jsonb_agg(e ORDER BY n),'[]'::jsonb) FROM jsonb_array_elements(state->'events') WITH ORDINALITY t(e,n)
+   WHERE e->'snapshot'->>'kind' IN('BOUNDARY_OBSERVATION_REQUESTED','NATIVE_CREATE_REQUESTED') AND e->'snapshot'->'registrationRef'->>'id'=rid::text
+    AND(e->'snapshot'->>'expiresAt')::timestamptz>clock_timestamp() AND e->'snapshot'->'payload'->'expectedHeadRef' IS NOT DISTINCT FROM COALESCE(NULLIF(state->'head','null'::jsonb)->'ref','null'::jsonb)
+    AND NOT EXISTS(SELECT 1 FROM anvil.project_writer_authority_events x WHERE x.project_id=pid AND x.request_id=(e->'ref'->>'id')::uuid)));
+END;$$;
+
+-- ④ PC 근거 저장. 관측 하나와 그 결과 상태, 또는 활성 권한의 연장 요청 두 개만 받는다.
+CREATE FUNCTION anvil.writer_authority_connector_write(rid uuid,change jsonb) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE pid uuid;first jsonb;second jsonb;n integer;x record;
+BEGIN
+ pid=anvil.writer_access_registration(rid);n=jsonb_array_length(change->'events');first=change->'events'->0->'snapshot';second=change->'events'->1->'snapshot';
+ IF n NOT IN(1,2) OR EXISTS(SELECT 1 FROM jsonb_array_elements(change->'events') t WHERE t.value->'snapshot'->'registrationRef'->>'id' IS DISTINCT FROM rid::text) THEN RAISE EXCEPTION 'WRITER_REQUEST_CONFLICT' USING ERRCODE='42501';END IF;
+ IF first->>'kind'='NATIVE_CREATE_REQUESTED' THEN
+  IF n<>2 OR second->>'kind' IS DISTINCT FROM 'NATIVE_CREATE_REQUESTED' OR first->'payload'->>'stage' IS DISTINCT FROM 'EXTEND' OR second->'payload'->>'stage' IS DISTINCT FROM 'EXTEND' OR first->'payload'->>'purpose' IS NOT DISTINCT FROM second->'payload'->>'purpose' OR change->'head'<>'null'::jsonb
+   OR EXISTS(SELECT 1 FROM jsonb_array_elements(change->'events') t WHERE NOT EXISTS(SELECT 1 FROM anvil.project_writer_authority_events r WHERE r.project_id=pid AND r.kind='RESERVED' AND r.lease_id::text=t.value->'snapshot'->>'leaseId' AND r.command_ref=t.value->'snapshot'->'commandRef' AND r.authorization_receipt_ref=t.value->'snapshot'->'authorizationReceiptRef' AND r.audit_ref=t.value->'snapshot'->'auditRef' AND r.subject_json=t.value->'snapshot'->'subject'))
+   OR EXISTS(SELECT 1 FROM anvil.project_writer_authority_events r WHERE r.project_id=pid AND r.kind='NATIVE_CREATE_REQUESTED' AND r.payload_json->>'stage'='EXTEND' AND r.payload_json->'expectedHeadRef'=first->'payload'->'expectedHeadRef' AND r.expires_at>clock_timestamp()) THEN RAISE EXCEPTION 'WRITER_REQUEST_CONFLICT' USING ERRCODE='42501';END IF;
+ ELSIF COALESCE(first->>'kind','') NOT IN('BOUNDARY_OBSERVATION_ACCEPTED','OS_OBSERVATION_ACCEPTED','SOURCE_FENCE_OBSERVATION_ACCEPTED') OR(n=2)<>(change->'head'<>'null'::jsonb)
+  OR n=2 AND COALESCE(second->>'kind','') NOT IN('BOUNDARY_ESTABLISHED','ACTIVATED','EXTENDED','RECLAIM_CONFIRMED') THEN RAISE EXCEPTION 'WRITER_REQUEST_CONFLICT' USING ERRCODE='42501';END IF;
+ -- 요청한 사람의 로그인이 끝났으면 그 사람의 이름으로 새 기록을 남기지 않는다.
+ PERFORM anvil.fn01_active((first->'subject'->>'humanSessionId')::uuid,(first->'subject'->>'userId')::uuid,(first->'subject'->>'clientId')::uuid);
+ PERFORM anvil.writer_access_apply(pid,change->'events',NULLIF(change->'head','null'::jsonb));
+END;$$;
+
+DO $$DECLARE f text;BEGIN
+ FOREACH f IN ARRAY ARRAY['writer_access_caller()','writer_access_human(uuid,uuid,uuid,uuid)','writer_access_registration(uuid)','writer_access_state(uuid)','writer_access_apply(uuid,jsonb,jsonb)','writer_authority_read(uuid,uuid,uuid,uuid,uuid)','writer_authority_human_write(uuid,uuid,uuid,uuid,uuid,jsonb)','writer_authority_connector_read(uuid)','writer_authority_connector_write(uuid,jsonb)'] LOOP
+  EXECUTE 'ALTER FUNCTION anvil.'||f||' OWNER TO anvil_v3_migrator';EXECUTE 'REVOKE ALL ON FUNCTION anvil.'||f||' FROM PUBLIC,anvil_v3_app';
+ END LOOP;
+ FOREACH f IN ARRAY ARRAY['writer_authority_read(uuid,uuid,uuid,uuid,uuid)','writer_authority_human_write(uuid,uuid,uuid,uuid,uuid,jsonb)','writer_authority_connector_read(uuid)','writer_authority_connector_write(uuid,jsonb)'] LOOP
+  EXECUTE 'GRANT EXECUTE ON FUNCTION anvil.'||f||' TO anvil_v3_app';
+ END LOOP;
+END;$$;

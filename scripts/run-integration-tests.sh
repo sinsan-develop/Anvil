@@ -13,6 +13,7 @@ DROP DATABASE IF EXISTS anvil_v3_development WITH (FORCE);
 CREATE DATABASE anvil_v3_development TEMPLATE anvil_tpl;
 REVOKE ALL ON DATABASE anvil_v3_development FROM PUBLIC;
 ALTER DATABASE anvil_v3_development SET anvil.disposable='1';
+ALTER DATABASE anvil_v3_development SET jit=off;
 GRANT CONNECT ON DATABASE anvil_v3_development TO anvil_v3_migrator,anvil_v3_app;
 S
 }

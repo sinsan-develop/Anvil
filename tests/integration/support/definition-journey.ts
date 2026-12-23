@@ -9,15 +9,17 @@ import { AccessRepository } from '../../../apps/server/modules/access/repository
 import { hashPassword } from '../../../apps/server/modules/access/service.ts';
 import { buildApp } from '../../../apps/server/app.ts';
 import type { DocumentSourceObservationPort } from '../../../apps/server/modules/documents/document-source-observation.ts';
+import { WriterConnectorService } from '../../../apps/server/modules/executions/writer-authority-source.ts';
+import type { WriterRuntimeV1 } from '../../../contracts/runtime/writer-connector-v1.ts';
 import { createQaProject, requireDisposableDb } from './disposable-db.ts';
 
 // 앱 역할로 실제 트리거를 거쳐 저장한다. 메모리 DB 시험으로는 함수 실행 권한 누락과 SQL 이름 충돌이 드러나지 않는다.
-export async function openDefinitionQa(auto: string[], approval: string[] = [], observation?: DocumentSourceObservationPort) {
+export async function openDefinitionQa(auto: string[], approval: string[] = [], observation?: DocumentSourceObservationPort, writerRuntime?: WriterRuntimeV1) {
   if (!process.env.ANVIL_DB_CONFIG) throw Error('ACTUAL_PROTECTED_DB_REQUIRED_NOT_SKIP');
   const pool = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_DB_CONFIG, 'utf8')), 'app'));
   await requireDisposableDb(pool);
   const origin = 'https://localhost:3830', artifactRoot = await mkdtemp(join(tmpdir(), 'anvil-qa-definition-'));
-  const access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) }), app = buildApp({}, undefined, { repository: access, origin, artifactRoot }, undefined, undefined, undefined, undefined, null, observation);
+  const access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) }), writer = writerRuntime ? { enabled: true as const, connector: new WriterConnectorService(access, writerRuntime) } : undefined, app = buildApp({}, undefined, { repository: access, origin, artifactRoot }, undefined, undefined, writer, undefined, null, observation);
   const close = async () => { await app.close(); await pool.end(); await rm(artifactRoot, { recursive: true, force: true }); };
   try {
     const user = randomUUID(), name = 'qa-definition-' + user, password = randomBytes(32).toString('base64url');

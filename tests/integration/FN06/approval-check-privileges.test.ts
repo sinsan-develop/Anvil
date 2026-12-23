@@ -197,9 +197,6 @@ test('도구 경계 준비의 승인 대상은 자기 요청이 가리킨 현재
   const qa = await openDefinitionQa(['requestApproval']), admin = await openAdmin();
   try {
     const eventId = randomUUID(), head = { id: randomUUID(), version: 1, contentHash: 'd'.repeat(64) }, expires = new Date(Date.now() + 600_000);
-    // 쓰기 권한 기록 두 표는 제공자가 연결될 때까지 소유자도 읽지 못하게 제품이 잠가 둔다. 일회용 DB에서만 풀어 통과를 확인한다.
-    const lock = async (on: boolean) => { for (const table of ['events', 'heads']) await admin.query(`ALTER TABLE anvil.project_writer_authority_${table} ${on ? 'ENABLE' : 'DISABLE'} ROW LEVEL SECURITY`); };
-    await lock(false);
     await seed(admin, [['project_writer_authority_events', { project_id: qa.projectId, id: eventId, version: 1, authority_epoch: 1, sequence: 1, kind: 'BOUNDARY_ESTABLISHED', previous_ref: 'null', content_hash: 'e'.repeat(64), payload_json: {}, at: new Date(), expires_at: expires, subject_json: {}, registration_ref: {}, host_fingerprint: 'f'.repeat(64), source_scopes_json: '[]', scope_hash: 'f'.repeat(64), command_ref: {}, authorization_receipt_ref: {}, audit_ref: {}, request_ref: 'null' }],
       ['project_writer_authority_heads', { project_id: qa.projectId, id: head.id, authority_epoch: 1, head_generation: 1, current_event_ref: { id: eventId, version: 1, contentHash: 'e'.repeat(64) }, phase: 'EMPTY_AT', registration_ref: {}, scope_hash: 'f'.repeat(64), expires_at: expires, content_hash: head.contentHash }]]);
     const scope = (targetRef: Ref) => ({ operation: 'prepareNativeBoundary', targetRef, expectedVersion: targetRef.version, payloadHash: 'a'.repeat(64), baselineRefs: [targetRef], environmentRef: null, sourceScopes: [], limitsRef: null, requestedSubjectRef: { kind: 'HUMAN', userId: qa.user, clientId: qa.own.clientId }, controlGeneration: 1 });
@@ -208,8 +205,8 @@ test('도구 경계 준비의 승인 대상은 자기 요청이 가리킨 현재
       await receipt(db, qa, { id: randomUUID(), commandId, operation, policyRef: qa.policyRef, target: ref(), reason: 'EXPLICIT_ONE_TIME_APPROVAL_REQUEST', data: { status: 'APPROVAL_REQUESTED', request: { details: { actionScope: own } } }, request: { commandId } });
       return (await db.query('SELECT anvil.connection_candidate_approval_target_valid($1,$2) ok', [project, JSON.stringify(asked)])).rows[0].ok;
     });
-    await lock(true); assert.equal(await check('requestApproval', scope(head), scope(head)), false, '제품 상태에서는 잠금 때문에 계속 거절된다');
-    await lock(false);
+    // 0129부터는 소유자 함수가 이 기록을 읽는다. 앱 역할은 여전히 표를 직접 읽지 못한다.
+    for (const table of ['events', 'heads']) await assert.rejects(qa.pool.query(`SELECT 1 FROM anvil.project_writer_authority_${table}`), { code: '42501' });
     assert.equal(await check('requestApproval', scope(head), scope(head)), true);
     const stale = scope({ ...head, contentHash: 'b'.repeat(64) }); assert.equal(await check('requestApproval', stale, stale), false);
     // 자기 요청에 없는 대상·다른 명령·다른 프로젝트로는 현재 기록을 알아낼 수 없다.
@@ -222,8 +219,6 @@ test('도구 경계 준비는 요청·승인·사용이 끝까지 통과하고 �
   const qa = await openDefinitionQa(['requestApproval', 'decideApproval'], ['prepareNativeBoundary']), admin = await openAdmin();
   try {
     const eventId = randomUUID(), head = { id: randomUUID(), version: 1, contentHash: 'd'.repeat(64) }, expires = new Date(Date.now() + 3_600_000);
-    // 쓰기 권한 기록은 제공자가 연결될 때까지 제품이 잠가 둔다. 일회용 DB에서만 푼다.
-    for (const table of ['events', 'heads']) await admin.query(`ALTER TABLE anvil.project_writer_authority_${table} DISABLE ROW LEVEL SECURITY`);
     await seed(admin, [['project_writer_authority_events', { project_id: qa.projectId, id: eventId, version: 1, authority_epoch: 1, sequence: 1, kind: 'BOUNDARY_ESTABLISHED', previous_ref: 'null', content_hash: 'e'.repeat(64), payload_json: {}, at: new Date(), expires_at: expires, subject_json: {}, registration_ref: {}, host_fingerprint: 'f'.repeat(64), source_scopes_json: '[]', scope_hash: 'f'.repeat(64), command_ref: {}, authorization_receipt_ref: {}, audit_ref: {}, request_ref: 'null' }],
       ['project_writer_authority_heads', { project_id: qa.projectId, id: head.id, authority_epoch: 1, head_generation: 1, current_event_ref: { id: eventId, version: 1, contentHash: 'e'.repeat(64) }, phase: 'EMPTY_AT', registration_ref: {}, scope_hash: 'f'.repeat(64), expires_at: expires, content_hash: head.contentHash }]]);
     const native = () => ({ ...qa.command('prepareNativeBoundary', { registrationRef: ref(), nativeFactoryRef: ref(), sourceScopes: [], expectedWriterHeadRef: head, reason: '경계 준비' }, { targetId: head.id, expectedVersion: 1 }), baselineRefs: [head] }) as any;

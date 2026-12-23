@@ -22,12 +22,12 @@ test('ID 토큰은 서명·발급자·대상·만료·nonce가 모두 맞아야 
  ])assert.throws(()=>verifyIdToken(bad,jwks,expected),{message:'CHATGPT_ID_TOKEN_INVALID'});
 });
 
-interface Hooks{callback?:(url:URL)=>Record<string,string>|null;token?:(body:URLSearchParams,nonce:string)=>Record<string,unknown>;status?:number;clientId?:string}
+interface Hooks{keep?:ChatGptSignInOptions['keep'];callback?:(url:URL)=>Record<string,string>|null;token?:(body:URLSearchParams,nonce:string)=>Record<string,unknown>;status?:number;clientId?:string}
 /** 실제 외부 요청 없이 실제 loopback callback만 쓴다. */
 async function run(hooks:Hooks={}){
  const opened:URL[]=[],posts:{url:string;body:URLSearchParams}[]=[],replies:number[]=[];let nonce='',challenge='';
  const options:ChatGptSignInOptions={
-  hostId,agentName:'Anvil',...(hooks.clientId?{clientId:hooks.clientId}:{}),timeoutMs:3000,now:()=>now*1000,
+  hostId,agentName:'Anvil',...(hooks.keep?{keep:hooks.keep}:{}),...(hooks.clientId?{clientId:hooks.clientId}:{}),timeoutMs:3000,now:()=>now*1000,
   open:async url=>{
    const u=new URL(url);opened.push(u);nonce=u.searchParams.get('nonce')!;challenge=u.searchParams.get('code_challenge')!;
    const q=hooks.callback?hooks.callback(u):{code:'code-synthetic',state:u.searchParams.get('state')!,...(hooks.clientId?{}:{client_id:'oaiapp_synthetic'})};
@@ -78,4 +78,9 @@ test('요금제 사용 권한이 없거나 토큰 응답이 틀리면 원문 없
   [{token:()=>({id_token:jwt({...claims,nonce:'other'})})},'CHATGPT_ID_TOKEN_INVALID'],
  ];
  for(const [hooks,code] of cases){const r=await run(hooks);assert.equal(r.error!.message,code);assert.equal(/PRIVATE/.test(String(r.error!.stack)+JSON.stringify(r.error)),false);assert.equal(r.posts.length,1);}
+});
+test('보관 함수를 준 때만 갱신용 토큰을 넘기고, 보관하지 못하면 로그인을 끝내지 않는다',async()=>{
+ const kept:unknown[]=[],r=await run({keep:async v=>{kept.push(v);}});assert.equal(r.error,null);assert.deepEqual(kept,[{schemaVersion:1,clientId:'oaiapp_synthetic',hostId,subject:'subject-synthetic',scope:scopes,refreshToken:'PRIVATE_REFRESH'}]);
+ assert.equal((await run({keep:async()=>{throw Error('PRIVATE');}})).error!.message,'CHATGPT_TOKEN_SAVE_FAILED');
+ assert.equal((await run({keep:async()=>{},token:()=>({refresh_token:undefined})})).error!.message,'CHATGPT_TOKEN_RESPONSE_INVALID');
 });

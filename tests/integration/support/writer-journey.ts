@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { Pool } from 'pg';
+import { validateDevelopmentDbConfig } from '../../../apps/server/storage/development-config.ts';
+import { proofBytes, publicKeyFingerprint } from '../../../apps/server/modules/connections/registration-proof.ts';
+import { registrationRef } from '../../../apps/server/modules/connections/project-registrations.ts';
+import { writerRuntimeRef } from '../../../apps/server/modules/executions/writer-authority-source.ts';
+import { writerReportBytes, type WriterEvent, type WriterReport } from '../../../contracts/runtime/project-writer-authority-v1.ts';
+import { writerFactsHash, writerRequestReadBytes, type WriterRuntimeV1 } from '../../../contracts/runtime/writer-connector-v1.ts';
+import { openDefinitionQa } from './definition-journey.ts';
+import { requireDisposableDb } from './disposable-db.ts';
+
+type Ref = { id: string; version: number; contentHash: string };
+export const runtime: WriterRuntimeV1 = { agent: 'CODEX', version: '0.172.0', executableSha256: 'a'.repeat(64), helperSha256: 'b'.repeat(64), isolation: 'WINDOWS_MXC' };
+const operations = ['registerConnector', 'confirmConnectorRegistration', 'saveSourceRoot', 'establishProjectWriterBoundary', 'revokeProjectWriterAuthority', 'readProjectWriterAuthority', 'prepareNativeBoundary', 'readNativePreparationAuthority'];
+export const openAdmin = async () => { const admin = new Pool({ ...validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG!, 'utf8')), 'migrator'), max: 1 }); await requireDisposableDb(admin); return admin; };
+
+/** 실제 등록 API로 PC를 등록하고, 등록 키로 서명하는 PC 역할을 한다. */
+export async function openWriterQa() {
+  const qa = await openDefinitionQa(operations, [], undefined, runtime), host = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const spki = host.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'), fingerprint = publicKeyFingerprint(spki);
+  const signed = (bytes: Buffer, key: KeyObject = host.privateKey) => sign('sha256', bytes, { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+  const connector = async (url: string, payload: Record<string, unknown>) => { const r = await qa.app.inject({ method: 'POST', url: '/api/v1/connectors/' + url, headers: { host: qa.headers.host, origin: qa.headers.origin }, payload }); assert.equal(r.statusCode, 200, url + ' ' + r.body); return r.json(); };
+  const expiresAt = new Date(Date.now() + 600_000).toISOString();
+  const made = await qa.save('registerConnector', { kind: 'HOST_TRUST_REGISTRATION', hostLabel: '시험 PC', expectedHostFingerprint: fingerprint, policyRef: qa.policyRef, expiresAt, reason: 'PC 연결' }), id = made.registrationRef.id;
+  const { challenge } = await connector('enroll', { registrationId: id, oneTimeCode: made.oneTimeCode, observedHostFingerprint: fingerprint, clientNonce: randomBytes(32).toString('base64url'), connectorVersion: 'synthetic-qa-1', publicKeySpki: spki });
+  const proved = await connector(`registrations/${id}/proof`, { challengeId: challenge.id, payload: challenge.payload, signature: signed(proofBytes(challenge.payload)) });
+  await qa.save('confirmConnectorRegistration', { registrationId: id, observedHostFingerprint: fingerprint, scopeDigest: proved.scopeDigest, decision: 'APPROVE', reason: '지문 확인' }, { targetId: id, expectedVersion: proved.registrationRef.version });
+  const payload = { ...challenge.payload, clientNonce: randomBytes(32).toString('base64url'), expiresAt }, fresh = (await connector(`registrations/${id}/exchange`, { kind: 'CHALLENGE', payload, signature: signed(proofBytes(payload)) })).challenge;
+  await connector(`registrations/${id}/exchange`, { kind: 'ISSUE', challengeId: fresh.id, payload: fresh.payload, signature: signed(proofBytes(fresh.payload)) });
+  const registration = registrationRef((await qa.pool.query('SELECT * FROM anvil.connector_registrations WHERE id=$1', [id])).rows[0]), connectorId = made.connectorRef.id;
+  const root = (await qa.save('saveSourceRoot', { declaration: { hostLabel: '시험 PC', displayName: '합성 폴더', pathHint: 'D:/qa', reason: '위치 선언', connectorId }, baseRef: null, reason: '최초 선언' })).ref as Ref;
+  const scopes = [{ sourceRootRef: root, mappingRef: null, observationRef: root, baselineRef: root, targets: [{ relativePath: 'notes/result.txt', kind: 'FILE', access: 'WRITE', recursive: false }] }];
+
+  const post = (url: string, body: unknown) => qa.app.inject({ method: 'POST', url: '/api/v1/connector/' + url, headers: { host: qa.headers.host }, payload: body as any });
+  const readRequest = (extra = {}) => ({ schemaVersion: 1, purpose: 'WRITER_REQUEST_READ', installationId: qa.access.installationId, projectId: qa.projectId, registrationRef: registration, nonce: randomBytes(32).toString('base64url'), issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 30_000).toISOString(), ...extra });
+  const poll = async () => { const request = readRequest(), r = await post('writer-requests', { request, signature: signed(writerRequestReadBytes(request)) }); assert.equal(r.statusCode, 200, r.body); return r.json() as { head: any; requests: WriterEvent[] }; };
+  const factsFor = (e: WriterEvent) => { const p = e.snapshot.payload, live = p.purpose !== 'WRITER_BOUNDARY' && p.purpose !== 'SOURCE_WRITE_BOUNDARY' && p.stage !== 'RECLAIM'; return { schemaVersion: 1, runtime, trackedProcesses: live ? 1 : 0, writeGate: 'CLOSED' }; };
+  const observation = (e: WriterEvent, facts: any = factsFor(e), change: Partial<WriterReport> = {}, key?: KeyObject) => {
+    const s = e.snapshot, bootstrap = s.leaseId === null, now = Date.now();
+    const report = { schemaVersion: 1, phase: bootstrap ? 'BOUNDARY_BOOTSTRAP' : 'LEASE_CURRENT', purpose: s.payload.purpose, installationId: qa.access.installationId, projectId: s.projectId, authorityEpoch: s.authorityEpoch, leaseId: s.leaseId, executionId: s.executionId, executionGeneration: s.executionGeneration, expectedHeadRef: s.payload.expectedHeadRef, registrationRef: s.registrationRef, observerRef: { id: connectorId, version: 1, contentHash: fingerprint }, requestRef: e.ref, nonceDigest: s.nonceDigest, scopeHash: s.scopeHash, factsHash: writerFactsHash(facts), observedAt: new Date(now).toISOString(), expiresAt: new Date(now + 60_000).toISOString(), ...change } as WriterReport;
+    return { report, facts, signature: signed(writerReportBytes(report), key) };
+  };
+  const answer = async () => { const { requests } = await poll(); assert.equal(requests.length, 2); for (const e of requests) { const r = await post('writer-observations', observation(e)); assert.equal(r.statusCode, 200, r.body); } return (await poll()).head; };
+  const human = (path: string, operation: string, payload: Record<string, unknown>, extra = {}) => qa.app.inject({ method: 'POST', url: `/api/v1/projects/${qa.projectId}/${path}`, headers: qa.headers, payload: qa.command(operation, payload, extra) });
+  const ok = async (request: ReturnType<typeof human>) => { const r = await request; assert.equal(r.statusCode, 200, r.body); return r.json(); };
+  const establish = (expectedHeadRef: Ref | null) => human('writer-boundaries/establish', 'establishProjectWriterBoundary', { authorityEpoch: 1, registrationRef: registration, sourceScopes: scopes, expectedHeadRef });
+  const reserve = (head: Ref, factory = writerRuntimeRef(runtime)) => human('native-boundary-preparations', 'prepareNativeBoundary', { registrationRef: registration, nativeFactoryRef: factory, sourceScopes: scopes, expectedWriterHeadRef: head, reason: '쓰기 예약' }, { targetId: head.id, expectedVersion: head.version, baselineRefs: [head] });
+  const revoke = (head: any) => human(`writer-authorities/${head.snapshot.leaseId}/revoke`, 'revokeProjectWriterAuthority', { expectedHeadRef: head.ref, leaseId: head.snapshot.leaseId });
+  return { qa, host, registration, scopes, post, poll, readRequest, signed, observation, factsFor, answer, establish, reserve, revoke, ok };
+}

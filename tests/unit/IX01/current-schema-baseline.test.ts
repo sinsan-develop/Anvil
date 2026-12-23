@@ -34,7 +34,7 @@ const outsideBaseline=[
   // 0115~0117은 0056·0063·0072·0073 함수의 별칭 충돌만 고치는 후속 SQL이다.
   'db/migrations/0115_understanding_complete_alias_fix.sql.pending',
   'db/migrations/0116_storage_complete_alias_fix.sql.pending',
-  'db/migrations/0117_policy_and_source_link_alias_fix.sql.pending','db/migrations/0118_alias_conflict_resolution.sql.pending','db/migrations/0119_shared_trigger_field_fix.sql.pending','db/migrations/0120_common_setup_charge_changed_rows.sql.pending','db/migrations/0121_approval_target_lazy_native.sql.pending','db/migrations/0122_registered_definition_checks.sql.pending','db/migrations/0123_final_check_once_per_row.sql.pending','db/migrations/0124_app_role_guard_functions.sql.pending','db/migrations/0125_approval_check_privileges.sql.pending','db/migrations/0126_owner_control_takeover.sql.pending','db/migrations/0127_authorization_error_visibility.sql.pending','db/migrations/0128_native_boundary_baseline_ref.sql.pending',
+  'db/migrations/0117_policy_and_source_link_alias_fix.sql.pending','db/migrations/0118_alias_conflict_resolution.sql.pending','db/migrations/0119_shared_trigger_field_fix.sql.pending','db/migrations/0120_common_setup_charge_changed_rows.sql.pending','db/migrations/0121_approval_target_lazy_native.sql.pending','db/migrations/0122_registered_definition_checks.sql.pending','db/migrations/0123_final_check_once_per_row.sql.pending','db/migrations/0124_app_role_guard_functions.sql.pending','db/migrations/0125_approval_check_privileges.sql.pending','db/migrations/0126_owner_control_takeover.sql.pending','db/migrations/0127_authorization_error_visibility.sql.pending','db/migrations/0128_native_boundary_baseline_ref.sql.pending','db/migrations/0129_writer_authority_access.sql.pending',
 ];
 const hash=(value:Uint8Array)=>createHash('sha256').update(value).digest('hex');
 const git=(args:string[],input?:string)=>execFileSync('git',args,{cwd:root,input,windowsHide:true,maxBuffer:16*1024*1024});
@@ -68,11 +68,11 @@ function loadFixture(){
 const model=()=>fixture??=loadFixture();
 const replaceAt=<T,U>(rows:readonly T[],index:number,value:U)=>rows.map((row,i)=>i===index?value:row);
 
-test('IX01 적용 전 원장 없이 역사 Git 바이트 105개와 후속 25개의 정확한 순서를 검산한다',()=>{
+test('IX01 적용 전 원장 없이 역사 Git 바이트 105개와 후속 26개의 정확한 순서를 검산한다',()=>{
   const {tsv,files,historical}=model();
   const before={tsv:hash(tsv),files:files.map(row=>({id:row.id,path:row.path,sha:hash(row.bytes)}))};
   const verified=verifyCurrentSchemaSources(tsv,files);
-  assert.equal(verified.length,130);
+  assert.equal(verified.length,131);
   assert.deepEqual(verified.slice(0,105),historical.map(({id,path,checksum,size})=>({id,path,sha256:checksum,bytes:size})));
   assert.deepEqual(verified.slice(105).map(row=>row.id),suffix);
   assert.deepEqual(verified,files.map(({id,path,bytes})=>({id,path,sha256:hash(bytes),bytes:bytes.length})));

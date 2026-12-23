@@ -120,7 +120,7 @@ async function trustPanelMount(){
   const scope={kind:'HOST_TRUST_REGISTRATION',installationId:id(183),projectId:pid,subject:{kind:'HUMAN',userId,clientId:userId,credentialGeneration:1,controlGeneration:1},policyRef,expectedHostFingerprint:fingerprint,hostLabel:'이전 등록 host',expiresAt,credentialScope:'REGISTRATION_STATUS_ONLY',grants:[]},scopeDigest=contentHash(canonicalJson(scope));
   return{registrationRef:{id:rid,version,contentHash:contentHash(canonicalJson({registrationId:rid,version,state,scopeDigest}))},connectorRef:{id:connectorId,version:generation,contentHash:contentHash(canonicalJson({connectorId,registrationId:rid,scopeDigest,generation}))},hostLabel:scope.hostLabel,state,derivedExpired:false,expiresAt,proofedAt:state==='CREATED'?null:at,revokedAt:state==='REVOKED'?at:null,projectId:pid,connectorState:state==='REVOKED'?'REVOKED':'REGISTRATION_PENDING',expectedHostFingerprint:fingerprint,observedHostFingerprint:fingerprint,scopeDigest,scope,policyRef,createdAt:at,issuedAt:null,failedAttempts:0,credential:{issued:false,expiresAt:null,revokedAt:null,status:'NOT_ISSUED'},basis:{current:true,reasons:[]},confirmation:{allowed:state==='PROVED_WAITING_CONFIRMATION',reasons:state==='PROVED_WAITING_CONFIRMATION'?[]:['PROOF_NOT_READY']},grants:[],executionAuthorized:false,observedAt:new Date().toISOString()};
  }
- let current=view();const state={holdDetail:false,release:null as null|((response:Response)=>void),losePost:false},posts:any[]=[],receipts=new Map<string,any>();
+ let current=view();const state={holdDetail:false,release:null as null|((response:Response)=>void),losePost:false,code:null as null|string},posts:any[]=[],receipts=new Map<string,any>();
  const f=await definitionMount(undefined,{},async(path,init)=>{
   if(path.endsWith('/permission-policy'))return Response.json({configured:true,policy:{ref:policyRef,rules:['registerConnector','confirmConnectorRegistration','revokeConnector'].map(operation=>({subjectRef:{kind:'HUMAN',userId},operations:[operation],targetScopes:[{kind:'PROJECT',projectId:pid}],disposition:'AUTO',expiresAt}))}});
   if(path.endsWith('/connector-registrations?limit=50')){const {registrationRef,connectorRef,hostLabel,state,derivedExpired,expiresAt,proofedAt,revokedAt}=current;return Response.json({view:'HOST_TRUST_REGISTRATIONS_ONLY',items:[{registrationRef,connectorRef,hostLabel,state,derivedExpired,expiresAt,proofedAt,revokedAt}],hasMore:false,nextCursor:null,observedAt:new Date().toISOString()});}
@@ -130,7 +130,7 @@ async function trustPanelMount(){
   if(!receipt){
    const previousRef=command.operation==='revokeConnector'?current.connectorRef:current.registrationRef;
    current=command.operation==='registerConnector'?view('CREATED',1,1,id(184)):command.operation==='revokeConnector'?view('REVOKED',3,2):view(command.payload.decision==='APPROVE'?'CONFIRMED':'REJECTED',4);
-   const data=command.operation==='registerConnector'?{status:'REGISTRATION_CREATED',registrationRef:current.registrationRef,connectorRef:current.connectorRef,oneTimeCode:null,secretDisposition:'ALREADY_ISSUED_RECONCILE',grants:[],executionAuthorized:false}:command.operation==='revokeConnector'?{status:'REVOKED',connectorRef:current.connectorRef,registrationId,previousRef,grants:[],executionAuthorized:false}:{status:command.payload.decision==='APPROVE'?'CONFIRMED':'REJECTED',registrationRef:current.registrationRef,previousRef,grants:[],executionAuthorized:false};
+   const data=command.operation==='registerConnector'?{status:'REGISTRATION_CREATED',registrationRef:current.registrationRef,connectorRef:current.connectorRef,oneTimeCode:state.code,secretDisposition:state.code?'DELIVERED_ONCE':'ALREADY_ISSUED_RECONCILE',grants:[],executionAuthorized:false}:command.operation==='revokeConnector'?{status:'REVOKED',connectorRef:current.connectorRef,registrationId,previousRef,grants:[],executionAuthorized:false}:{status:command.payload.decision==='APPROVE'?'CONFIRMED':'REJECTED',registrationRef:current.registrationRef,previousRef,grants:[],executionAuthorized:false};
    receipt={operationId:id(185),projectId:pid,commandId:command.commandId,status:'APPLIED',targetId:command.operation==='revokeConnector'?connectorId:current.registrationRef.id,version:command.operation==='revokeConnector'?current.connectorRef.version:current.registrationRef.version,serverReceivedAt:new Date().toISOString(),data};receipts.set(command.commandId,receipt);
   }
   if(state.losePost){state.losePost=false;throw Error('합성 신뢰 응답 유실');}return Response.json(receipt);
@@ -186,5 +186,14 @@ test('신뢰 등록 POST 응답 유실의 pending은 새 작성으로 교체하�
   const pending=f.props.trustBuffer.pending,bytes=canonicalJson(pending);assert(pending);assert.equal(f.posts.length,1);assert.equal(f.props.trustBuffer.uncertain,true);assert.equal(f.buttons('신뢰 등록 요청')[0]!.disabled,true);
   await f.click('같은 신뢰 명령 결과 확인');await f.wait('최초 코드 재조회 불가');
   assert.equal(f.posts.length,2);assert.equal(canonicalJson(f.posts[0]),bytes);assert.equal(canonicalJson(f.posts[1]),bytes);assert.equal(f.props.trustBuffer.pending,null);assert.equal(f.props.trustBuffer.uncertain,false);assert.equal('oneTimeCode'in f.props.trustBuffer,false);
+ }finally{await f.close();}
+});
+
+test('일회 코드가 오면 PC에서 실행할 명령을 화면 주소와 등록 번호로 보여 주고 코드는 명령에 넣지 않는다',{timeout:15000},async(t)=>{
+ const saved=Object.getOwnPropertyDescriptor(globalThis,'location');Object.defineProperty(globalThis,'location',{configurable:true,value:{origin:'https://localhost:3830',protocol:'https:'}});t.after(()=>{if(saved)Object.defineProperty(globalThis,'location',saved);else Reflect.deleteProperty(globalThis,'location');});
+ const f=await trustPanelMount();try{
+  f.state.code='Q'.repeat(43);await f.draft();await f.click('신뢰 등록 저장');await f.wait('PC에서 실행할 명령');
+  const line=f.nodes().find(n=>n.attributes.get('aria-label')==='PC 등록 명령')!.textContent;assert.match(line,/^node apps\/connector\/runtime\/connector\.ts 등록 --server https:\/\/localhost:3830 --ca /);assert(line.includes('--registration '+f.detail().registrationRef.id));assert(!line.includes(f.state.code));
+  assert.match(f.container.textContent,/대기 --folder/);
  }finally{await f.close();}
 });

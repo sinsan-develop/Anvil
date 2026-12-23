@@ -126,6 +126,7 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   if(nativeReceive?.enabled===true){if(nativeReceive.service instanceof NativeFirstReceiveService&&nativePreparation?.preparations)nativeReceive.service.connectNativeCommand(nativePreparation.preparations);registerNativeFirstReceiveRoutes(app,nativeReceive,access);}
   else if(access){const service=new NativeFirstReceiveService(access.repository,undefined,Date.now,nativePreparation?.preparations??null,undefined,access.origin);if(nativePreparation?.preparations)service.connectNativeCommand(nativePreparation.preparations);registerNativeFirstReceiveRoutes(app,{enabled:true,service},access);}
   if(writerAuthority?.enabled===true)registerWriterAuthorityRoutes(app,writerAuthority,access);
+  if(writerAuthority?.connector&&nativePreparation?.enabled!==true)registerNativePreparationRoutes(app,{enabled:true,preparations:writerAuthority.connector.preparations},access);
   if (access) registerControlTakeoverRoutes(app, access);
   if (controlHandoff?.enabled === true) registerControlHandoffRoutes(app, controlHandoff);
   if (webRoot) {

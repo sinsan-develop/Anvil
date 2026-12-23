@@ -1,0 +1,102 @@
+import {spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {existsSync,readFileSync,realpathSync,statSync} from 'node:fs';
+import {isAbsolute} from 'node:path';
+import {createInterface} from 'node:readline/promises';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {parseArgs} from 'node:util';
+import {signInWithChatGpt} from '../security/chatgpt-sign-in.ts';
+import {endSavedLogin,savedAccessToken} from '../security/saved-login.ts';
+import {CodexAgentProcess} from './codex-agent-process.ts';
+import {forceRemaining,remainingProcesses,type RunProcess} from './codex-run-host.ts';
+import {codexRuntime,defaultCodex,defaultHome,openHome,separateFolders,single,type ConnectorConfig,type ConnectorHome} from './connector-home.ts';
+import {registerHost} from './register-host.ts';
+import {TrustHttpsClient} from './trust-https.ts';
+import {WriterAgent} from './writer-agent.ts';
+import {writerHttpsPost,writerServer} from './writer-https.ts';
+
+const usage=`사용법: node apps/connector/runtime/connector.ts <명령>
+  등록                                      이 PC의 키를 만들고 지문을 보여 준다
+  등록 --server <주소> --ca <인증 파일> --project <번호> --registration <번호>
+                                            화면에서 받은 일회 코드를 넣어 등록을 끝낸다
+  상태                                      연결, 실행 정보, 남은 프로세스를 보여 준다
+  대기 --folder <작업 폴더>                 화면의 요청을 기다리며 확인하고 보고한다
+  로그인                                    ChatGPT 로그인을 이 PC에 보관한다
+  강제종료                                  남은 프로세스 목록을 보고 직접 승인해 끝낸다
+  연결 해제                                 보관한 로그인을 폐기하고 연결 정보를 지운다`;
+const say=(text:string)=>console.log(new Date().toLocaleTimeString('ko-KR',{hour12:false})+' '+text);
+const showProcesses=(v:RunProcess[]|null)=>v===null?'셀 수 없음(확인 안 됨)':v.length?`${v.length}개\n`+v.map(p=>`    ${p.pid}  ${p.startedAt}  ${p.image}`).join('\n'):'없음';
+async function ask(question:string):Promise<string>{const line=createInterface({input:process.stdin,output:process.stdout});try{return (await line.question(question)).trim();}finally{line.close();}}
+const fetcher=(url:string,init?:RequestInit)=>fetch(url,init),wait=async(ms:number)=>{await sleep(ms);};
+const runOptions=(home:ConnectorHome)=>({helper:home.helpers.run.path,helperHash:home.helpers.run.sha256,stateDirectory:home.runDirectory});
+
+function connected(home:ConnectorHome):{config:ConnectorConfig;server:ReturnType<typeof writerServer>}{
+ const config=home.config();if(!config?.connection)throw Error('CONNECTOR_NOT_REGISTERED');const {origin,ca,identity}=config.connection;
+ return {config,server:writerServer({identity,post:writerHttpsPost({origin,ca}),sign:v=>home.keys.signWriterDocument(config.keyId,v)})};
+}
+async function register(home:ConnectorHome,o:{server?:string;ca?:string;project?:string;registration?:string}){
+ let config=home.config();
+ if(!config){const key=await home.keys.createHostKey(randomUUID());config={schemaVersion:1,keyId:key.keyId,publicKeySpki:key.publicKeySpki,fingerprint:key.fingerprint,hostId:'urn:uuid:'+randomUUID(),clientId:null,connection:null};home.save(config);}
+ if(!o.server&&!o.registration){console.log('이 PC의 공개키 지문: '+config.fingerprint+'\n화면의 "도구·환경"에서 신뢰 등록을 요청하고 이 지문을 넣어 주세요. 코드가 나오면 화면에 표시된 명령을 실행하세요.');return;}
+ if(!o.server||!o.ca||!o.project||!o.registration)throw Error('CONNECTOR_ARGUMENTS_REQUIRED');
+ const left=await remainingProcesses(runOptions(home));if(left===null||left.length)throw Error('RUN_STILL_REMAINING');
+ const {keyId}=config,ca=readFileSync(o.ca,'utf8'),client=new TrustHttpsClient({origin:o.server,ca}),oneTimeCode=await ask('화면에 표시된 일회 코드: ');
+ const identity=await registerHost({client,key:config,sign:async v=>(await home.keys.signHostProof(keyId,v)).signature,registrationId:o.registration,projectId:o.project,oneTimeCode,notify:say,sleep:wait});
+ home.save({...config,connection:{origin:client.origin,ca,identity}});say('등록이 끝났습니다. 이제 "대기" 명령을 실행하세요.');
+}
+async function status(home:ConnectorHome,codex:string){
+ const config=home.config(),runtime=await codexRuntime(codex,home.helpers.run.sha256);
+ console.log('등록: '+(config?.connection?`됨 (${config.connection.origin}, 프로젝트 ${config.connection.identity.projectId})`:'안 됨')+'\n지문: '+(config?.fingerprint??'없음')+'\n남은 프로세스: '+showProcesses(await remainingProcesses(runOptions(home)))+'\n보관한 로그인: '+(await home.tokens.load().then(v=>v?'있음':'없음',()=>'읽을 수 없음'))+'\n로그인 보관 허용: '+(home.tokenAllowed(runtime)?'예':'아니요(폴더 밖 읽기 차단을 이 실행 정보로 확인하지 않음)')+'\n실행 정보(서버 설정과 같아야 함): '+JSON.stringify(runtime));
+ if(config?.connection)try{const v=await connected(home).server.requests();console.log(`쓰기 권한: ${v.head?.snapshot.phase??'기록 없음'}, 기한 ${v.head?.snapshot.expiresAt??'-'}, 답할 요청 ${v.requests.length}건`);}catch(error){console.log('서버 확인 실패: '+(error as Error).message);}
+}
+/** 이 오류들은 기다려도 풀리지 않는다. 실행자를 멈추고 끝낸다. */
+const fatal=new Set(['WRITER_REGISTRATION_CONFLICT','WRITER_RUNTIME_CHANGED','WRITER_PROOF_INVALID','CONNECTOR_TLS_FAILED','CONNECTOR_RESPONSE_INVALID']);
+async function watch(home:ConnectorHome,codex:string,folder:string|undefined){
+ if(!folder||!isAbsolute(folder)||!existsSync(folder)||!statSync(folder).isDirectory())throw Error('CONNECTOR_FOLDER_INVALID');
+ const cwd=realpathSync(folder);if(!separateFolders(cwd,realpathSync(home.root)))throw Error('CONNECTOR_FOLDER_CONTAINS_SECRETS');
+ const {config,server}=connected(home),release=await single(config.keyId);
+ try{
+  const runtime=await codexRuntime(codex,home.helpers.run.sha256),agentProcess=new CodexAgentProcess({...runOptions(home),executable:realpathSync(codex),executableHash:runtime.executableSha256,cwd,codexRoot:home.codexRoot,token:()=>savedAccessToken({store:home.tokens,fetch:fetcher,now:Date.now})});
+  let last='';const once=(text:string)=>{if(text!==last){last=text;say(text);}},agent=new WriterAgent({identity:config.connection!.identity,runtime,process:agentProcess,server,notify:once});
+  const stop=new AbortController();process.once('SIGINT',()=>{stop.abort();});say('요청을 기다립니다. 끝내려면 Ctrl+C를 누르세요.');
+  while(!stop.signal.aborted){
+   try{const v=await agent.step();once(`쓰기 권한 ${v.phase??'기록 없음'}, 프로세스 ${v.processes??'확인 안 됨'}`);}
+   catch(error){const code=(error as Error).message;once('확인하지 못했습니다: '+code);if(fatal.has(code)){process.exitCode=1;break;}}
+   await sleep(5000,undefined,{signal:stop.signal}).catch(()=>{});
+  }
+  if(await agentProcess.count()!==0){say('실행자를 멈춥니다. 최대 60초 걸립니다.');await agentProcess.stop();}
+  say('남은 프로세스: '+showProcesses(await remainingProcesses(runOptions(home)).catch(()=>null))+'. 쓰기 권한은 화면에서 회수해야 끝납니다.');
+ }finally{release();}
+}
+async function login(home:ConnectorHome,codex:string){
+ const config=home.config();if(!config)throw Error('CONNECTOR_NOT_REGISTERED');if(!home.tokenAllowed(await codexRuntime(codex,home.helpers.run.sha256)))throw Error('TOKEN_STORAGE_NOT_ALLOWED');
+ const release=await single(config.keyId);
+ try{
+  say('브라우저에서 ChatGPT 로그인을 직접 진행해 주세요. 10분 동안 기다립니다.');
+  const v=await signInWithChatGpt({hostId:config.hostId,agentName:'Anvil',...(config.clientId?{clientId:config.clientId}:{}),timeoutMs:600_000,now:Date.now,fetch:fetcher,keep:l=>home.tokens.save(l),open:async url=>{await new Promise<void>((ok,fail)=>{const c=spawn('C:\\Windows\\System32\\rundll32.exe',['url.dll,FileProtocolHandler',url],{stdio:'ignore'});c.on('error',fail);c.on('spawn',ok);});}});
+  v.forget();home.save({...config,clientId:v.clientId});say('로그인을 이 PC에 보관했습니다.');
+ }finally{release();}
+}
+async function force(home:ConnectorHome){
+ const left=await remainingProcesses(runOptions(home));console.log('남은 프로세스: '+showProcesses(left));if(!left?.length)return;
+ if(await ask('쓰던 파일이 깨질 수 있습니다. 위 프로세스를 끝내려면 "강제종료"라고 입력하세요: ')!=='강제종료'){say('끝내지 않았습니다.');return;}
+ say('강제 종료 뒤 남은 프로세스: '+showProcesses(await forceRemaining(runOptions(home))));
+}
+async function disconnect(home:ConnectorHome){
+ const config=home.config();if(!config)throw Error('CONNECTOR_NOT_REGISTERED');const release=await single(config.keyId);
+ try{
+  const left=await remainingProcesses(runOptions(home));if(left===null||left.length)throw Error('RUN_STILL_REMAINING');
+  const result=await endSavedLogin({store:home.tokens,fetch:fetcher,sleep:wait});home.save({...config,connection:null});
+  say({NONE:'보관한 로그인은 없었습니다.',REVOKED:'ChatGPT 로그인을 폐기하고 지웠습니다.',NOT_CONFIRMED:'이 PC의 로그인은 지웠지만 폐기를 확인하지 못했습니다. ChatGPT 설정에서 Anvil 연결을 직접 끊어 주세요.'}[result]);
+  // 등록 키는 자동으로 지우지 않는다. 서버에서 신뢰를 해제해야 이 키의 서명이 거절된다.
+  say('연결 정보를 지웠습니다. 이 PC의 등록 키는 암호화된 채 남아 있습니다. 화면에서 신뢰를 해제해야 연결이 완전히 끝납니다.');
+ }finally{release();}
+}
+const reasons:Record<string,string>={CONNECTOR_ALREADY_RUNNING:'이미 실행 중인 연결 프로그램이 있습니다. 먼저 끝내 주세요.',RUN_STILL_REMAINING:'남은 프로세스가 있거나 셀 수 없습니다. "상태"로 확인해 주세요.',CONNECTOR_NOT_REGISTERED:'아직 등록하지 않았습니다. "등록"을 먼저 실행하세요.',TOKEN_STORAGE_NOT_ALLOWED:'폴더 밖 읽기가 막힌 것을 이 실행 정보로 확인하지 않아 로그인을 보관하지 않습니다.',CONNECTOR_FOLDER_CONTAINS_SECRETS:'작업 폴더와 비밀 보관 폴더가 겹칩니다. 다른 폴더를 쓰세요.',CONNECTOR_CHALLENGE_EXPIRED:'화면 확인이 기한 안에 오지 않았습니다. 새로 등록해 주세요.'};
+export async function main(args:string[]):Promise<void>{
+ const {values,positionals}=parseArgs({args,allowPositionals:true,options:{home:{type:'string'},codex:{type:'string'},server:{type:'string'},ca:{type:'string'},project:{type:'string'},registration:{type:'string'},folder:{type:'string'}}}),command=positionals.join(' ');
+ const run:Record<string,(home:ConnectorHome,codex:string)=>Promise<void>>={'등록':home=>register(home,values),'상태':status,'대기':(home,codex)=>watch(home,codex,values.folder),'로그인':login,'강제종료':force,'연결 해제':disconnect};
+ if(!Object.hasOwn(run,command)){console.log(usage);process.exitCode=2;return;}
+ await run[command]!(await openHome(values.home??defaultHome()),values.codex??defaultCodex());
+}
+if(import.meta.main)await main(process.argv.slice(2)).catch((error:Error)=>{console.error('중단: '+(reasons[error.message]??error.message));process.exitCode=1;});
