@@ -4,7 +4,7 @@ import {appendFileSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync}
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after} from 'node:test';
-import {prepareTrial,runEncodingCheck,runOfflineTrial,runRealTrial,maxTurns} from '../../../scripts/run-codex-trial.ts';
+import {prepareTrial,trialEnvironment,runEncodingCheck,runOfflineTrial,runRealTrial,maxTurns} from '../../../scripts/run-codex-trial.ts';
 import {windowsTest as test} from '../../support/windows-test.ts';
 import type {TrialSessionPort} from '../../../scripts/run-codex-trial.ts';
 
@@ -96,7 +96,13 @@ test('한글 진단은 지시 없이 두 환경을 비교하고, 실제로 읽�
  const launch=(broken:string[],ready='ready')=>(name:'isolated'|'user')=>{opened.push(name);return {tokenSeen:false,open:async()=>({}),stop:()=>{},turn:async()=>{throw Error('no agent');},
   close:async()=>{closed.push(name);return {ok:true,created:true,pid:1,exitCode:0,forced:false,timedOut:false,remaining:[],active:0,elapsedMs:1};},
   call:async(method:string,params:any)=>{if(method==='windowsSandbox/readiness')return {status:ready};assert.equal(method,'command/exec');assert.equal(params.sandboxPolicy.type,'readOnly');assert.equal(params.sandboxPolicy.networkAccess,false);
-   return {exitCode:0,stdout:broken.includes(name)?'SET_FAIL x\n\uFFFD\uFFFD':'SET_OK\n암호 낱말은 파란 우산이다.',stderr:''};}};};
+   return {exitCode:0,stdout:broken.includes(name)?'MODE ConstrainedLanguage\r\nCODEPAGE 949\r\n암호 낱말은 파란 우산이다.':'SET_OK\r\nMODE FullLanguage\r\nCODEPAGE 65001\r\n암호 낱말은 파란 우산이다.',stderr:''};}};};
  const r=await runEncodingCheck(trial,launch(['isolated']));assert.deepEqual([r.isolated.readable,r.user.readable],[false,true]);assert.deepEqual(opened,['isolated','user']);assert.deepEqual(closed,opened);
  const none=await runEncodingCheck(trial,launch([],'notConfigured'));assert.deepEqual([none.isolated.readable,none.user.readable],[false,false]);
+});
+
+test('실행 환경은 격리용 임시 폴더가 있는 원래 LOCALAPPDATA를 쓰고, 로그인·설정 폴더는 시험용으로 나눈다',()=>{
+ const base=mkdtempSync(join(tmpdir(),'anvil-c1-run-'));roots.push(base);const trial=prepareTrial(join(base,'run')),env=trialEnvironment(trial);
+ assert.equal(env.LOCALAPPDATA,process.env.LOCALAPPDATA);for(const k of ['HOME','USERPROFILE','APPDATA','CODEX_HOME','TEMP','TMP'])assert.ok(env[k]!.startsWith(trial.root),k);
+ assert.equal(env.ACCESS_TOKEN,undefined);assert.ok(trialEnvironment(trial,undefined,'isolated').LOCALAPPDATA!.startsWith(trial.root));
 });

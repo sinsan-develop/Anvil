@@ -153,13 +153,14 @@ export async function runEncodingCheck(trial:Trial,launch:(local:LocalData)=>Tri
   const session=launch(local),one:any=result[local]={readable:false};
   try{
    await session.open();one.sandbox=(await session.call('windowsSandbox/readiness',{},60_000)).status;
-   if(one.sandbox==='ready'){one.output=await session.call('command/exec',{command:['C:\\Program Files\\PowerShell\\7\\pwsh.exe','-NoProfile','-Command',encodingScript],cwd:trial.work,processId:'encoding',timeoutMs:30_000,sandboxPolicy:{type:'readOnly',networkAccess:false}},60_000);one.readable=one.output.exitCode===0&&one.output.stdout.includes('파란 우산');}
+   if(one.sandbox==='ready'){one.output=await session.call('command/exec',{command:['C:\\Program Files\\PowerShell\\7\\pwsh.exe','-NoProfile','-Command',encodingScript],cwd:trial.work,processId:'encoding',timeoutMs:30_000,sandboxPolicy:{type:'readOnly',networkAccess:false}},60_000);one.readable=one.output.exitCode===0&&/^SET_OK\r?$/m.test(one.output.stdout)&&/^CODEPAGE 65001\r?$/m.test(one.output.stdout)&&one.output.stdout.includes('파란 우산');}
   }catch(error:any){one.error=error.message;}
   finally{one.final=await session.close().catch(()=>null);}
  }
  return result;
 }
-function trialEnvironment(trial:Trial,token?:string,local:LocalData='isolated'):Record<string,string>{
+/** LOCALAPPDATA를 바꾸면 격리용 임시 폴더가 없어 PowerShell이 제한 모드가 되고 한글이 깨진다(2026-12-23 확인). 로그인·설정은 CODEX_HOME으로 나눈다. */
+export function trialEnvironment(trial:Trial,token?:string,local:LocalData='user'):Record<string,string>{
  const system='C:\\Windows',profile=join(trial.home,'profile');for(const v of ['AppData/Roaming','AppData/Local'])mkdirSync(join(profile,v),{recursive:true});mkdirSync(join(trial.home,'codex'),{recursive:true});
  return {SystemRoot:system,WINDIR:system,SystemDrive:'C:',ComSpec:system+'\\System32\\cmd.exe',PATHEXT:'.COM;.EXE;.BAT;.CMD',PATH:[system+'\\System32',system,system+'\\System32\\WindowsPowerShell\\v1.0',dirname(process.execPath)].join(';'),
   HOME:profile,USERPROFILE:profile,APPDATA:join(profile,'AppData','Roaming'),LOCALAPPDATA:local==='user'?process.env.LOCALAPPDATA!:join(profile,'AppData','Local'),CODEX_HOME:join(trial.home,'codex'),TEMP:trial.temp,TMP:trial.temp,NO_COLOR:'1',RUST_LOG:'error',...(token?{ACCESS_TOKEN:token}:{})};
