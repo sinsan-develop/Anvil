@@ -10,7 +10,7 @@ import {buildConnectorHelper,fileSha256} from './connector-helpers.ts';
 import type {WriterIdentity} from './writer-agent.ts';
 
 /** 이 PC에 남기는 설정. 비밀은 넣지 않는다. 등록 키와 토큰은 각 도우미가 암호화해 따로 둔다. ca는 서버의 공개 인증서다. */
-export interface ConnectorConfig{schemaVersion:1;keyId:string;publicKeySpki:string;fingerprint:string;hostId:string;clientId:string|null;connection:{origin:string;ca:string;identity:WriterIdentity}|null}
+export interface ConnectorConfig{schemaVersion:1;keyId:string;publicKeySpki:string;fingerprint:string;hostId:string;clientId:string|null;connection:{origin:string;ca:string;identity:WriterIdentity}|null;folder?:string}
 export const defaultHome=()=>join(process.env.LOCALAPPDATA!,'AnvilConnector');
 export const defaultCodex=()=>join(process.env.APPDATA!,'npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe');
 

@@ -106,25 +106,29 @@ export class WriterConnectorService{
  async #registered(db:PoolClient,pid:string,ref:RuntimeRefV1){const r=await registrationRow(db,pid,ref.id);if(!r.active||!writerSame(r.ref,ref)||publicKeyFingerprint(r.spki)!==r.fingerprint)return writerFail('WRITER_REGISTRATION_CONFLICT');return r;}
  async requests(body:unknown){
   if(!recordV1(body,['request','signature']))return writerFail();const request=readWriterRequestReadV1(body.request);if(request.installationId!==this.access.installationId)return writerFail('WRITER_REGISTRATION_CONFLICT');
-  return this.#transaction(async db=>{
-   const now=Date.now(),r=await this.#registered(db,request.projectId,request.registrationRef);let valid=false;try{valid=Date.parse(request.issuedAt)<=now+5000&&Date.parse(request.expiresAt)>now&&verify('sha256',writerRequestReadBytes(request),{key:readHostPublicKey(r.spki),dsaEncoding:'ieee-p1363'},canonicalBase64(body.signature,64));}catch{}if(!valid)return writerFail('WRITER_PROOF_INVALID');
+  // 화면 요청과 같이 로그인 → 프로젝트 순서로 잠근다. 그래서 누구의 요청인지 먼저 읽고, 고쳐 쓸 때는 새 거래에서 로그인부터 잠근다.
+  const run=(subject:WriterSubject|null)=>this.#transaction<{subject:WriterSubject}|{value:unknown}>(async db=>{
+   const actor=subject&&await this.#actor(db,subject),now=Date.now(),r=await this.#registered(db,request.projectId,request.registrationRef);let valid=false;try{valid=Date.parse(request.issuedAt)<=now+5000&&Date.parse(request.expiresAt)>now&&verify('sha256',writerRequestReadBytes(request),{key:readHostPublicKey(r.spki),dsaEncoding:'ieee-p1363'},canonicalBase64(body.signature,64));}catch{}if(!valid)return writerFail('WRITER_PROOF_INVALID');
    let state=await this.#read(db,r.ref.id);if(state.projectId!==request.projectId)return writerFail('WRITER_REGISTRATION_CONFLICT');
-   if(state.head?.snapshot.phase==='ACTIVE'&&Date.parse(state.head.snapshot.expiresAt)>now&&!state.requests.length&&state.subject){const {requestRefs}=await this.persistence.requestExtension(db,await this.#actor(db,state.subject),state.projectId) as {requestRefs:unknown[]};if(requestRefs.length)state=await this.#read(db,r.ref.id);}
-   return{schemaVersion:1,projectId:state.projectId,installationId:this.access.installationId,runtime:this.runtime,head:state.head,requests:state.requests,observedAt:new Date(now).toISOString()};
+   if(state.head?.snapshot.phase==='ACTIVE'&&Date.parse(state.head.snapshot.expiresAt)>now&&!state.requests.length&&state.subject){if(!actor||!writerSame(state.subject,subject))return{subject:state.subject};const {requestRefs}=await this.persistence.requestExtension(db,actor,state.projectId) as {requestRefs:unknown[]};if(requestRefs.length)state=await this.#read(db,r.ref.id);}
+   return{value:{schemaVersion:1,projectId:state.projectId,installationId:this.access.installationId,runtime:this.runtime,head:state.head,requests:state.requests,observedAt:new Date(now).toISOString()}};
   });
+  let result=await run(null);if('subject'in result)result=await run(result.subject);return 'value'in result?result.value:writerFail('WRITER_REQUEST_CONFLICT');
  }
  async observe(body:unknown){
   if(!recordV1(body,['report','facts','signature']))return writerFail();const report:WriterReport=readWriterReport(body.report),facts=readWriterFactsV1(body.facts);if(report.factsHash!==writerFactsHash(facts))return writerFail('WRITER_PROOF_INVALID');
   // 버전이나 파일 해시가 설정과 다르면 어떤 상태도 바꾸지 않는다. 다시 확인해 설정을 고친 뒤에만 진행된다.
   if(!writerSame(facts.runtime,this.runtime))return writerFail('WRITER_RUNTIME_CHANGED');
-  return this.#transaction(async db=>{
-   const r=await this.#registered(db,report.projectId,report.registrationRef);verifyWriterObservationSignature(r.spki,body.signature,report,report,r.fingerprint,Date.now());
+  const run=(subject:WriterSubject|null)=>this.#transaction<{subject:WriterSubject}|{value:unknown}>(async db=>{
+   const actor=subject&&await this.#actor(db,subject),r=await this.#registered(db,report.projectId,report.registrationRef);verifyWriterObservationSignature(r.spki,body.signature,report,report,r.fingerprint,Date.now());
    const state=await this.#read(db,r.ref.id),request=state.requests.find(e=>writerSame(e.ref,report.requestRef));if(!request||state.projectId!==report.projectId)return writerFail('WRITER_REQUEST_CONFLICT');
    const assertion=writerAssertionOf(report.purpose,request.snapshot.payload.stage??null,facts);if(!assertion)return writerFail('WRITER_NOT_CONFIRMED');
+   if(!actor)return{subject:request.snapshot.subject};if(!writerSame(request.snapshot.subject,subject))return writerFail('WRITER_REQUEST_CONFLICT');
    const signature=createHash('sha256').update(String(body.signature)).digest('hex'),id=signature.slice(0,8)+'-'+signature.slice(8,12)+'-4'+signature.slice(13,16)+'-8'+signature.slice(17,20)+'-'+signature.slice(20,32);
    const evidence:WriterModelEvidence={transport:'REGISTERED_CONNECTOR',report,proofRef:{id,version:1,contentHash:writerRuntimeHash(facts.runtime)},factsRef:{id,version:1,contentHash:report.factsHash},assertion,credentialPurpose:report.purpose,registrationRef:report.registrationRef,observerRef:report.observerRef};
-   this.#source.verified.set(db,evidence);try{return await this.persistence.acceptObservation(db,await this.#actor(db,request.snapshot.subject),report);}finally{this.#source.verified.delete(db);}
+   this.#source.verified.set(db,evidence);try{return{value:await this.persistence.acceptObservation(db,actor,report)};}finally{this.#source.verified.delete(db);}
   });
+  let result=await run(null);if('subject'in result)result=await run(result.subject);return 'value'in result?result.value:writerFail('WRITER_REQUEST_CONFLICT');
  }
 }
 export type {WriterConfig};

@@ -1,25 +1,39 @@
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
+import {checkNumber,connectLink,readConnectLink} from '../../../contracts/runtime/pc-connect-link.ts';
 import {codexAgentArguments,requireReadySandbox,stopCodex} from '../../../apps/connector/runtime/codex-agent-process.ts';
-import {registerHost} from '../../../apps/connector/runtime/register-host.ts';
+import {findRegistration,registerHost} from '../../../apps/connector/runtime/register-host.ts';
 import {boundaryAllowsToken,boundaryRecord,separateFolders} from '../../../apps/connector/runtime/connector-home.ts';
+import {shortcutText} from '../../../apps/connector/runtime/desktop-connect.ts';
 import {writerServer} from '../../../apps/connector/runtime/writer-https.ts';
 import type {SavedChatGptLogin} from '../../../apps/connector/security/chatgpt-sign-in.ts';
 import {endSavedLogin,savedAccessToken} from '../../../apps/connector/security/saved-login.ts';
 
 const h='a'.repeat(64),ref=()=>({id:randomUUID(),version:5,contentHash:h}),nonce=()=>randomBytes(32).toString('base64url');
-function registration(waits:number,change:Record<string,unknown>={}){
- const id=randomUUID(),calls:string[]=[],messages:string[]=[],signed:any[]=[],connectorId=randomUUID(),registrationRef={...ref(),id},expiresAt=new Date(Date.now()+60_000).toISOString();
+function registration(waits:number,change:Record<string,unknown>={},lost:Record<string,number>={}){
+ const id=randomUUID(),calls:string[]=[],messages:string[]=[],signed:any[]=[],connectorId=randomUUID(),registrationRef={...ref(),id},expiresAt=new Date(Date.now()+60_000).toISOString(),registrationExpiresAt=new Date(Date.now()+600_000).toISOString(),drop=(name:string)=>{if((lost[name]??0)>0){lost[name]!--;throw Error('CONNECTOR_RESULT_UNKNOWN');}};let issuedOnce=false,proved=false;
  const payload={protocolVersion:1 as const,installationId:randomUUID(),registrationId:id,scopeDigest:h,publicKeyFingerprint:'f'.repeat(64),serverNonce:nonce(),clientNonce:nonce(),expiresAt,...change};
- const client={enroll:async()=>{calls.push('enroll');return {challenge:{id:randomUUID(),payload}};},prove:async()=>{calls.push('prove');return {};},exchange:async(_:string,v:any)=>{calls.push(v.kind);if(v.kind==='CHALLENGE'){if(waits-->0)throw Error('CONNECTOR_HUMAN_CONFIRMATION_REQUIRED');return {challenge:{id:randomUUID(),payload:{...payload,serverNonce:nonce()}}};}return {registrationRef,connectorRef:{id:connectorId},credential:'PRIVATE'};}} as any;
+ const client={enroll:async()=>{calls.push('enroll');drop('enroll');return {challenge:{id:randomUUID(),payload},registrationExpiresAt};},prove:async()=>{calls.push('prove');if(proved)throw Error('CONNECTOR_PROOF_NOT_PENDING');proved=true;drop('prove');return {};},find:async()=>{calls.push('find');return {registrationId:id,state:issuedOnce?'ISSUED':'CONFIRMED',registrationRef,connectorRef:{id:connectorId}};},exchange:async(_:string,v:any)=>{calls.push(v.kind);if(v.kind==='ISSUE'&&issuedOnce)throw Error('ALREADY_ISSUED_RECONCILE');if(v.kind==='CHALLENGE'){if(waits-->0)throw Error('CONNECTOR_HUMAN_CONFIRMATION_REQUIRED');return {challenge:{id:randomUUID(),payload:{...payload,serverNonce:nonce()}}};}issuedOnce=true;drop('ISSUE');return {registrationRef,connectorRef:{id:connectorId},credential:'PRIVATE'};}} as any;
  let clock=Date.now();const run=registerHost({client,key:{publicKeySpki:'spki',fingerprint:'f'.repeat(64)},sign:async v=>{signed.push(v);return 'sig';},registrationId:id,projectId:randomUUID(),oneTimeCode:'code',notify:m=>messages.push(m),sleep:async ms=>{clock+=ms;},now:()=>clock});
- return {run,calls,messages,signed,registrationRef,connectorId,payload};
+ return {run,calls,messages,signed,registrationRef,connectorId,payload,registrationExpiresAt,waited:()=>clock-Date.now()};
 }
 test('등록은 화면 확인을 기다린 뒤 새 임의값으로 끝내고, 자격은 돌려주지 않는다',async()=>{
  const r=registration(2),v=await r.run;assert.deepEqual(r.calls,['enroll','prove','CHALLENGE','CHALLENGE','CHALLENGE','ISSUE']);
  assert.deepEqual(v.registrationRef,r.registrationRef);assert.equal(v.connectorId,r.connectorId);assert.equal(v.installationId,r.payload.installationId);assert.equal(JSON.stringify(v).includes('PRIVATE'),false);
  assert.equal(new Set(r.signed.map(s=>s.clientNonce)).size,4);assert.match(r.messages[0]!,/f{64}/);
+});
+test('승인 요청은 첫 문제의 2분이 아니라 등록 기한으로 서명하고, 그때까지 기다린다',async()=>{
+ const r=registration(60);await r.run;assert.ok(r.waited()>170_000);
+ assert.equal(r.signed[0].expiresAt,r.payload.expiresAt);for(const s of r.signed.slice(1,-1))assert.equal(s.expiresAt,r.registrationExpiresAt);
+});
+test('응답을 잃으면 같은 요청을 다시 보내고, 발급까지 끝났으면 등록 정보를 조회해 이어 간다',async()=>{
+ const r=registration(0,{},{enroll:1,prove:1,ISSUE:1}),v=await r.run;assert.deepEqual(r.calls,['enroll','enroll','prove','prove','CHALLENGE','ISSUE','ISSUE','find']);
+ assert.deepEqual(v.registrationRef,r.registrationRef);assert.equal(v.connectorId,r.connectorId);
 });
 test('화면 확인이 오지 않으면 기한에 멈추고, 다른 등록의 문서는 서명하지 않는다',async()=>{
  await assert.rejects(registration(999).run,{message:'CONNECTOR_CHALLENGE_EXPIRED'});
@@ -71,4 +85,28 @@ test('연결 해제는 폐기 결과와 상관없이 이 PC의 로그인을 지�
 test('작업 폴더와 비밀 폴더는 서로 안에 있을 수 없다',()=>{
  assert.equal(separateFolders('D:\\work','C:\\Users\\x\\AnvilConnector'),true);assert.equal(separateFolders('D:\\work','D:\\work2'),true);
  for(const [a,b] of [['D:\\work','D:\\work'],['D:\\','D:\\home'],['D:\\home\\work','D:\\HOME']] as const)assert.equal(separateFolders(a,b),false,a+b);
+});
+test('연결 주소에는 일회 값의 원문이 없고, 화면은 같은 내용을 읽는다',async()=>{
+ const code=nonce(),v={fingerprint:'b'.repeat(64),host:'SINSAN-PC',folder:'D:\\작업\\내 프로젝트',startedAt:Date.parse('2026-12-24T00:00:00.000Z'),project:randomUUID()},link=await connectLink('https://localhost:3830',code,v),url=new URL(link);
+ assert.equal(url.origin+url.pathname+url.search,'https://localhost:3830/');assert.equal(link.includes(code),false);
+ const read=readConnectLink(url.hash)!;assert.equal(read.codeDigest,createHash('sha256').update(code).digest('hex'));assert.equal(JSON.stringify(read).includes(code),false);const {codeDigest:_,...rest}=read;assert.deepEqual(rest,v);
+ for(const bad of ['','#/connect/','#/connect/e30','#/projects',url.hash+'x!'])assert.equal(readConnectLink(bad),null,bad);
+});
+test('확인 번호는 6자리이고, 지문이나 일회 값이 다르면 달라진다',async()=>{
+ const a=await checkNumber('a'.repeat(64),'b'.repeat(64));assert.match(a,/^\d{3} \d{3}$/);assert.equal(a,await checkNumber('a'.repeat(64),'b'.repeat(64)));
+ assert.notEqual(a,await checkNumber('c'.repeat(64),'b'.repeat(64)));assert.notEqual(a,await checkNumber('a'.repeat(64),'d'.repeat(64)));
+});
+test('PC는 화면의 등록 요청이 생길 때까지 묻고, 기한이 지나면 멈춘다',async()=>{
+ let clock=0,asked=0;const wait=(found:number,until:number)=>findRegistration({client:{find:async()=>{if(++asked<found)throw Error(asked%2?'NOT_FOUND':'CONNECTOR_RESULT_UNKNOWN');return {registrationId:'r'};}} as any,code:'c',until,sleep:async ms=>{clock+=ms;},now:()=>clock});
+ assert.equal((await wait(4,60_000)).registrationId,'r');assert.equal(asked,4);asked=0;await assert.rejects(wait(9999,clock+60_000),{message:'CONNECT_NOT_APPROVED'});
+ await assert.rejects(findRegistration({client:{find:async()=>{throw Error('CONNECTOR_TLS_FAILED');}} as any,code:'c',until:clock+9999,sleep:async()=>{},now:()=>clock}),{message:'CONNECTOR_TLS_FAILED'});
+});
+test('바로가기는 한글과 %가 든 경로에서도 연결 명령을 그대로 넘긴다',{skip:process.platform!=='win32'},()=>{
+ const root=mkdtempSync(join(tmpdir(),'anvil-바로 가기-'));try{
+  const folder=join(root,'인증 & %TEMP% 100%');mkdirSync(folder);const script=join(folder,'connector.mjs'),ca=join(folder,'서버.crt'),file=join(root,'Anvil PC 연결.cmd');writeFileSync(script,'console.log(JSON.stringify(process.argv.slice(2)))');
+  writeFileSync(file,shortcutText({node:process.execPath,script,server:'https://localhost:3830',ca}));
+  const out=execFileSync('cmd.exe',['/d','/c','call','.\\Anvil PC 연결.cmd'],{encoding:'utf8',input:'\n',cwd:root});
+  assert.deepEqual(JSON.parse(out.split(/\r?\n/).find(v=>v.startsWith('['))!),['connect','--server','https://localhost:3830','--ca',ca]);
+ }finally{rmSync(root,{recursive:true,force:true});}
+ for(const bad of ['C:\\a"b','C:\\a\nb'])assert.throws(()=>shortcutText({node:bad,script:'x',server:'https://localhost:3830',ca:'y'}),{message:'CONNECTOR_SHORTCUT_INVALID'});
 });

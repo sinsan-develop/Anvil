@@ -53,18 +53,27 @@ export class ConnectorRegistrationProtocol {
   proofBytes(payload);await db.query('INSERT INTO anvil.connector_registration_challenges(id,project_id,registration_id,purpose,payload_json,expires_at,preflight_digest) VALUES($1,$2,$3,$4,$5,$6,$7)',[id,r.project_id,r.id,purpose,JSON.stringify(payload),payload.expiresAt,preflightDigest]);return{id,payload};
  }
  #view(row:any,generation=Number(row.generation)){return{registrationRef:registrationRef(row),connectorRef:connectorRef(row,generation),scopeDigest:row.scope_digest,grants:[],executionAuthorized:false};}
+ /** 일회 값을 아는 PC에게만 그 값으로 만든 등록을 알려 준다. 상태를 바꾸지 않으며 키 증명을 대신하지 않는다. */
+ async find(value:unknown){
+  if(!exact(value,'oneTimeCode'))throw new AuthFailure('CONNECTOR_PROTOCOL_INPUT_INVALID',422);canonicalBase64(value.oneTimeCode,32);
+  return this.#transaction(async db=>{
+   const hint=(await db.query('SELECT id FROM anvil.connector_registrations WHERE code_digest=$1',[contentHash(value.oneTimeCode)])).rows[0];if(!hint)throw new AuthFailure('NOT_FOUND',404);
+   const b=await this.#basis(db,hint.id),r=b.row;if(r.state!=='ISSUED')this.#pending(b);
+   return{value:{registrationId:r.id,projectId:r.project_id,state:r.state,registrationExpiresAt:r.expires_at.toISOString(),...this.#view(r)}};
+  });
+ }
  async enroll(value:unknown){
   if(!exact(value,'registrationId,oneTimeCode,observedHostFingerprint,clientNonce,connectorVersion,publicKeySpki')||!uuid(value.registrationId)||typeof value.connectorVersion!=='string'||!/^[A-Za-z0-9._+-]{1,80}$/.test(value.connectorVersion))throw new AuthFailure('CONNECTOR_PROTOCOL_INPUT_INVALID',422);
   canonicalBase64(value.oneTimeCode,32);canonicalBase64(value.clientNonce,32);const observed=publicKeyFingerprint(value.publicKeySpki),requestHash=contentHash(canonicalJson({...value,oneTimeCode:contentHash(value.oneTimeCode)}));
   return this.#transaction(async db=>{
    const b=await this.#basis(db,value.registrationId),r=b.row;this.#pending(b);
    if(observed!==value.observedHostFingerprint||observed!==r.expected_host_fingerprint||!equal(contentHash(value.oneTimeCode),r.code_digest))return this.#failure(db,b,'CONNECTOR_HOST_OR_CODE_MISMATCH');
-   if(r.state==='CHALLENGED'&&r.enroll_request_hash===requestHash){const challenge=(await db.query("SELECT id,payload_json FROM anvil.connector_registration_challenges WHERE registration_id=$1 AND purpose='HOST_PROOF' AND consumed_at IS NULL AND expires_at>$2",[r.id,b.now])).rows[0];if(!challenge)throw new AuthFailure('CONNECTOR_CHALLENGE_EXPIRED',412);return{value:{status:'HOST_PROOF_REQUIRED',...this.#view(r),challenge:{id:challenge.id,payload:challenge.payload_json}}};}
+   if(r.state==='CHALLENGED'&&r.enroll_request_hash===requestHash){const challenge=(await db.query("SELECT id,payload_json FROM anvil.connector_registration_challenges WHERE registration_id=$1 AND purpose='HOST_PROOF' AND consumed_at IS NULL AND expires_at>$2",[r.id,b.now])).rows[0];if(!challenge)throw new AuthFailure('CONNECTOR_CHALLENGE_EXPIRED',412);return{value:{status:'HOST_PROOF_REQUIRED',...this.#view(r),registrationExpiresAt:r.expires_at.toISOString(),challenge:{id:challenge.id,payload:challenge.payload_json}}};}
    if(r.state!=='CREATED'||r.code_consumed_at)return{failure:'CONNECTOR_ENROLLMENT_ALREADY_USED',status:409};
    await this.#event(db,b,'ENROLLED');const challenge=await this.#newChallenge(db,b,'HOST_PROOF',value.clientNonce);
    await db.query('UPDATE anvil.connectors SET public_key_spki=$2,connector_version=$3 WHERE id=$1',[r.connector_id,value.publicKeySpki,value.connectorVersion]);
    await db.query("UPDATE anvil.connector_registrations SET version=version+1,state='CHALLENGED',code_consumed_at=$2,enroll_request_hash=$3,observed_host_fingerprint=$4 WHERE id=$1",[r.id,b.now,requestHash,observed]);
-   return{value:{status:'HOST_PROOF_REQUIRED',...this.#view({...r,version:Number(r.version)+1,state:'CHALLENGED'}),challenge}};
+   return{value:{status:'HOST_PROOF_REQUIRED',...this.#view({...r,version:Number(r.version)+1,state:'CHALLENGED'}),registrationExpiresAt:r.expires_at.toISOString(),challenge}};
   });
  }
  async prove(id:string,value:unknown){

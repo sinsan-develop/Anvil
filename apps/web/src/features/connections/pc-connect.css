@@ -1,0 +1,12 @@
+.pc-connect{min-height:100vh;display:grid;place-items:center;padding:var(--space-4);box-sizing:border-box}
+.pc-connect h1{font-size:var(--text-lg);margin:0}
+.pc-connect .status-card{max-width:440px;margin:0;word-break:keep-all}
+.pc-connect select{width:100%}
+.pc-connect dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--space-1) var(--space-3);margin:var(--space-3) 0}
+.pc-connect dt{color:var(--color-text-muted)}
+.pc-connect dd{margin:0;overflow-wrap:anywhere}
+.pc-connect-number{display:flex;align-items:baseline;gap:var(--space-3);margin:var(--space-3) 0}
+.pc-connect-number span{color:var(--color-text-muted)}
+.pc-connect-number strong{font-size:var(--text-2xl);font-variant-numeric:tabular-nums;letter-spacing:.06em;min-height:1.3em}
+.pc-connect-new{margin-left:var(--space-2);color:var(--color-warning)}
+.pc-connect .action-row{display:flex;gap:var(--space-2);align-items:center;margin-top:var(--space-3)}
