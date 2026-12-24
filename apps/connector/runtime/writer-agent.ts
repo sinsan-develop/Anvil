@@ -1,6 +1,7 @@
 import type {RuntimeRefV1} from '../../../contracts/runtime/validation-v1.ts';
 import {writerSame,type WriterEvent,type WriterHead,type WriterReport} from '../../../contracts/runtime/project-writer-authority-v1.ts';
 import {writerAssertionOf,writerFactsHash,type WriterFactsV1,type WriterRuntimeV1} from '../../../contracts/runtime/writer-connector-v1.ts';
+import {runtimeAdvice} from './codex-install.ts';
 
 /** 이 PC가 띄운 실행자. count는 지금 살아 있는 수이고, 알 수 없으면 null이다. stop은 0이 되거나 60초가 지나면 돌아온다. */
 export interface AgentProcess{count():Promise<number|null>;start():Promise<void>;stop():Promise<void>}
@@ -11,12 +12,6 @@ export interface WriterServer{
 export interface WriterIdentity{installationId:string;projectId:string;registrationRef:RuntimeRefV1;connectorId:string;fingerprint:string}
 const unsure=new Set(['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT']);
 
-/** 실행 정보가 다를 때 사용자가 할 일. */
-function runtimeAdvice(server:WriterRuntimeV1,mine:WriterRuntimeV1):string{
- if(server.version!==mine.version)return `이 PC의 Codex는 ${mine.version}이고 서버는 ${server.version}을 씁니다. Codex ${server.version}을 설치한 뒤 다시 실행해 주세요.`;
- if(server.executableSha256!==mine.executableSha256)return `이 PC의 Codex 파일이 서버가 확인한 것과 다릅니다. Codex ${server.version}을 다시 설치한 뒤 실행해 주세요.`;
- return '이 PC의 Anvil 프로그램이 서버와 다른 버전입니다. 프로그램을 업데이트한 뒤 다시 실행해 주세요.';
-}
 export interface WriterAgentOptions{identity:WriterIdentity;runtime:WriterRuntimeV1;process:AgentProcess;server:WriterServer;notify:(message:string)=>void;now?:()=>number}
 /** 서버의 요청을 하나씩 확인하고, 직접 센 사실이 물음에 맞을 때만 보고한다. C2에서는 Agent에게 쓰기를 시키지 않으므로 쓰기 문은 늘 닫혀 있다. */
 export class WriterAgent{

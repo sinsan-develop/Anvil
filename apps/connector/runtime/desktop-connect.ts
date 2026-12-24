@@ -1,8 +1,9 @@
 import {execFile,spawn} from 'node:child_process';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {windowsFolder} from './windows-folder.ts';
 
-const system=(name:string)=>join(process.env.SystemRoot??'C:\\Windows','System32',name);
+const system=(name:string)=>join(windowsFolder(),'System32',name);
 async function powershell(script:string):Promise<string>{
  return (await promisify(execFile)(system('WindowsPowerShell\\v1.0\\powershell.exe'),['-NoProfile','-STA','-Command','[Console]::OutputEncoding=[Text.Encoding]::UTF8;'+script],{encoding:'utf8'})).stdout.replace(/^\uFEFF/,'').trim();
 }

@@ -5,7 +5,8 @@ import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {CodexAgentProcess,agentPermissions,requireReadySandbox,type CodexSession} from '../apps/connector/runtime/codex-agent-process.ts';
-import {codexRuntime,defaultCodex,defaultHome,openHome,separateFolders} from '../apps/connector/runtime/connector-home.ts';
+import {codexRuntime,findCodex} from '../apps/connector/runtime/codex-install.ts';
+import {defaultHome,openHome,separateFolders} from '../apps/connector/runtime/connector-home.ts';
 import type {AgentProcess} from '../apps/connector/runtime/writer-agent.ts';
 
 /** C2 2단계: 로그인과 모델 호출 없이 Codex의 격리만 확인한다. 합성 자료만 쓴다. 승인받은 뒤에만 실행한다. */
@@ -81,7 +82,7 @@ export async function runBoundaryCheck(o:{agent:BoundaryAgent;folders:BoundaryFo
 async function main(){
  const args=process.argv.slice(2),option=(name:string,other:string)=>{const at=args.indexOf(name);return at<0?other:args[at+1]!;};
  if(process.platform!=='win32'||args[0]!=='실행')throw Error('사용법: node scripts/run-codex-boundary-check.ts 실행 [--home <폴더>] [--codex <실행 파일>] (Windows, 승인 뒤에만)');
- const home=await openHome(option('--home',defaultHome())),executable=option('--codex',defaultCodex()),runtime=await codexRuntime(executable,home.helpers.run.sourceSha256);
+ const home=await openHome(option('--home',defaultHome())),[found]=findCodex(option('--codex','')||undefined);if(!found)throw Error('CODEX_NOT_FOUND');const executable=found.path,runtime=await codexRuntime(found,home.helpers.run.sourceSha256);
  const folders=prepareBoundaryFolders(join('D:\\tmp\\anvil-c2-boundary',new Date().toISOString().replace(/[:.]/g,'-')));if(!separateFolders(folders.root,home.root))throw Error('BOUNDARY_FOLDER_INVALID');
  // 도중에 멈춰도 예전 판정이 남지 않게 먼저 지운다.
  home.saveBoundary(runtime,'NOT_CHECKED');

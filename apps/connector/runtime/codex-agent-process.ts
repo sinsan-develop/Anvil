@@ -4,10 +4,11 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {codexTrialArguments,TrialSession} from '../adapters/primary/codex-trial-session.ts';
 import type {TrialHost} from '../adapters/primary/codex-trial-host.ts';
 import {remainingProcesses,startRunHost,type RunHost} from './codex-run-host.ts';
+import {programFiles,windowsFolder} from './windows-folder.ts';
 import type {AgentProcess} from './writer-agent.ts';
 
 export interface CodexSession{open(o:{experimentalApi:boolean}):Promise<unknown>;call(method:string,params:unknown,timeoutMs:number):Promise<any>}
-const pwsh='C:\\Program Files\\PowerShell\\7\\pwsh.exe',check="try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n'MODE ' + $ExecutionContext.SessionState.LanguageMode\n'CODEPAGE ' + [Console]::OutputEncoding.CodePage";
+const check="try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n'MODE ' + $ExecutionContext.SessionState.LanguageMode\n'CODEPAGE ' + [Console]::OutputEncoding.CodePage";
 /** 작업 폴더만 쓰고, Windows·Program Files·ProgramData만 더 읽는다. 적지 않은 곳은 읽기도 막힌다.
  * 명령이나 지시에 sandboxPolicy를 함께 넘기면 이 권한이 풀리므로 넘기지 않는다. */
 export const agentPermissions='anvil';
@@ -16,7 +17,7 @@ export const codexAgentArguments=(withChatGpt:boolean):string[]=>[...agentPermis
 /** 격리와 PowerShell이 확인한 상태와 다르면 시작하지 않는다. */
 export async function requireReadySandbox(session:CodexSession,cwd:string):Promise<void>{
  if((await session.call('windowsSandbox/readiness',{},60_000))?.status!=='ready')throw Error('CODEX_SANDBOX_NOT_READY');
- const v=await session.call('command/exec',{command:[pwsh,'-NoProfile','-Command',check],cwd,processId:'ready',timeoutMs:30_000,permissionProfile:agentPermissions},60_000);
+ const v=await session.call('command/exec',{command:[join(programFiles(),'PowerShell','7','pwsh.exe'),'-NoProfile','-Command',check],cwd,processId:'ready',timeoutMs:30_000,permissionProfile:agentPermissions},60_000);
  if(v?.exitCode!==0||!/^MODE FullLanguage\r?$/m.test(v.stdout)||!/^CODEPAGE 65001\r?$/m.test(v.stdout))throw Error('CODEX_SHELL_NOT_READY');
 }
 /** 진행 중인 지시를 중지하고, 남은 명령을 정리하고, 입력을 닫은 뒤 0이 될 때까지 최대 60초 센다. 강제로 끝내지 않는다. */
@@ -30,8 +31,8 @@ export async function stopCodex(o:{session:CodexSession|null;threads:ReadonlyMap
 }
 /** 로그인·설정은 CODEX_HOME으로 나눈다. LOCALAPPDATA는 이 PC의 것을 써야 격리 안 PowerShell이 정상 모드로 돈다. */
 export function codexEnvironment(root:string,token?:string):Record<string,string>{
- const system='C:\\Windows',profile=join(root,'profile'),temp=join(root,'temp');for(const v of [join(profile,'AppData','Roaming'),join(root,'codex'),temp])mkdirSync(v,{recursive:true});
- return {SystemRoot:system,WINDIR:system,SystemDrive:'C:',ComSpec:system+'\\System32\\cmd.exe',PATHEXT:'.COM;.EXE;.BAT;.CMD',PATH:[system+'\\System32',system,system+'\\System32\\WindowsPowerShell\\v1.0',dirname(process.execPath)].join(';'),
+ const system=windowsFolder(),profile=join(root,'profile'),temp=join(root,'temp');for(const v of [join(profile,'AppData','Roaming'),join(root,'codex'),temp])mkdirSync(v,{recursive:true});
+ return {SystemRoot:system,WINDIR:system,SystemDrive:system.slice(0,2),ComSpec:system+'\\System32\\cmd.exe',PATHEXT:'.COM;.EXE;.BAT;.CMD',PATH:[system+'\\System32',system,system+'\\System32\\WindowsPowerShell\\v1.0',dirname(process.execPath)].join(';'),
   HOME:profile,USERPROFILE:profile,APPDATA:join(profile,'AppData','Roaming'),LOCALAPPDATA:process.env.LOCALAPPDATA!,CODEX_HOME:join(root,'codex'),TEMP:temp,TMP:temp,NO_COLOR:'1',RUST_LOG:'error',...(token?{ACCESS_TOKEN:token}:{})};
 }
 export interface CodexAgentOptions{helper:string;helperHash:string;executable:string;executableHash:string;cwd:string;stateDirectory:string;codexRoot:string;/** 보관한 로그인이 없으면 null. 로그인 없이도 켜지지만 지시는 할 수 없다. */token:()=>Promise<string|null>;/** 경계 확인만 바꿔 쓴다. 제품은 늘 기본값이다. */ready?:(session:CodexSession,cwd:string)=>Promise<void>;/** 로그인 없는 경계 확인만 원문을 남긴다. */record?:(entry:unknown)=>void}

@@ -5,6 +5,7 @@ import {uptime} from 'node:os';
 import {isAbsolute,join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileSha256} from './connector-helpers.ts';
+import {windowsFolder} from './windows-folder.ts';
 
 /** 실행용 도우미(CodexRunHost.cs)의 조종. 남은 프로세스를 스스로 강제로 끝내지 않는다. */
 export interface RunProcess{pid:number;image:string;startedAt:string}
@@ -24,7 +25,7 @@ function ended(directory:string,r:RunRecord,bootAt:number):boolean{
  try{const v=JSON.parse(readFileSync(resultOf(directory,r.group),'utf8'));return v.group===r.group&&v.remaining===0;}catch{return false;}
 }
 async function group(helper:string,mode:'count'|'force',name:string):Promise<{found:boolean;processes:RunProcess[]}>{
- const child=spawn(helper,[mode,name],{shell:false,windowsHide:true,timeout:20_000,env:{SystemRoot:'C:\\Windows'},stdio:['ignore','pipe','ignore']});let text='';child.stdout.setEncoding('utf8').on('data',v=>{text+=v;});
+ const child=spawn(helper,[mode,name],{shell:false,windowsHide:true,timeout:20_000,env:{SystemRoot:windowsFolder()},stdio:['ignore','pipe','ignore']});let text='';child.stdout.setEncoding('utf8').on('data',v=>{text+=v;});
  const code=await new Promise<number|null>((ok,fail)=>{child.on('error',fail);child.on('close',ok);}).catch(()=>-1);
  const line=text.split(/\r?\n/).find(v=>v.startsWith('C '));if(code!==0||!line)throw Error('RUN_GROUP_UNKNOWN');const v=JSON.parse(line.slice(2));if(v.kind!=='GROUP')throw Error('RUN_GROUP_UNKNOWN');return v;
 }
