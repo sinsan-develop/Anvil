@@ -42,6 +42,13 @@ try{
  if(![Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'){throw '64비트 Intel/AMD Windows에서만 설치할 수 있습니다.'}
  $data=$Json|ConvertFrom-Json;[void][IO.Directory]::CreateDirectory($root)
  if(!(Test-Path -LiteralPath $app) -and (Test-Path -LiteralPath "$app.old")){Move-Folder "$app.old" $app}
+ if(Test-Path -LiteralPath $app){Say 'Anvil PC 연결을 새로 바꿉니다. 연결 정보는 그대로 둡니다.'}else{
+  Say 'Anvil PC 연결을 설치합니다. 이 PC의 폴더에서 Anvil이 일을 할 수 있게 하는 프로그램입니다.'
+  Say '  Node  : 연결 프로그램을 실행하는 데 씁니다.'
+  Say '  Codex : Anvil이 이 PC에서 일을 맡기는 AI 작업 도구입니다. 이미 맞는 버전이 있으면 받지 않습니다.'
+  Say "설치 위치: $root"
+  Say '지금 로그인한 Windows 사용자에게만 설치하며 관리자 권한은 필요 없습니다. 지울 때는 Windows 설정의 "설치된 앱"에서 지웁니다.'
+ }
  if(Get-Open){Say '"Anvil PC 연결" 창을 닫아 주세요. 닫으면 이어서 설치합니다.';while(Get-Open){Start-Sleep -Seconds 1}}
 
  $node="$root\node\$($data.node.version)"

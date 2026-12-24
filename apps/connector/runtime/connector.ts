@@ -13,7 +13,7 @@ import {forceRemaining,remainingProcesses,type RunProcess} from './codex-run-hos
 import {codexPicker,codexRuntime,type CodexInstall,findCodex} from './codex-install.ts';
 import {fileSha256} from './connector-helpers.ts';
 import {defaultHome,openHome,separateFolders,single,type ConnectorConfig,type ConnectorHome} from './connector-home.ts';
-import {desktopFolder,openBrowser,pickFolder,shortcutText} from './desktop-connect.ts';
+import {desktopFolder,onEnter,openBrowser,pickFolder,shortcutText} from './desktop-connect.ts';
 import {findRegistration,registerHost} from './register-host.ts';
 import {TrustHttpsClient} from './trust-https.ts';
 import {WriterAgent} from './writer-agent.ts';
@@ -64,8 +64,9 @@ async function connect(home:ConnectorHome,codex:FindCodex,o:{server?:string;ca?:
   // 어떤 버전이 필요한지는 연결한 뒤에 서버가 알려 준다.
   if(!codex().length)say('이 PC에서 Codex를 찾지 못했습니다. 연결한 뒤 설치할 버전을 알려 드립니다.');const left=await remainingProcesses(runOptions(home));if(left===null||left.length)throw Error('RUN_STILL_REMAINING');
   const startedAt=Date.now(),code=randomBytes(32).toString('base64url'),until=startedAt+connectWindowMs,link=await connectLink(client.origin,code,{fingerprint:saved.fingerprint,host:hostname(),folder,startedAt,project});
-  console.log('\n  확인 번호  '+await checkNumber(saved.fingerprint,await sha256Hex(code))+'\n');say('브라우저에서 번호가 같은지 보고 "연결"을 눌러 주세요. 이 창은 닫지 마세요.');await openBrowser(link);
-  const found=await findRegistration({client,code,until,sleep:wait});if(typeof found.registrationId!=='string'||typeof found.projectId!=='string')throw Error('CONNECTOR_RESPONSE_INVALID');
+  console.log('\n  확인 번호  '+await checkNumber(saved.fingerprint,await sha256Hex(code))+'\n');say('브라우저에서 번호가 같은지 보고 "연결"을 눌러 주세요. 이 창은 닫지 마세요.');
+  const open=()=>openBrowser(link).catch(()=>say('브라우저를 열지 못했습니다.'));await open();say('브라우저가 열리지 않았거나 닫았으면 이 창에서 Enter를 누르세요. 다시 엽니다.');const stop=onEnter(process.stdin,open);
+  const found=await findRegistration({client,code,until,sleep:wait}).finally(stop);if(typeof found.registrationId!=='string'||typeof found.projectId!=='string')throw Error('CONNECTOR_RESPONSE_INVALID');
   const identity=await registerHost({client,key:saved,sign:async v=>(await home.keys.signHostProof(keyId,v)).signature,registrationId:found.registrationId,projectId:found.projectId,oneTimeCode:code,notify:say,proved:'연결하고 있습니다.',sleep:wait});
   home.save({...home.config()!,folder,connection:{origin:client.origin,ca,identity}});say('이 PC를 등록했습니다. 폴더를 확인합니다.');await watch(home,codex,folder,true);
  }finally{release();}

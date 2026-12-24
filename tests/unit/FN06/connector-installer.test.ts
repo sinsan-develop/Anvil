@@ -65,6 +65,11 @@ test('받은 파일의 해시가 다르거나 끊기면 멈추고, 이전 프로
  const next={...packages,codex:{...packages.codex,version:'0.173.0',sha256:'0'.repeat(64),executableSha256:'1'.repeat(64)}},again=await install(p,{packages:next}).done;
  assert.equal(again.code,1);assert.equal(readFileSync(p.at('app','runtime','connector.mjs'),'utf8'),bundle.files['runtime/connector.mjs']);assert.ok(existsSync(p.at('codex','0.172.0','bin','codex.exe')));
 });
+test('무엇을 왜 어디에 설치하는지 받기 전에 알리고, 다시 설치할 때는 짧게 알린다',{skip},async()=>{
+ const p=pc(),first=await install(p).done;assert.equal(first.code,0,first.out);const intro=first.out.slice(0,first.out.indexOf('내려받습니다'));
+ for(const word of [/Anvil PC 연결을 설치합니다/,/Node\s*: 연결 프로그램을 실행/,/Codex\s*: Anvil이 이 PC에서 일을 맡기는/,/설치된 앱/,/관리자 권한/])assert.match(intro,word);assert.ok(intro.includes(p.at()),intro);
+ const again=await install(p).done;assert.match(again.out,/새로 바꿉니다/);assert.doesNotMatch(again.out,/일을 맡기는/);
+});
 test('받다 만 파일은 이어서 받는다',{skip},async()=>{
  const p=ready(),all=content['/codex.tar.gz']!;mkdirSync(p.at('downloads'),{recursive:true});writeFileSync(p.at('downloads',packages.codex.sha256+'.part'),all.subarray(0,50));
  assert.equal((await install(p).done).code,0);assert.equal(readFileSync(p.at('codex','0.172.0','bin','codex.exe'),'utf8'),'fake codex');
