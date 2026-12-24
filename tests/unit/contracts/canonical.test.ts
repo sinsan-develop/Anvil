@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canonicalJson, contentHash, parseWireJson } from '../../../contracts/canonical.ts';
+import { rememberCanonical, canonicalJson, contentHash, parseWireJson } from '../../../contracts/canonical.ts';
 
 test('객체 키순서와 음수0은 정규화하고 배열순서는 보존한다', () => {
   assert.equal(canonicalJson({ z: -0, a: ['한글', 1.5] }), '{"a":["한글",1.5],"z":0}');
@@ -21,4 +21,14 @@ test('wire 중복키·escape로 위장한 중복키와 범위 밖 숫자를 거�
     assert.throws(() => parseWireJson(raw), /INPUT_INVALID/);
   }
   assert.deepEqual(parseWireJson('{"a":[{"a":1},{"a":2}],"b":true}'), { a: [{ a: 1 }, { a: 2 }], b: true });
+});
+
+test('기억한 값은 다시 펼치지 않고 같은 글자를 내며, 얼려서 뒤에 바뀌지 않는다', () => {
+  const plain = { b: [1, { z: '한글', a: null }], a: 'x' }, text = canonicalJson(plain), kept = rememberCanonical(structuredClone(plain));
+  assert.ok(Object.isFrozen(kept) && Object.isFrozen(kept.b) && Object.isFrozen(kept.b[1]));
+  assert.throws(() => { (kept.b[1] as { z: string }).z = '바뀜'; }, TypeError);
+  const read = Object.getOwnPropertyDescriptors; let reads = 0;
+  Object.getOwnPropertyDescriptors = ((v: object) => { reads++; return read(v); }) as typeof read;
+  try { assert.equal(canonicalJson(kept), text); assert.equal(reads, 0); assert.equal(canonicalJson({ list: [kept, kept] }), `{"list":[${text},${text}]}`); } finally { Object.getOwnPropertyDescriptors = read; }
+  assert.throws(() => rememberCanonical({ v: Number.NaN }), /INPUT_INVALID/);
 });

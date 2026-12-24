@@ -32,9 +32,9 @@ export class ApprovalGate{
 }
 
 export interface TrialRecord{n:number;at:string;direction:'IN'|'OUT'|'ERR'|'NOTE';line:string;codec?:string}
-export interface TurnOptions{threadId:string;text:string;gate:ApprovalGate;timeoutMs:number;sandboxPolicy?:unknown;/** 끝나면 중지를 보낸다 */interruptWhen?:()=>Promise<void>}
+export interface TurnOptions{threadId:string;text:string;gate:Pick<ApprovalGate,'decide'>;timeoutMs:number;sandboxPolicy?:unknown;/** 제품 지시가 쓰는 이름 붙은 권한. sandboxPolicy를 함께 넘기면 이 권한이 풀리므로 둘 중 하나만 보낸다 */permissions?:string;/** 답의 형식(JSON Schema) */outputSchema?:unknown;/** Codex가 지시를 받았을 때 */onStarted?:(turnId:string)=>void;/** 명령 같은 항목이 시작될 때 */onItem?:(item:any)=>void;/** 끝나면 중지를 보낸다 */interruptWhen?:()=>Promise<void>}
 export interface TurnResult{turnId:string;status:string;errorCode:string|null;approvals:{method:string;itemId:string|null;command:string|null;answer:ApprovalAnswer;reason:string}[];items:any[];unfinished:string[];message:string;interruptedAt:number|null}
-interface Active{started:Map<string,any>;completed:Map<string,any>;approvals:TurnResult['approvals'];gate:ApprovalGate;done:PromiseWithResolvers<any>}
+interface Active{started:Map<string,any>;completed:Map<string,any>;approvals:TurnResult['approvals'];gate:Pick<ApprovalGate,'decide'>;onItem?:(item:any)=>void;done:PromiseWithResolvers<any>}
 
 export class TrialSession{
  readonly #host:TrialHost;readonly #record:(value:TrialRecord)=>void;readonly #token:string|undefined;
@@ -70,7 +70,7 @@ export class TrialSession{
    a?.approvals.push({method:m.method,itemId:p.itemId??null,command:p.command??null,...decision});this.#send({id:m.id,result:{decision:decision.answer}});return;
   }
   if(!a)return;
-  if(m.method==='item/started')a.started.set(p.item?.id,p.item);
+  if(m.method==='item/started'){a.started.set(p.item?.id,p.item);a.onItem?.(p.item);}
   else if(m.method==='item/completed')a.completed.set(p.item?.id,p.item);
   else if(m.method==='turn/completed')a.done.resolve(p.turn);
  }
@@ -91,10 +91,10 @@ export class TrialSession{
   this.#send({id,method,params});return this.#within(waiting.promise,timeoutMs,method);
  }
  async turn(o:TurnOptions):Promise<TurnResult>{
-  if(this.#active)throw Error('TRIAL_TURN_ACTIVE');
-  const a:Active={started:new Map(),completed:new Map(),approvals:[],gate:o.gate,done:Promise.withResolvers<any>()};this.#active=a;let interruptedAt:number|null=null;
+  if(this.#active)throw Error('TRIAL_TURN_ACTIVE');if(o.permissions!==undefined&&o.sandboxPolicy!==undefined)throw Error('TRIAL_REQUEST_INVALID turn/start');
+  const a:Active={started:new Map(),completed:new Map(),approvals:[],gate:o.gate,...(o.onItem?{onItem:o.onItem}:{}),done:Promise.withResolvers<any>()};this.#active=a;let interruptedAt:number|null=null;
   try{
-   const {turn:first}=await this.call('turn/start',{threadId:o.threadId,input:[{type:'text',text:o.text}],effort:'low',approvalPolicy:'untrusted',approvalsReviewer:'user',sandboxPolicy:o.sandboxPolicy??{type:'readOnly',networkAccess:false}},60_000);
+   const {turn:first}=await this.call('turn/start',{threadId:o.threadId,input:[{type:'text',text:o.text}],effort:'low',approvalPolicy:'untrusted',approvalsReviewer:'user',...(o.permissions!==undefined?{permissions:o.permissions}:{sandboxPolicy:o.sandboxPolicy??{type:'readOnly',networkAccess:false}}),...(o.outputSchema===undefined?{}:{outputSchema:o.outputSchema})},60_000);o.onStarted?.(first.id);
    const finished=this.#within(a.done.promise,o.timeoutMs,'turn');finished.catch(()=>{});
    if(o.interruptWhen){
     // 신호가 오기 전에 지시가 끝나면 중지를 보내지 않는다.

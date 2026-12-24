@@ -58,6 +58,11 @@ test('격리가 준비되지 않았거나 PowerShell이 제한 모드이면 시�
  await assert.rejects(requireReadySandbox(session('notConfigured',''),'D:\\x'),{message:'CODEX_SANDBOX_NOT_READY'});
  for(const out of ['MODE ConstrainedLanguage\r\nCODEPAGE 65001','MODE FullLanguage\r\nCODEPAGE 949'])await assert.rejects(requireReadySandbox(session('ready',out),'D:\\x'),{message:'CODEX_SHELL_NOT_READY'});
 });
+test('PowerShell 7이 없는 PC는 Windows에 있는 PowerShell로 같은 확인을 한다',async()=>{
+ const used=async(has:(path:string)=>boolean,stdout='MODE FullLanguage\r\nCODEPAGE 65001\r\n')=>{let command:string[]=[];await requireReadySandbox({open:async()=>{},call:async(m,p:any)=>{if(m==='windowsSandbox/readiness')return{status:'ready'};command=p.command;return{exitCode:0,stdout};}},'D:\\x',has);return command[0]!;};
+ assert.match(await used(()=>true),/\\PowerShell\\7\\pwsh\.exe$/);assert.match(await used(()=>false),/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/);
+ await assert.rejects(used(()=>false,'MODE ConstrainedLanguage\r\nCODEPAGE 65001'),{message:'CODEX_SHELL_NOT_READY'});
+});
 test('Agent는 작업 폴더와 기본 도구 경로만 읽는 권한으로 켜고, 시작 확인도 같은 권한으로 한다',async()=>{
  for(const login of [false,true]){
   const args=codexAgentArguments(login);for(const v of ['default_permissions="anvil"','permissions.anvil.filesystem={":minimal"="read",":workspace_roots"="write"}','permissions.anvil.network={enabled=false}','windows.sandbox="mxc"'])assert.equal(args[args.indexOf(v)-1],'-c',v);
@@ -122,4 +127,13 @@ test('바로가기는 한글과 %가 든 경로에서도 연결 명령을 그대
 test('화면에서 해제하면 오류 코드 없이 해제했다고 알리고, 로그인이 바뀐 것과 구별한다',()=>{
  assert.match(endings.WRITER_REGISTRATION_REVOKED!,/^화면에서 연결을 해제했습니다\./);assert.doesNotMatch(endings.WRITER_REGISTRATION_CONFLICT!,/해제했습니다/);
  for(const text of Object.values(endings))assert.doesNotMatch(text,/[A-Z]{3,}_/);
+});
+test('PC 시계 때문에 거절된 요청은 서버 시각에 맞춰 한 번만 다시 보낸다',async()=>{
+ const identity={installationId:randomUUID(),projectId:randomUUID(),registrationRef:ref(),connectorId:randomUUID(),fingerprint:h},runtime={agent:'CODEX',version:'0.172.0',executableSha256:h,helperSourceSha256:h,isolation:'WINDOWS_MXC'};
+ const run=async(skew:number,accept=true)=>{const sent:number[]=[],server=()=>Date.now()-skew;const s=writerServer({identity,sign:async()=>'sig',post:async(_,v:any)=>{const issued=Date.parse(v.request.issuedAt);sent.push(issued-server());
+  const ok=accept&&issued<=server()+5000&&Date.parse(v.request.expiresAt)>server();return ok?{status:200,at:server(),body:JSON.stringify({schemaVersion:1,projectId:identity.projectId,installationId:identity.installationId,runtime,head:null,requests:[],observedAt:new Date(server()).toISOString()})}:{status:403,at:server(),body:'{"code":"WRITER_PROOF_INVALID"}'};}});return {s,sent};};
+ for(const skew of [3_600_000,-3_600_000]){const v=await run(skew);await v.s.requests();assert.equal(v.sent.length,2);assert.ok(Math.abs(v.sent[1]!)<2000);await v.s.requests();assert.equal(v.sent.length,3,'맞춘 뒤에는 바로 통과한다');}
+ // 시계가 맞는데 거절됐으면 서명이 틀린 것이다. 다시 보내지 않는다.
+ const same=await run(0,false);await assert.rejects(same.s.requests(),{message:'WRITER_PROOF_INVALID'});assert.equal(same.sent.length,1);
+ const always=await run(3_600_000,false);await assert.rejects(always.s.requests(),{message:'WRITER_PROOF_INVALID'});assert.equal(always.sent.length,2);
 });

@@ -24,10 +24,10 @@ export function boundaryAllowsToken(text:string,runtime:WriterRuntimeV1):boolean
 
 export async function openHome(root:string){
  if(process.platform!=='win32'||!isAbsolute(root)||resolve(root)!==root)throw Error('CONNECTOR_HOME_INVALID');
- const at=(name:string)=>join(root,name);for(const v of ['bin','keys','token','run','codex'])mkdirSync(at(v),{recursive:true});
+ const at=(name:string)=>join(root,name);for(const v of ['bin','keys','token','run','codex','missions','mission-run','mission-codex'])mkdirSync(at(v),{recursive:true});
  const helpers={keys:await buildConnectorHelper('ProtectedStore',at('bin')),token:await buildConnectorHelper('TokenStore',at('bin')),run:await buildConnectorHelper('CodexRunHost',at('bin'))};
  const file=at('connector.json'),options=(h:{path:string;sha256:string},folder:string)=>({executablePath:h.path,protectedRoot:at(folder),expectedExecutableHash:h.sha256});
- return {root,helpers,keys:new WindowsProtectedStore(options(helpers.keys,'keys')),tokens:new WindowsTokenStore(options(helpers.token,'token')),runDirectory:at('run'),codexRoot:at('codex'),
+ return {root,helpers,keys:new WindowsProtectedStore(options(helpers.keys,'keys')),tokens:new WindowsTokenStore(options(helpers.token,'token')),runDirectory:at('run'),codexRoot:at('codex'),/** 읽기 임무는 쓰기용 실행자와 폴더를 나눠, 한쪽의 남은 프로세스 확인이 다른 쪽과 섞이지 않게 한다. */missionDirectory:at('missions'),missionRunDirectory:at('mission-run'),missionCodexRoot:at('mission-codex'),
   config():ConnectorConfig|null{if(!existsSync(file))return null;const v=JSON.parse(readFileSync(file,'utf8'));if(v?.schemaVersion!==1||typeof v.keyId!=='string'||!/^[0-9a-f]{64}$/.test(v.fingerprint)||v.connection===undefined)throw Error('CONNECTOR_CONFIG_INVALID');return v;},
   save(v:ConnectorConfig){writeFileSync(file+'.new',JSON.stringify(v,null,1)+'\n');renameSync(file+'.new',file);},
   tokenAllowed(runtime:WriterRuntimeV1):boolean{try{return boundaryAllowsToken(readFileSync(at('boundary-check.json'),'utf8'),runtime);}catch{return false;}},

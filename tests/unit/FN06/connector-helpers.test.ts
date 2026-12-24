@@ -1,3 +1,4 @@
+import {missionExchangeBytes} from '../../../contracts/runtime/agent-mission-v1.ts';
 import assert from 'node:assert/strict';
 import {createHash,createPublicKey,randomBytes,randomUUID,verify} from 'node:crypto';
 import {copyFileSync,existsSync,renameSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
@@ -53,8 +54,8 @@ test('등록 키는 요청 조회와 관측 보고만 서명하고, 서버가 �
  const base={schemaVersion:1,installationId:read.installationId,projectId:read.projectId,authorityEpoch:1,registrationRef:read.registrationRef,observerRef:{id:randomUUID(),version:1,contentHash:key.fingerprint},requestRef:ref(),nonceDigest:h(),scopeHash:h(),factsHash:h(),observedAt:iso(0),expiresAt:iso(60_000)} as const;
  const boot=(purpose:string)=>({...base,phase:'BOUNDARY_BOOTSTRAP',purpose,leaseId:null,executionId:null,executionGeneration:null,expectedHeadRef:null}) as unknown as WriterReport,live=(purpose:string)=>({...base,phase:'LEASE_CURRENT',purpose,leaseId:randomUUID(),executionId:randomUUID(),executionGeneration:2,expectedHeadRef:ref(3)}) as unknown as WriterReport;
  for(const report of [boot('WRITER_BOUNDARY'),boot('SOURCE_WRITE_BOUNDARY'),live('WRITER_AUTHORITY'),live('SOURCE_WRITE_FENCE')])assert.equal(valid(writerReportBytes(report),await store.signWriterDocument(keyId,report)),true,report.purpose);
- const good=live('WRITER_AUTHORITY') as any;
- for(const bad of [{...read,expiresAt:iso(60_001)},{...read,purpose:'OTHER'},{...read,extra:1},{...good,observerRef:ref()},{...good,phase:'BOUNDARY_BOOTSTRAP'},{...good,leaseId:null},{...good,expiresAt:iso(120_001)},{...good,factsHash:'x'},{...good,requestRef:null},{...good,authorityEpoch:0}])await assert.rejects(store.signWriterDocument(keyId,bad as any),{message:'PROTECTED_STORE_FAILED'});
+ const good=live('WRITER_AUTHORITY') as any,mission={...read,purpose:'MISSION_EXCHANGE' as const,bodyHash:h()};assert.equal(valid(missionExchangeBytes(mission),await store.signWriterDocument(keyId,mission)),true);
+ for(const bad of [{...read,expiresAt:iso(60_001)},{...read,purpose:'OTHER'},{...read,extra:1},{...read,bodyHash:h()},{...mission,bodyHash:'x'},{...mission,expiresAt:iso(60_001)},{...good,observerRef:ref()},{...good,phase:'BOUNDARY_BOOTSTRAP'},{...good,leaseId:null},{...good,expiresAt:iso(120_001)},{...good,factsHash:'x'},{...good,requestRef:null},{...good,authorityEpoch:0}])await assert.rejects(store.signWriterDocument(keyId,bad as any),{message:'PROTECTED_STORE_FAILED'});
 });
 
 test('토큰 저장: 저장·읽기·교체·삭제가 되고 파일에는 원문이 없다',{skip},async()=>{

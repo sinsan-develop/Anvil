@@ -15,7 +15,7 @@ const unsure=new Set(['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT']);
 export interface WriterAgentOptions{identity:WriterIdentity;runtime:WriterRuntimeV1;process:AgentProcess;server:WriterServer;notify:(message:string)=>void;now?:()=>number}
 /** 서버의 요청을 하나씩 확인하고, 직접 센 사실이 물음에 맞을 때만 보고한다. C2에서는 Agent에게 쓰기를 시키지 않으므로 쓰기 문은 늘 닫혀 있다. */
 export class WriterAgent{
- readonly #o:WriterAgentOptions;#stopped=false;/** 마지막으로 확인한 쓰기 기한. 두 시계 중 하나라도 지나면 끝난 것이다. */#until:{wall:number;elapsed:number}|null=null;#ended=false;
+ readonly #o:WriterAgentOptions;#stopped=false;/** 마지막으로 확인한 쓰기 기한. 두 시계 중 하나라도 지나면 끝난 것이다. */#until:{wall:number;elapsed:number}|null=null;#ended=false;/** 마지막 답의 서버 시각과 그때의 경과 시간. */#served={at:0,elapsed:0};
  constructor(o:WriterAgentOptions){this.#o=o;}
  #left(){const u=this.#until;return u?Math.min(u.wall-(this.#o.now??Date.now)(),u.elapsed-performance.now()):Infinity;}
  /** 기한이 지났으면 서버에 닿지 않아도 실행자에게 멈추라고 한다. 다 끝나지 않아도 강제로 끝내지 않는다. 만료는 회수가 아니므로 권한은 화면에서 회수해야 끝난다. */
@@ -28,6 +28,7 @@ export class WriterAgent{
   await this.#expire();const wall=(this.#o.now??Date.now)(),elapsed=performance.now(),left=this.#left();let expiring:Promise<void>|undefined;
   const timer=!this.#ended&&left<60_000?setTimeout(()=>{expiring=this.#expire();expiring.catch(()=>{});},Math.max(0,left)+1):undefined;
   let state;try{state=await this.#o.server.requests();}finally{clearTimeout(timer);await expiring;}
+  this.#served={at:Date.parse(state.observedAt),elapsed:performance.now()};
   const head=state.head?.snapshot;if(head&&['RESERVED','ACTIVE','RECLAIM_PENDING'].includes(head.phase)){const left=Date.parse(head.expiresAt)-Date.parse(state.observedAt);this.#until={wall:wall+left,elapsed:elapsed+left};if(left>0)this.#ended=false;}else this.#until=null;
   if(head?.phase!=='RECLAIM_PENDING')await this.#expire();return state;
  }
@@ -53,7 +54,9 @@ export class WriterAgent{
   return {phase,expiresAt:state.head?.snapshot.expiresAt??null,processes:await process.count()};
  }
  #report(request:WriterEvent,facts:WriterFactsV1):WriterReport{
-  const s=request.snapshot,i=this.#o.identity,now=(this.#o.now??Date.now)();
+  const s=request.snapshot,i=this.#o.identity;
+  // PC 시계는 서버와 다를 수 있다. 서버가 답한 시각에 그 뒤 지난 시간만 더하면 서버의 지금보다 늦지 않다.
+  const now=Math.max(Math.floor(this.#served.at+performance.now()-this.#served.elapsed),Date.parse(s.at)||0);
   return {schemaVersion:1,phase:s.leaseId===null?'BOUNDARY_BOOTSTRAP':'LEASE_CURRENT',purpose:s.payload.purpose,installationId:i.installationId,projectId:i.projectId,authorityEpoch:s.authorityEpoch,leaseId:s.leaseId,executionId:s.executionId,executionGeneration:s.executionGeneration,expectedHeadRef:s.payload.expectedHeadRef,registrationRef:i.registrationRef,observerRef:{id:i.connectorId,version:1,contentHash:i.fingerprint},requestRef:request.ref,nonceDigest:s.nonceDigest!,scopeHash:s.scopeHash,factsHash:writerFactsHash(facts),observedAt:new Date(now).toISOString(),expiresAt:new Date(Math.min(now+60_000,Date.parse(s.expiresAt))).toISOString()};
  }
 }

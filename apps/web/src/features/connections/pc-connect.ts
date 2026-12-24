@@ -16,6 +16,7 @@ export const connectPermissions:readonly (readonly [string,string])[]=[
  ['registerConnector','PC 등록 요청'],['confirmConnectorRegistration','PC 등록 확인'],['revokeConnector','PC 연결 해제'],
  ['saveSourceRoot','작업 폴더 등록'],['reviseSourceRoot','작업 폴더 고치기'],['revokeSourceRoot','작업 폴더 등록 취소'],
  ['establishProjectWriterBoundary','쓰기 범위 확인'],['revokeProjectWriterAuthority','쓰기 권한 회수'],['readProjectWriterAuthority','쓰기 권한 상태 보기'],
+ ['requestAgentMission','읽기 전용 임무 시키기'],['reviewAgentMission','임무 답변 확인'],
 ];
 export const connectFile='anvil/result.txt';
 const policyMs=30*86_400_000,sessionMs=12*3_600_000,writerOperations=new Set(['establishProjectWriterBoundary','revokeProjectWriterAuthority','readProjectWriterAuthority']);

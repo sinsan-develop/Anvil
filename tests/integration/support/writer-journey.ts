@@ -21,8 +21,9 @@ for (const op of operations) assert.ok(screenOperations.has(op), '화면에서 �
 export const openAdmin = async () => { const admin = new Pool({ ...validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG!, 'utf8')), 'migrator'), max: 1 }); await requireDisposableDb(admin); return admin; };
 
 /** 실제 등록 API로 PC를 등록하고, 등록 키로 서명하는 PC 역할을 한다. */
-export async function openWriterQa(registrationMs = 600_000) {
-  const qa = await openDefinitionQa(operations, [], undefined, runtime);
+export async function openWriterQa(registrationMs = 600_000, more: string[] = []) {
+  for (const op of more) assert.ok(screenOperations.has(op), '화면에서 줄 수 없는 권한: ' + op);
+  const qa = await openDefinitionQa([...operations, ...more], [], undefined, runtime);
   /** 로그인이 끝난 뒤 같은 브라우저에서 다시 로그인하고 비밀번호를 확인한다. 세션 번호는 새로 생긴다. */
   const relogin = async () => { const cookie = qa.access.deviceCookie(qa.user, qa.own.clientId), made = await qa.access.login(qa.loginName, qa.password, '연결 정의 QA', qa.loginName, cookie); assert.equal(made.clientId, qa.own.clientId); const next = await qa.access.reauthenticate(made.token, made.csrfToken, qa.password, qa.loginName); Object.assign(qa.own, next); Object.assign(qa.headers, { cookie: '__Host-anvil.sid=' + next.token, 'x-anvil-csrf': next.csrfToken }); };
   return { qa, relogin, ...await registerPc(qa, registrationMs) };

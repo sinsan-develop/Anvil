@@ -1,0 +1,101 @@
+-- Agent에게 시킨 임무, PC가 보낸 진행 기록, 사람의 확인을 남긴다. 세 표는 추가만 한다.
+-- 앱 역할에는 표 권한을 주지 않고 아래 공개 함수 네 개의 실행 권한만 준다. 기존 표·정책·권한은 바꾸지 않는다.
+-- PC 서명은 서버가 확인한다. 여기서는 등록이 지금 유효한지와 순번만 확인한다.
+DO $check$BEGIN IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'MISSION_MIGRATOR_REQUIRED';END IF;END;$check$;
+
+CREATE TABLE anvil.agent_missions(
+ project_id uuid NOT NULL REFERENCES anvil.projects(id),id uuid NOT NULL,content_hash text NOT NULL CHECK(content_hash~'^[0-9a-f]{64}$'),snapshot_json jsonb NOT NULL,
+ assignment_id uuid NOT NULL,registration_id uuid NOT NULL REFERENCES anvil.connector_registrations(id),server_command_id uuid NOT NULL UNIQUE REFERENCES anvil.commands(id),
+ created_by uuid NOT NULL REFERENCES anvil.users(id),requested_at timestamptz NOT NULL,expires_at timestamptz NOT NULL,
+ PRIMARY KEY(project_id,id),CHECK(expires_at>requested_at AND expires_at<=requested_at+interval '2 hours'),CHECK(octet_length(snapshot_json::text)<=600000)
+);
+CREATE INDEX agent_missions_assignment ON anvil.agent_missions(project_id,assignment_id,requested_at DESC);
+CREATE INDEX agent_missions_registration ON anvil.agent_missions(registration_id,requested_at DESC);
+CREATE TABLE anvil.agent_mission_events(
+ project_id uuid NOT NULL,mission_id uuid NOT NULL,sequence integer NOT NULL CHECK(sequence BETWEEN 1 AND 500),event_id uuid NOT NULL,
+ kind text NOT NULL CHECK(kind IN('DELIVERED','RECEIVED','PROGRESS','ANSWERED','FAILED')),payload_json jsonb NOT NULL CHECK(jsonb_typeof(payload_json)='object' AND octet_length(payload_json::text)<=200000),
+ at timestamptz NOT NULL,received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(project_id,mission_id,sequence),UNIQUE(project_id,event_id),FOREIGN KEY(project_id,mission_id) REFERENCES anvil.agent_missions(project_id,id),CHECK((kind='DELIVERED')=(sequence=1))
+);
+CREATE TABLE anvil.agent_mission_reviews(
+ project_id uuid NOT NULL,mission_id uuid NOT NULL,decision text NOT NULL CHECK(decision IN('ACCEPTED','REVISE')),reason text NOT NULL CHECK(octet_length(reason)<=20000 AND(decision='ACCEPTED' OR btrim(reason)<>'')),
+ server_command_id uuid NOT NULL UNIQUE REFERENCES anvil.commands(id),created_by uuid NOT NULL REFERENCES anvil.users(id),created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(project_id,mission_id),FOREIGN KEY(project_id,mission_id) REFERENCES anvil.agent_missions(project_id,id)
+);
+DO $rls$DECLARE t text;BEGIN FOREACH t IN ARRAY ARRAY['agent_missions','agent_mission_events','agent_mission_reviews'] LOOP
+ EXECUTE format('ALTER TABLE anvil.%I ENABLE ROW LEVEL SECURITY',t);EXECUTE format('ALTER TABLE anvil.%I FORCE ROW LEVEL SECURITY',t);EXECUTE format('REVOKE ALL ON anvil.%I FROM PUBLIC,anvil_v3_app',t);
+ -- 고치기·지우기 정책이 없으므로 표 소유자도 남긴 기록을 바꾸지 못한다.
+ EXECUTE format('CREATE POLICY agent_mission_owner_read ON anvil.%I FOR SELECT TO anvil_v3_migrator USING(true)',t);EXECUTE format('CREATE POLICY agent_mission_owner_insert ON anvil.%I FOR INSERT TO anvil_v3_migrator WITH CHECK(true)',t);
+END LOOP;END;$rls$;
+
+-- 내부: 방금 저장한 사람 명령인지 확인한다. 권한 정책은 서버가 같은 거래에서 확인하고 명령에 묶어 둔다.
+CREATE FUNCTION anvil.agent_mission_command(s uuid,a uuid,c uuid,p uuid,command uuid,op text,target jsonb) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+ PERFORM anvil.writer_access_human(s,a,c,p);
+ PERFORM 1 FROM anvil.commands k JOIN anvil.permission_policies q ON q.project_id=p JOIN anvil.permission_policy_versions n ON n.project_id=q.project_id AND n.policy_id=q.id AND n.version=q.head_version
+  WHERE k.id=command AND k.scope_kind='PROJECT' AND k.project_id=p AND k.actor_id=a AND k.client_id=c AND k.state='APPLIED' AND k.operation=op AND k.received_at>clock_timestamp()-interval '30 seconds'
+   AND k.result_ref->'data'->'ref'=target AND k.policy_ref=jsonb_build_object('id',q.id,'version',q.head_version,'contentHash',n.content_hash);
+ IF NOT FOUND THEN RAISE EXCEPTION 'MISSION_RECEIPT_INVALID' USING ERRCODE='42501';END IF;
+END;$$;
+
+-- ① 사람이 시킨 임무 저장. 끝나지 않은 임무가 있으면 새로 시키지 못한다.
+CREATE FUNCTION anvil.agent_mission_request(s uuid,a uuid,c uuid,p uuid,command uuid,mission jsonb) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE v jsonb=mission->'snapshot';rid uuid=(mission->'snapshot'->'registrationRef'->>'id')::uuid;
+BEGIN
+ PERFORM anvil.agent_mission_command(s,a,c,p,command,'requestAgentMission',mission->'ref');
+ IF v->>'projectId' IS DISTINCT FROM p::text OR v->>'missionId' IS DISTINCT FROM mission->'ref'->>'id' OR mission->'ref'->>'contentHash' IS DISTINCT FROM anvil.fn01_hash(v) OR v->>'mode' IS DISTINCT FROM 'READ'
+  OR (v->>'requestedAt')::timestamptz>clock_timestamp() OR (v->>'requestedAt')::timestamptz<clock_timestamp()-interval '10 seconds' THEN RAISE EXCEPTION 'MISSION_INPUT_INVALID';END IF;
+ IF anvil.writer_access_registration(rid) IS DISTINCT FROM p THEN RAISE EXCEPTION 'WRITER_REGISTRATION_CONFLICT' USING ERRCODE='42501';END IF;
+ IF EXISTS(SELECT 1 FROM anvil.agent_missions m WHERE m.project_id=p AND m.expires_at>clock_timestamp() AND NOT EXISTS(SELECT 1 FROM anvil.agent_mission_events e WHERE e.project_id=p AND e.mission_id=m.id AND e.kind IN('ANSWERED','FAILED'))) THEN RAISE EXCEPTION 'MISSION_ALREADY_OPEN';END IF;
+ INSERT INTO anvil.agent_missions(project_id,id,content_hash,snapshot_json,assignment_id,registration_id,server_command_id,created_by,requested_at,expires_at)
+  VALUES(p,(v->>'missionId')::uuid,mission->'ref'->>'contentHash',v,(v->'assignmentRef'->>'id')::uuid,rid,command,a,(v->>'requestedAt')::timestamptz,(v->>'expiresAt')::timestamptz);
+END;$$;
+
+-- ② 사람의 확인. 답을 받은 임무에 한 번만 남긴다.
+CREATE FUNCTION anvil.agent_mission_review(s uuid,a uuid,c uuid,p uuid,command uuid,target jsonb,verdict text,note text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+ PERFORM anvil.agent_mission_command(s,a,c,p,command,'reviewAgentMission',target);
+ IF NOT EXISTS(SELECT 1 FROM anvil.agent_missions m JOIN anvil.agent_mission_events e ON e.project_id=m.project_id AND e.mission_id=m.id AND e.kind='ANSWERED' WHERE m.project_id=p AND m.id=(target->>'id')::uuid AND m.content_hash=target->>'contentHash') THEN RAISE EXCEPTION 'MISSION_NOT_ANSWERED';END IF;
+ IF EXISTS(SELECT 1 FROM anvil.agent_mission_reviews r WHERE r.project_id=p AND r.mission_id=(target->>'id')::uuid) THEN RAISE EXCEPTION 'MISSION_ALREADY_REVIEWED';END IF;
+ INSERT INTO anvil.agent_mission_reviews(project_id,mission_id,decision,reason,server_command_id,created_by) VALUES(p,(target->>'id')::uuid,verdict,note,command,a);
+END;$$;
+
+-- ③ 화면이 읽는 최근 임무 열 개. 보낸 본문은 가장 최근 것만 준다. 같은 진행 기록은 마지막 것만 준다.
+CREATE FUNCTION anvil.agent_mission_read(s uuid,a uuid,c uuid,p uuid,assignment uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+ PERFORM anvil.writer_access_caller();PERFORM anvil.fn01_active(s,a,c);
+ IF NOT EXISTS(SELECT 1 FROM anvil.project_members m WHERE m.project_id=p AND m.user_id=a AND m.participation='OWNER' AND m.revoked_at IS NULL) THEN RAISE EXCEPTION 'WRITER_ACCESS_DENIED' USING ERRCODE='42501';END IF;
+ RETURN(SELECT COALESCE(jsonb_agg(jsonb_build_object('ref',jsonb_build_object('id',m.id,'version',1,'contentHash',m.content_hash),'snapshot',CASE WHEN m.n=1 THEN m.snapshot_json ELSE m.snapshot_json-'prompt' END,'expired',m.expires_at<=clock_timestamp(),
+   'events',(SELECT COALESCE(jsonb_agg(jsonb_build_object('sequence',e.sequence,'eventId',e.event_id,'kind',e.kind,'at',to_char(e.at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'payload',e.payload_json) ORDER BY e.sequence),'[]'::jsonb) FROM anvil.agent_mission_events e
+     WHERE e.project_id=p AND e.mission_id=m.id AND(e.kind<>'PROGRESS' OR NOT EXISTS(SELECT 1 FROM anvil.agent_mission_events l WHERE l.project_id=p AND l.mission_id=m.id AND l.kind='PROGRESS' AND l.sequence>e.sequence))),
+   'review',(SELECT jsonb_build_object('decision',r.decision,'reason',r.reason,'reviewedAt',to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) FROM anvil.agent_mission_reviews r WHERE r.project_id=p AND r.mission_id=m.id)) ORDER BY m.n),'[]'::jsonb)
+  FROM(SELECT x.*,row_number() OVER(ORDER BY x.requested_at DESC,x.id) n FROM anvil.agent_missions x WHERE x.project_id=p AND x.assignment_id=assignment ORDER BY x.requested_at DESC,x.id LIMIT 10) m);
+END;$$;
+
+-- ④ PC의 왕복 하나. 기록을 순번대로 붙이고, 이 PC가 맡은 끝나지 않은 임무와 마지막 순번을 돌려준다.
+CREATE FUNCTION anvil.agent_mission_exchange(rid uuid,target jsonb,events jsonb) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE pid uuid;m anvil.agent_missions;last anvil.agent_mission_events;old anvil.agent_mission_events;e jsonb;
+BEGIN
+ pid=anvil.writer_access_registration(rid);
+ IF jsonb_typeof(target)='object' THEN
+  SELECT * INTO m FROM anvil.agent_missions x WHERE x.project_id=pid AND x.id=(target->>'id')::uuid AND x.registration_id=rid AND x.content_hash=target->>'contentHash';
+  IF NOT FOUND THEN RAISE EXCEPTION 'MISSION_NOT_FOUND';END IF;
+  FOR e IN SELECT value FROM jsonb_array_elements(events) LOOP
+   SELECT * INTO last FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id ORDER BY x.sequence DESC LIMIT 1;
+   IF (e->>'sequence')::integer<=COALESCE(last.sequence,0) THEN
+    SELECT * INTO old FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id AND x.sequence=(e->>'sequence')::integer;
+    IF old.event_id::text IS DISTINCT FROM e->>'eventId' OR old.kind IS DISTINCT FROM e->>'kind' OR old.payload_json IS DISTINCT FROM e->'payload' OR old.at IS DISTINCT FROM (e->>'at')::timestamptz THEN RAISE EXCEPTION 'MISSION_EVENT_CONFLICT';END IF;
+    CONTINUE;
+   END IF;
+   IF (e->>'sequence')::integer<>COALESCE(last.sequence,0)+1 THEN RAISE EXCEPTION 'MISSION_EVENT_GAP';END IF;
+   IF last.kind IN('ANSWERED','FAILED') OR e->>'kind' IN('PROGRESS','ANSWERED') AND last.kind='DELIVERED' OR e->>'kind'='RECEIVED' AND last.kind<>'DELIVERED' THEN RAISE EXCEPTION 'MISSION_EVENT_CONFLICT';END IF;
+   IF last.sequence IS NULL AND m.expires_at<=clock_timestamp() THEN RAISE EXCEPTION 'MISSION_EXPIRED';END IF;
+   INSERT INTO anvil.agent_mission_events(project_id,mission_id,sequence,event_id,kind,payload_json,at) VALUES(pid,m.id,(e->>'sequence')::integer,(e->>'eventId')::uuid,e->>'kind',e->'payload',(e->>'at')::timestamptz);
+  END LOOP;
+ END IF;
+ RETURN(SELECT jsonb_build_object('ref',jsonb_build_object('id',x.id,'version',1,'contentHash',x.content_hash),'snapshot',x.snapshot_json,'lastSequence',COALESCE(l.sequence,0)) FROM anvil.agent_missions x
+  LEFT JOIN LATERAL(SELECT z.sequence,z.kind FROM anvil.agent_mission_events z WHERE z.project_id=pid AND z.mission_id=x.id ORDER BY z.sequence DESC LIMIT 1) l ON true
+  WHERE x.registration_id=rid AND x.project_id=pid AND COALESCE(l.kind,'')NOT IN('ANSWERED','FAILED') AND(x.expires_at>clock_timestamp() OR l.sequence IS NOT NULL) ORDER BY x.requested_at DESC,x.id LIMIT 1);
+END;$$;
+REVOKE ALL ON FUNCTION anvil.agent_mission_command(uuid,uuid,uuid,uuid,uuid,text,jsonb),anvil.agent_mission_request(uuid,uuid,uuid,uuid,uuid,jsonb),anvil.agent_mission_review(uuid,uuid,uuid,uuid,uuid,jsonb,text,text),anvil.agent_mission_read(uuid,uuid,uuid,uuid,uuid),anvil.agent_mission_exchange(uuid,jsonb,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION anvil.agent_mission_request(uuid,uuid,uuid,uuid,uuid,jsonb),anvil.agent_mission_review(uuid,uuid,uuid,uuid,uuid,jsonb,text,text),anvil.agent_mission_read(uuid,uuid,uuid,uuid,uuid),anvil.agent_mission_exchange(uuid,jsonb,jsonb) TO anvil_v3_app;

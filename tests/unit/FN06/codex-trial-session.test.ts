@@ -95,3 +95,9 @@ test('실행 인자에 토큰이 없고, 하위 명령에 토큰을 넘기지 �
  assert.ok(text.includes('model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"'));assert.equal(offline.join(' ').includes('openai_chatgpt_plan'),false);
  assert.deepEqual(real.slice(-4),['app-server','--listen','stdio://','--strict-config']);assert.equal(/danger|bypass|full-access/i.test(text),false);
 });
+test('제품 지시는 이름 붙은 권한만 넘긴다. sandboxPolicy를 함께 넘겨 권한을 풀 수 없다',async()=>{
+ const sent=async(extra:object)=>{let params:any;const f=fake((m,send)=>{if(m.method==='turn/start'){params=m.params;send({id:m.id,result:{turn:turn('inProgress')}});send({method:'turn/completed',params:{threadId:'t',turn:turn('completed')}});}});await f.session.turn({threadId:'t',text:'x',gate:new ApprovalGate(work,null),timeoutMs:1000,...extra});return params;};
+ const product=await sent({permissions:'anvil'});assert.equal(product.permissions,'anvil');assert.equal('sandboxPolicy' in product,false);
+ const trial=await sent({});assert.deepEqual(trial.sandboxPolicy,{type:'readOnly',networkAccess:false});assert.equal('permissions' in trial,false);
+ await assert.rejects(sent({permissions:'anvil',sandboxPolicy:{type:'dangerFullAccess'}}),{message:'TRIAL_REQUEST_INVALID turn/start'});
+});

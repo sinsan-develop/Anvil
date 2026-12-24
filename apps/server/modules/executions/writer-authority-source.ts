@@ -22,7 +22,7 @@ const channelProfileRef=constantRef('c2000000-0000-4000-8000-000000000001',{chan
 export const writerRuntimeRef=(runtime:WriterRuntimeV1):RuntimeRefV1=>({id:'c2000000-0000-4000-8000-000000000002',version:1,contentHash:writerRuntimeHash(runtime)});
 
 /** 등록의 expires_at은 등록 절차의 기한이라 보지 않는다. 믿어도 되는지는 active로만 판단한다(DB의 writer_access_registration과 같은 함수). 로그인이 끝나도 연결은 남고, 사람의 명령은 저장소가 로그인을 따로 확인한다. */
-async function registrationRow(db:Pick<PoolClient,'query'>,pid:string,id:string){
+export async function registrationRow(db:Pick<PoolClient,'query'>,pid:string,id:string){
  const rows=(await db.query('SELECT r.*,h.public_key_spki,h.status AS connector_status,h.revoked_at AS connector_revoked_at,anvil.writer_registration_state(r.id) AS trust FROM anvil.connector_registrations r JOIN anvil.connectors h ON h.project_id=r.project_id AND h.id=r.connector_id AND h.registration_id=r.id WHERE r.project_id=$1 AND r.id=$2',[pid,id])).rows;
  if(rows.length!==1)return writerFail('WRITER_REGISTRATION_CONFLICT');const r=rows[0];
  return{ref:registrationRef(r),connectorId:r.connector_id as string,fingerprint:r.expected_host_fingerprint as string,spki:r.public_key_spki as string,revoked:r.state==='REVOKED',paused:r.trust==='PAUSED',active:r.state==='ISSUED'&&r.revoked_at===null&&r.connector_status==='TRUSTED'&&r.connector_revoked_at===null&&r.trust==='TRUSTED'};

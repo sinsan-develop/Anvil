@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
+import {missionExchangeBytes,missionProgress,missionRef,readMissionBody,readMissionExchange,readMissionReply,understandingOf,type MissionEvent} from '../../../contracts/runtime/agent-mission-v1.ts';
+
+const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,ref=(n:number)=>({id:id(n),version:1,contentHash:String(n).repeat(64).slice(0,64)}),at='2026-12-25T00:00:00.000Z';
+const event=(sequence:number,kind:MissionEvent['kind'],payload:object={}):any=>({sequence,eventId:id(100+sequence),kind,at,payload});
+const request={schemaVersion:1,purpose:'MISSION_EXCHANGE',installationId:id(1),projectId:id(2),registrationRef:ref(3),bodyHash:'a'.repeat(64),nonce:'A'.repeat(43),issuedAt:at,expiresAt:'2026-12-25T00:00:30.000Z'};
+const answer={purpose:'목적',baseline:'기준',decisions:'결정',currentPosition:'지금',gaps:'부족',nextAction:'다음'};
+
+test('PC 왕복 문서는 정한 칸과 60초 안의 기한만 받고 서명 바이트에 용도를 넣는다',()=>{
+ assert.deepEqual(readMissionExchange(request),request);
+ assert.equal(missionExchangeBytes(request).toString('utf8'),'ANVIL_MISSION_EXCHANGE_V1\0'+canonicalJson(request));
+ for(const bad of [{...request,extra:1},{...request,purpose:'WRITER_REQUEST_READ'},{...request,nonce:'짧음'},{...request,bodyHash:'x'},{...request,expiresAt:at},{...request,expiresAt:'2026-12-25T00:01:00.001Z'}])assert.throws(()=>readMissionExchange(bad),/MISSION_INPUT_INVALID/);
+});
+test('진행 기록은 순번이 이어지고 종류마다 정한 내용만 담는다',()=>{
+ const ok=[event(1,'DELIVERED'),event(2,'RECEIVED'),event(3,'PROGRESS',{commands:2,declined:1}),event(4,'ANSWERED',{text:JSON.stringify(answer),commands:2,declined:1,fileChanges:0})];
+ assert.deepEqual(readMissionBody({missionRef:ref(4),events:ok}).events,ok);assert.deepEqual(readMissionBody({missionRef:null,events:[]}),{missionRef:null,events:[]});
+ for(const events of [[event(1,'DELIVERED'),event(3,'RECEIVED')],[event(1,'OTHER' as any)],[event(1,'DELIVERED',{note:'x'})],[event(1,'ANSWERED',{text:'',commands:0,declined:0,fileChanges:0})],[event(1,'ANSWERED',{text:'가'.repeat(30000),commands:0,declined:0,fileChanges:0})],[event(1,'FAILED',{code:'소문자'})]])assert.throws(()=>readMissionBody({missionRef:ref(4),events}),/MISSION_INPUT_INVALID/);
+ assert.throws(()=>readMissionBody({missionRef:null,events:[ok[0]]}),/MISSION_INPUT_INVALID/);
+});
+test('상태 문구는 실제로 받은 기록에서만 나온다',()=>{
+ const s=(kinds:MissionEvent['kind'][],expired=false,reviewed=false)=>missionProgress(kinds,expired,reviewed);
+ assert.equal(s([]),'요청함');assert.equal(s(['DELIVERED']),'전달됨');assert.equal(s(['DELIVERED','RECEIVED']),'Agent가 받음');assert.equal(s(['DELIVERED','RECEIVED','PROGRESS']),'실행 중');
+ assert.equal(s(['DELIVERED','RECEIVED','ANSWERED']),'결과 제출됨');assert.equal(s(['DELIVERED','RECEIVED','ANSWERED'],true,true),'검수 완료');assert.equal(s(['DELIVERED','FAILED']),'끝내지 못함');
+ assert.equal(s([],true),'전달되지 않음');assert.equal(s(['DELIVERED','RECEIVED'],true),'결과 확인 안 됨');
+});
+test('답이 정한 여섯 칸이 아니면 꾸며 내지 않고 null이다',()=>{
+ assert.deepEqual(understandingOf(JSON.stringify(answer)),answer);
+ for(const bad of ['그냥 글',JSON.stringify({...answer,gaps:1}),JSON.stringify({purpose:'x'}),'null'])assert.equal(understandingOf(bad),null);
+});
+test('PC는 서버가 준 임무의 해시와 프로젝트가 맞을 때만 받는다',()=>{
+ const snapshot={schemaVersion:1,purpose:'AGENT_MISSION',missionId:id(5),projectId:id(2),mode:'READ',assignmentRef:ref(6),contextBundleRef:null,previousRef:null,registrationRef:ref(3),prompt:'임무를 설명해 주세요.',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z'} as const;
+ const runtime={agent:'CODEX',version:'0.172.0',executableSha256:'a'.repeat(64),helperSourceSha256:'b'.repeat(64),isolation:'WINDOWS_MXC'},reply={schemaVersion:1,installationId:id(1),projectId:id(2),runtime,mission:{ref:missionRef(snapshot),snapshot,lastSequence:0},observedAt:at};
+ assert.equal(missionRef(snapshot).contentHash,contentHash(canonicalJson(snapshot)));assert.deepEqual(readMissionReply(reply),reply);assert.equal(readMissionReply({...reply,mission:null}).mission,null);
+ for(const mission of [{...reply.mission,snapshot:{...snapshot,prompt:'바뀜'}},{...reply.mission,lastSequence:-1}])assert.throws(()=>readMissionReply({...reply,mission}),/MISSION_INPUT_INVALID/);
+ assert.throws(()=>readMissionReply({...reply,projectId:id(9)}),/MISSION_INPUT_INVALID/);
+});

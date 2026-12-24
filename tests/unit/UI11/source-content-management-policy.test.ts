@@ -19,6 +19,8 @@ const additions=[['defineSourceContentPolicy','소스 내용 정책 관리 저�
 const laterPreparationAdditions=[['08c299657',['readNormalUnderstandingResponse','createTransferManifest','readTransferManifest']]] as const;
 // 2026-12-24 승인: 화면만으로 쓰기 권한 전 과정을 진행할 수 있게 더한 목적.
 const writerAdditions=[['establishProjectWriterBoundary','쓰기 경계 확인 요청'],['revokeProjectWriterAuthority','쓰기 권한 회수 요청'],['readProjectWriterAuthority','쓰기 권한 상태 조회']] as const;
+// C3 읽기 전용 임무(2026-12-25)가 더한 목적 두 개.
+const missionAdditions=[['requestAgentMission','읽기 전용 임무 요청'],['reviewAgentMission','임무 답변 확인']] as const;
 const ops=additions.map(([op])=>op),hash=(v:unknown)=>contentHash(canonicalJson(v));
 const preserved={ruleId:'KEEP',subjectRef:{kind:'HUMAN',userId:uid},operations:['registerConnection'],targetScopes:[{kind:'PROJECT',projectId:pid}],disposition:'DENY',limitPolicyRef:null,expiresAt:expiry};
 function policy(rules:Record<string,any>[]){const body={rules,reason:'기존 정책 보존',reviewRefs:[]};return {...body,ref:{id,version:1,contentHash:hash(body)},createdAt:'2026-11-20T00:00:00.000Z'};}
@@ -45,9 +47,10 @@ test('고정 기존 표에서 PROJECT_MATERIAL 두 목적만 추가, 모든 다�
  for(const profile of Object.keys(policyEditorOperations) as PolicyEditorProfile[]){
   if(profile==='PROJECT_PREPARATION'){
    // 이후 별도 승인 커밋이 PROJECT_PREPARATION에만 추가한 목적은 그 도입 커밋 원문과 같아야 하고, 나머지는 기준표와 같아야 한다.
-   const laterOps=new Set<string>([...laterPreparationAdditions.flatMap(([,names])=>names),...writerAdditions.map(([op])=>op)]);
+   const laterOps=new Set<string>([...laterPreparationAdditions.flatMap(([,names])=>names),...writerAdditions.map(([op])=>op),...missionAdditions.map(([op])=>op)]);
    assert.deepEqual(policyEditorOperations[profile].filter(([op])=>!laterOps.has(op)),expected[profile]);
    assert.deepEqual(policyEditorOperations[profile].filter(([op])=>writerAdditions.some(([added])=>added===op)),writerAdditions);
+   assert.deepEqual(policyEditorOperations[profile].filter(([op])=>missionAdditions.some(([added])=>added===op)),missionAdditions);
    for(const [commit,names] of laterPreparationAdditions){
     const introduced=(await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(execFileSync('git',['show',commit+':apps/web/src/features/connections/policy-editor-profile.ts'],{encoding:'utf8'}))).toString('base64'))).policyEditorOperations.PROJECT_PREPARATION;
     for(const name of names)assert.deepEqual(policyEditorOperations[profile].filter(([op])=>op===name),introduced.filter(([op]:[string,string])=>op===name));

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 function invalid(): never { throw new Error('INPUT_INVALID'); }
+const remembered = new WeakMap<object, string>();
 
 export function canonicalJson(value: unknown): string {
   const active = new Set<object>();
@@ -12,6 +13,7 @@ export function canonicalJson(value: unknown): string {
       if (!Number.isFinite(item) || (Number.isInteger(item) && !Number.isSafeInteger(item))) return invalid();
       return JSON.stringify(item);
     }
+    if (typeof item === 'object') { const kept = remembered.get(item); if (kept !== undefined) return kept; }
     if (typeof item !== 'object' || active.has(item) || Object.getOwnPropertySymbols(item).length) return invalid();
     const prototype = Object.getPrototypeOf(item);
     if (!Array.isArray(item) && prototype !== Object.prototype && prototype !== null) return invalid();
@@ -37,6 +39,14 @@ export function canonicalJson(value: unknown): string {
     } finally { active.delete(item); }
   }
   return encode(value, 0);
+}
+
+/** 값을 끝까지 얼리고 정규 글자를 기억한다. 얼린 값은 바뀌지 않으므로 다시 펼치지 않아도 결과가 같다. */
+export function rememberCanonical<T extends object>(value: T): T {
+  const text = canonicalJson(value);
+  const freeze = (item: unknown): void => { if (item && typeof item === 'object' && !remembered.has(item)) { Object.values(item).forEach(freeze); Object.freeze(item); } };
+  freeze(value); remembered.set(value, text);
+  return value;
 }
 
 export function contentHash(value: string | Uint8Array): string {

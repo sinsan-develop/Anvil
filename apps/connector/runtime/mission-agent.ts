@@ -1,0 +1,87 @@
+import {randomUUID} from 'node:crypto';
+import {closeSync,existsSync,fsyncSync,mkdirSync,openSync,readFileSync,renameSync,rmSync,writeSync} from 'node:fs';
+import {join} from 'node:path';
+import {missionEnds,missionLimits,readMissionEvent,type MissionBody,type MissionEvent,type MissionReply,type MissionSnapshot} from '../../../contracts/runtime/agent-mission-v1.ts';
+import {canonicalJson} from '../../../contracts/canonical.ts';
+import type {RuntimeRefV1} from '../../../contracts/runtime/validation-v1.ts';
+import type {WriterIdentity} from './writer-agent.ts';
+
+export interface MissionResult{text:string;commands:number;declined:number;fileChanges:number}
+/** Agent를 켜서 임무 하나를 시키고 끈다. received는 Agent가 지시를 받았을 때, progress는 명령 수가 바뀔 때 부른다. */
+export interface MissionRunner{run(o:{prompt:string;timeoutMs:number;received:()=>void;progress:(commands:number,declined:number)=>void}):Promise<MissionResult>;stop():Promise<void>}
+export interface MissionServer{exchange(body:MissionBody):Promise<MissionReply>}
+type Counts={commands:number;declined:number};type Payload={DELIVERED:Record<string,never>;RECEIVED:Record<string,never>;PROGRESS:Counts;ANSWERED:MissionResult;FAILED:{code:string}};
+
+/** 서버가 받았다고 할 때까지 이 PC에 남기는 기록. 뒤에 붙이기만 하고, 쓰다 만 마지막 줄은 버린다. */
+class Journal{
+ readonly ref:RuntimeRefV1;readonly events:MissionEvent[]=[];/** Agent를 켜기 시작했다. 이 뒤에 꺼지면 결과를 알 수 없다. */started=false;readonly known:boolean;readonly #path:string;
+ constructor(directory:string,ref:RuntimeRefV1){
+  this.ref=ref;this.#path=join(directory,ref.id+'.jsonl');this.known=existsSync(this.#path);if(!this.known){this.#append({ref});return;}
+  const lines=readFileSync(this.#path,'utf8').split('\n'),whole:string[]=[];
+  for(const [n,line] of lines.entries()){
+   if(!line)continue;let v:any;try{v=JSON.parse(line);}catch{if(n===lines.length-1)break;throw Error('MISSION_JOURNAL_INVALID');}
+   if(!whole.length){if(canonicalJson(v.ref)!==canonicalJson(ref))throw Error('MISSION_JOURNAL_INVALID');}else if(v.started===true)this.started=true;else{const e=readMissionEvent(v);if(e.sequence!==this.events.length+1)throw Error('MISSION_JOURNAL_INVALID');this.events.push(e);}
+   whole.push(line);
+  }
+  if(!whole.length)whole.push(JSON.stringify({ref}));
+  this.#write(this.#path+'.new','w',whole.join('\n')+'\n');renameSync(this.#path+'.new',this.#path);
+ }
+ #write(path:string,flag:string,text:string){const fd=openSync(path,flag);try{writeSync(fd,text);fsyncSync(fd);}finally{closeSync(fd);}}
+ #append(v:unknown){this.#write(this.#path,'a',JSON.stringify(v)+'\n');}
+ start(){this.#append({started:true});this.started=true;}
+ add<K extends MissionEvent['kind']>(kind:K,payload:Payload[K]){const event=readMissionEvent({sequence:this.events.length+1,eventId:randomUUID(),kind,at:new Date().toISOString(),payload});this.#append(event);this.events.push(event);}
+ get ended(){return missionEnds(this.events.at(-1)?.kind);}
+ remove(){rmSync(this.#path,{force:true});}
+}
+interface Current{journal:Journal;acked:number;counts:[number,number];running:Promise<void>|null;dropped:boolean}
+const gone=new Set(['MISSION_EXPIRED','MISSION_NOT_FOUND']);
+
+/** 화면에서 시킨 읽기 임무를 받아 한 번만 실행하고, 본 것만 순서대로 보고한다. 쓰기 권한과 무관하다. */
+export class MissionAgent{
+ readonly #o:{identity:WriterIdentity;directory:string;server:MissionServer;runner:MissionRunner;notify:(message:string)=>void};#current:Current|null=null;#stopping=false;
+ constructor(o:{identity:WriterIdentity;directory:string;server:MissionServer;runner:MissionRunner;notify:(message:string)=>void}){this.#o=o;mkdirSync(o.directory,{recursive:true});}
+ get running(){return !!this.#current?.running;}
+ async step():Promise<void>{
+  const c=this.#current;if(c)this.#progress(c);let reply:MissionReply;
+  const sent=c?c.journal.events.slice(c.acked,c.acked+50):[];
+  try{reply=await this.#o.server.exchange(c?{missionRef:c.journal.ref,events:sent}:{missionRef:null,events:[]});}
+  catch(error){
+   const code=(error as Error).message;if(!c)throw error;
+   if(code==='MISSION_EVENT_GAP'&&c.acked){c.acked=0;return;}
+   if(gone.has(code)){await this.#drop(c);this.#o.notify('임무의 기한이 지나 멈췄습니다. 화면에서 다시 요청해 주세요.');return;}
+   throw error;
+  }
+  if(c)c.acked=Math.max(c.acked,sent.at(-1)?.sequence??0);
+  const {mission}=reply;if(c&&(!mission||mission.ref.id!==c.journal.ref.id)){
+   const all=c.journal.ended&&c.acked===c.journal.events.length;await this.#drop(c);if(!all)this.#o.notify('임무가 화면에서 끝나 실행을 멈췄습니다.');
+  }
+  if(mission&&!this.#current&&!this.#stopping)this.#take(mission,reply);
+ }
+ #take(mission:NonNullable<MissionReply['mission']>,reply:MissionReply){
+  const {identity,directory,notify}=this.#o,{snapshot}=mission;
+  if(reply.installationId!==identity.installationId||snapshot.projectId!==identity.projectId||canonicalJson(snapshot.registrationRef)!==canonicalJson(identity.registrationRef))throw Error('WRITER_REGISTRATION_CONFLICT');
+  const journal=new Journal(directory,mission.ref),c:Current={journal,acked:0,counts:[0,0],running:null,dropped:false};
+  // 서버에는 기록이 있는데 이 PC에 없으면 다른 곳에서 실행했을 수 있다. 다시 실행하지 않는다.
+  if(!journal.events.length&&mission.lastSequence){journal.remove();throw Error('MISSION_JOURNAL_MISSING');}
+  this.#current=c;if(!journal.events.length)journal.add('DELIVERED',{});if(journal.ended)return;
+  if(journal.started){journal.add('FAILED',{code:'RESULT_UNKNOWN'});notify('이전 임무를 하던 중에 꺼져 결과를 알 수 없습니다. 화면에서 다시 요청해 주세요.');return;}
+  notify('임무를 받았습니다. 파일은 바꾸지 않습니다.');c.running=this.#run(c,snapshot,Date.parse(snapshot.expiresAt)-Date.parse(reply.observedAt)).finally(()=>{c.running=null;});
+ }
+ async #run(c:Current,snapshot:MissionSnapshot,timeoutMs:number){
+  const {journal}=c,add:Journal['add']=(kind,payload)=>{if(!c.dropped)journal.add(kind,payload);};
+  try{
+   journal.start();const v=await this.#o.runner.run({prompt:snapshot.prompt,timeoutMs,received:()=>add('RECEIVED',{}),progress:(commands,declined)=>{c.counts=[commands,declined];}});
+   add('ANSWERED',{text:v.text,commands:v.commands,declined:v.declined,fileChanges:v.fileChanges});this.#o.notify('임무의 답을 보냈습니다. 화면에서 확인해 주세요.');
+  }catch(error){
+   const message=(error as Error).message,code=this.#stopping?'CONNECTOR_STOPPED':/^[A-Z][A-Z0-9_]{2,80}$/.test(message)?message:'AGENT_FAILED';if(c.dropped)return;add('FAILED',{code});this.#o.notify('임무를 끝내지 못했습니다: '+code);
+  }
+ }
+ /** 받았다는 기록이 있고 수가 바뀌었을 때만 한 번 적는다. 끝 기록의 자리는 남겨 둔다. */
+ #progress(c:Current){
+  const {journal}=c,last=journal.events.at(-1);if(journal.ended||!last||last.kind!=='RECEIVED'&&last.kind!=='PROGRESS'||last.sequence>missionLimits.events-10)return;
+  const [commands,declined]=c.counts,p=last.kind==='PROGRESS'?last.payload:{commands:0,declined:0};if(p.commands!==commands||p.declined!==declined)journal.add('PROGRESS',{commands,declined});
+ }
+ async #drop(c:Current){c.dropped=true;if(c.running){await this.#o.runner.stop();await c.running;}c.journal.remove();this.#current=null;}
+ /** 프로그램을 끝낼 때. 실행을 멈추고 마지막 기록을 한 번 보내 본다. 못 보내면 다음에 켤 때 보낸다. */
+ async stop():Promise<void>{this.#stopping=true;const c=this.#current;if(c?.running){await this.#o.runner.stop();await c.running;}if(c)await this.step().catch(()=>{});}
+}

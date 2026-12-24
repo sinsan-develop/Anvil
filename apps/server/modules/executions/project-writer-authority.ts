@@ -14,7 +14,7 @@ import {verify} from 'node:crypto';
 import {canonicalJson} from '../../../../contracts/canonical.ts';
 import {recordV1,refV1,uuidV1,isoV1,hashV1,cloneV1,type RuntimeRefV1} from '../../../../contracts/runtime/validation-v1.ts';
 import {readSourceScopesV1} from '../../../../contracts/runtime/source-scope-v1.ts';
-import {writerLimits,writerFail,writerHash,writerBytes,writerSame,writerPositive,readWriterSubject,readWriterReport,readWriterHead,readWriterEvent,checkWriterChain,writerReportBytes,writerPhaseOf,writerTransports,type WriterTransport,type WriterEvent,type WriterHead,type WriterReport,type WriterSubject,type WriterPhase,type WriterKind} from '../../../../contracts/runtime/project-writer-authority-v1.ts';
+import {writerLimits,writerFail,writerHash,writerBytes,writerSame,writerPositive,readWriterSubject,readWriterReport,readWriterHead,readWriterEvent,checkWriterChain,isCheckedWriterEvent,writerReportBytes,writerPhaseOf,writerTransports,type WriterTransport,type WriterEvent,type WriterHead,type WriterReport,type WriterSubject,type WriterPhase,type WriterKind} from '../../../../contracts/runtime/project-writer-authority-v1.ts';
 import {canonicalBase64,readHostPublicKey,publicKeyFingerprint} from '../connections/registration-proof.ts';
 import type {AuthenticatedIdentity} from '../access/repository.ts';
 import type {ProjectCommand,MaterialRule} from '../access/project-command.ts';
@@ -30,7 +30,7 @@ export interface WriterConfig{projectId:string;installationId:string;authorityEp
 export interface WriterModelState{events:WriterEvent[];head:WriterHead|null;receipts:{command:ProjectCommand;result:Record<string,any>;approvalRef:unknown;proof?:WriterCommandProof}[]}
 export interface WriterClock{now():number;monotonic():number}
 export const isWriterRevoke=(p:unknown):p is Record<string,any>=>recordV1(p,['expectedHeadRef','leaseId'])||recordV1(p,['expectedHeadRef','leaseId','registrationRef'])&&refV1(p.registrationRef);
-const immutable=<T>(v:T):T=>{if(v&&typeof v==='object'){for(const x of Object.values(v))immutable(x);Object.freeze(v);}return v;};
+const immutable=<T>(v:T):T=>{if(v&&typeof v==='object'&&!isCheckedWriterEvent(v)){for(const x of Object.values(v))immutable(x);Object.freeze(v);}return v;};
 export function writerJournalBytes(events:readonly WriterEvent[],head:WriterHead|null):number{return events.reduce((n,e)=>n+writerBytes(e),0)+(head?writerBytes(head):0);}
 const noAuthority=Object.freeze({executionAuthorized:false,dispatchPerformed:false,actualAuthorityAvailable:false,writerReleaseVerified:false});
 /** 기존 등록 proof 바이트와 분리된 새 domain 검산. 키/서명 생성·issuer는 없다. */
@@ -74,9 +74,10 @@ export class WriterAuthorityModel{
   const historicalHeads=verifyHistoricalHead(events,head);const commands=new Set<string>();for(const r of initial.receipts){if(!recordV1(r,['command','result','approvalRef'])&&!recordV1(r,['command','result','approvalRef','proof']))writerFail('HEAD_HISTORY_CONFLICT');this.#command(r.command);if(commands.has(r.command.commandId)||r.result.commandHash!==writerHash(r.command)||r.result.commandId!==r.command.commandId||!writerSame(r.approvalRef,r.command.approvalRef))writerFail('HEAD_HISTORY_CONFLICT');commands.add(r.command.commandId);
    if(r.proof)readWriterCommandProof(r.proof,r.command);const expectedResult=writerModelResult(r.command,events,historicalHeads,r.proof?.commandRef.id??r.command.commandId);if(!writerSame(r.result,expectedResult))writerFail('WRITER_RECEIPT_INVALID');
   }
-  this.#state=immutable(cloneV1({events,head,receipts:initial.receipts}));this.#bytes=writerJournalBytes(events,head);if(this.#bytes>writerLimits.journalBytes)writerFail('WRITER_CAPACITY_EXCEEDED');
+  this.#state=immutable({events,...cloneV1({head,receipts:initial.receipts})});this.#bytes=writerJournalBytes(events,head);if(this.#bytes>writerLimits.journalBytes)writerFail('WRITER_CAPACITY_EXCEEDED');
  }
- inspect():WriterModelState{return cloneV1(this.#state);}
+ /** 사건은 얼려 둔 원본을 그대로 준다. */
+ inspect():WriterModelState{const {events,...rest}=this.#state;return{events:[...events],...cloneV1(rest)};}
  #command(value:unknown):ProjectCommand{if(!recordV1(value,['schemaVersion','projectId','commandId','clientId','controlGeneration','operation','targetId','expectedVersion','baselineRefs','approvalRef','payload'])||value.schemaVersion!==1||value.projectId!==this.config.projectId||!uuidV1(value.commandId)||!uuidV1(value.clientId)||!writerPositive(value.controlGeneration)||!['establishProjectWriterBoundary','revokeProjectWriterAuthority','prepareOwnershipAnchor','prepareNativeBoundary'].includes(value.operation)||value.targetId!==null&&!uuidV1(value.targetId)||!Number.isSafeInteger(value.expectedVersion)||value.expectedVersion<0||!Array.isArray(value.baselineRefs)||value.baselineRefs.length>200||value.baselineRefs.some((r:unknown)=>!refV1(r))||value.approvalRef!==null&&!isApprovalRef(value.approvalRef)||writerBytes(value)>writerLimits.payloadBytes)writerFail();return cloneV1(value) as ProjectCommand;}
  #connected(){const p=this.#ports;if(!p)return writerFail('WRITER_AUTHORITY_UNAVAILABLE');const t=Object.getOwnPropertyDescriptor(p,'transport');if(!t||!('value'in t)||!writerTransports.includes(t.value)||t.value!==this.#transport)return writerFail('WRITER_AUTHORITY_UNAVAILABLE');for(const [i,k] of ['current','allocate','observe','preparation','authorization'].entries()){const d=Object.getOwnPropertyDescriptor(p,k);if(!d&&this.#functions[i]===undefined)continue;if(!d||!('value'in d)||d.value!==this.#functions[i])return writerFail('WRITER_AUTHORITY_UNAVAILABLE');}return p;}
 

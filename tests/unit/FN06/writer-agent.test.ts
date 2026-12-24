@@ -66,3 +66,10 @@ test('서버의 답을 기다리는 동안 기한이 지나도 바로 멈춘다'
  const w=world({count:1});w.phase('ACTIVE');w.left(300);await w.agent.step();
  let release!:()=>void;const slow=new Promise<void>(r=>{release=r;});w.slow(slow);const step=w.agent.step();await new Promise(r=>setTimeout(r,600));assert.deepEqual(w.calls,['stop']);w.left(-1);release();await step;assert.deepEqual(w.calls,['stop']);
 });
+test('PC 시계가 서버와 달라도 관측 시각은 서버 시각을 넘지 않고 요청보다 이르지 않다',async()=>{
+ // world의 서버 시계는 PC보다 한 시간 느리다.
+ for(const ahead of [0,-7_200_000]){
+  const w=world();w.pass(ahead);w.ask(null);const before=Date.now()-3_600_000;await w.agent.step();const after=Date.now()-3_600_000;
+  for(const {report} of w.sent){const at=Date.parse(report.observedAt);assert.ok(at<=after&&at>=before,`${at-after}`);assert.ok(Date.parse(report.expiresAt)-at<=60_000);}assert.equal(w.sent.length,2);
+ }
+});

@@ -1,3 +1,4 @@
+import {AgentMissionPanel} from './AgentMissionPanel.tsx';
 import { Help } from '../../shell/Help.ts';
 import {ArtifactTaskTracePanel} from './ArtifactTaskTracePanel.tsx';
 import type {ArtifactTaskTraceStorage,ArtifactTraceDetail} from './artifact-task-trace-api.ts';
@@ -72,6 +73,7 @@ export function SessionDetailPage({client,projectId,assignmentRef,onAuthenticati
   {!assignmentRef?<p>프로젝트 작업에서 임무를 선택하고 확정 원본의 ‘책임자·실행 상세’로 이동하세요.</p>:null}
   {pending?<p role="status">선택 임무의 고정 원본·책임 역할 조회 중</p>:null}
   {shown?.error?<p role="alert">{shown.error} · 상세 원본을 확인하지 못했습니다. 이전 조회 결과를 현재 상태로 표시하지 않습니다.</p>:null}
+  {shown?.value?.confirmed?<AgentMissionPanel key={JSON.stringify(['mission',criteria.session.user.id,criteria.session.clientId,key])} client={client} projectId={projectId} assignmentRef={shown.value.confirmed.ref} session={criteria.session} onUnavailable={unavailable}/>:null}
   {shown?.value?.confirmed&&criteria.stageStart?<StageStartPanel key={JSON.stringify(['start',criteria.session.user.id,criteria.session.clientId,key,revision])} client={client} assignment={shown.value.confirmed} session={criteria.session} storage={criteria.stageStart} onUnavailable={unavailable}/>:null}
   {shown?.value?.confirmed&&criteria.stageQueue?<StageQueuePanel key={JSON.stringify(['queue',criteria.session.user.id,criteria.session.clientId,key,revision])} client={client} projectId={projectId} session={criteria.session} storage={criteria.stageQueue} onUnavailable={unavailable}/>:null}
   {confirmed&&startOrigins?<ExecutionStartOriginPanel key={JSON.stringify(['origin',criteria.session.user.id,criteria.session.clientId,key,revision])} client={client} assignment={confirmed} session={criteria.session} storage={startOrigins} normalStarts={normalStarts} onUnavailable={unavailable} waitingHint={waitingHint} isSourceCurrent={scopeCurrent}/>:null}

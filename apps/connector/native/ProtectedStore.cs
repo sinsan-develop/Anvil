@@ -72,9 +72,12 @@ internal static partial class ProtectedStore {
  }
  static string WriterDomain(Dictionary<string,object> d,string fingerprint) {
   if(d==null||!(d["schemaVersion"] is int)||(int)d["schemaVersion"]!=1)throw new Exception();string purpose=Text(d,"purpose");Id(d,"installationId");Id(d,"projectId");Ref(d,"registrationRef",false);
-  double ms=(Time(d,"expiresAt")-Time(d,purpose=="WRITER_REQUEST_READ"?"issuedAt":"observedAt")).TotalMilliseconds;if(ms<=0)throw new Exception();
+  double ms=(Time(d,"expiresAt")-Time(d,purpose=="WRITER_REQUEST_READ"||purpose=="MISSION_EXCHANGE"?"issuedAt":"observedAt")).TotalMilliseconds;if(ms<=0)throw new Exception();
   if(purpose=="WRITER_REQUEST_READ") {
    Exact(d,"schemaVersion,purpose,installationId,projectId,registrationRef,nonce,issuedAt,expiresAt");Unbase(Text(d,"nonce"),32);if(ms>60000)throw new Exception();return "ANVIL_WRITER_REQUEST_READ_V1";
+  }
+  if(purpose=="MISSION_EXCHANGE") {
+   Exact(d,"schemaVersion,purpose,installationId,projectId,registrationRef,bodyHash,nonce,issuedAt,expiresAt");RequireHash(Text(d,"bodyHash"));Unbase(Text(d,"nonce"),32);if(ms>60000)throw new Exception();return "ANVIL_MISSION_EXCHANGE_V1";
   }
   Exact(d,"schemaVersion,phase,purpose,installationId,projectId,authorityEpoch,leaseId,executionId,executionGeneration,expectedHeadRef,registrationRef,observerRef,requestRef,nonceDigest,scopeHash,factsHash,observedAt,expiresAt");
   bool bootstrap=purpose=="WRITER_BOUNDARY"||purpose=="SOURCE_WRITE_BOUNDARY";if(Text(d,"phase")!=(bootstrap?"BOUNDARY_BOOTSTRAP":"LEASE_CURRENT")||ms>120000)throw new Exception();
