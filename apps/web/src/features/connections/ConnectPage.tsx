@@ -4,7 +4,7 @@ import {Help} from '../../shell/Help.ts';
 import {openSessionChannel} from '../../shell/session-sync.ts';
 import {checkNumber,readConnectLink,type ConnectRequest} from '../../../../../contracts/runtime/pc-connect-link.ts';
 import {listProjects,type ProjectSummary} from '../projects/api.ts';
-import {connectDeadline,connectMessage,connectNeedsRestart,connectPc,connectPermissions,createConnectProject,disconnectPc,knownPc,projectProblem,projectUnusable,type ConnectStep} from './pc-connect.ts';
+import {connectDeadline,connectMessage,connectNeedsRestart,connectPc,connectPermissions,createConnectProject,disconnectPc,knownPc,projectState,projectUnusable,type ConnectStep} from './pc-connect.ts';
 import './pc-connect.css';
 
 interface Session{user:{id:string;displayName:string};clientId:string;csrfToken:string;reauthUntil:string|null}
@@ -21,7 +21,7 @@ const creating='new';
 /** PC 연결 프로그램이 여는 화면. 비밀번호와 "연결" 한 번으로 끝낸다. */
 export function ConnectPage({client}:{client:ApiClient}){
  const [request,setRequest]=useState<ConnectRequest|null>(()=>readConnectLink(location.hash)),[number,setNumber]=useState('');
- const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true),[projects,setProjects]=useState<Pick<ProjectSummary,'id'|'name'>[]>([]),[projectId,setProjectId]=useState(''),[known,setKnown]=useState<boolean|null>(null),[name,setName]=useState(''),[problem,setProblem]=useState<string|null>(null);
+ const [session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true),[projects,setProjects]=useState<Pick<ProjectSummary,'id'|'name'>[]>([]),[projectId,setProjectId]=useState(''),[known,setKnown]=useState<boolean|null>(null),[name,setName]=useState(''),[problem,setProblem]=useState<string|null>(null),[replaces,setReplaces]=useState<string|null>(null);
  const [loginName,setLoginName]=useState(''),[password,setPassword]=useState(''),[step,setStep]=useState<ConnectStep|null>(null),[busy,setBusy]=useState(false),[failure,setFailure]=useState<unknown>(null),[registration,setRegistration]=useState<string|null>(null),[ended,setEnded]=useState(false),[expired,setExpired]=useState(false);
  const alive=useRef(true),working=useRef(false);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
@@ -30,7 +30,7 @@ export function ConnectPage({client}:{client:ApiClient}){
  const showProjects=async()=>{const items=await allProjects(client);if(!alive.current)return;setProjects(items);setProjectId(old=>items.some(p=>p.id===old)?old:items.find(p=>p.id===request?.project)?.id??(items.length===1?items[0]!.id:items.length?'':creating));};
  useEffect(()=>{void(async()=>{try{const v=readSession(await client.get('/api/v1/session'));if(!alive.current)return;setSession(v);await showProjects();}catch(e){if(alive.current&&!(e instanceof ApiError&&e.status===401))setFailure(e);}finally{if(alive.current)setLoading(false);}})();},[]);
  // 확인이 끝나기 전에 연결을 눌러 거절된 경우에도 단추를 막도록, busy가 풀리면 다시 확인한다.
- useEffect(()=>{setKnown(null);setProblem(null);if(!session||!projectId||projectId===creating||!request||registration||working.current)return;let current=true;void knownPc(client,projectId,request).then(v=>{if(current)setKnown(v);});void projectProblem({client,session,projectId,request}).then(v=>{if(current&&!working.current)setProblem(v);});return()=>{current=false;};},[session?.user.id,projectId,request,busy,registration]);
+ useEffect(()=>{setKnown(null);setProblem(null);setReplaces(null);if(!session||!projectId||projectId===creating||!request||registration||working.current)return;let current=true;void knownPc(client,projectId,request).then(v=>{if(current)setKnown(v);});void projectState({client,session,projectId,request}).then(v=>{if(current&&!working.current){setProblem(v.problem);setReplaces(v.replaces);}});return()=>{current=false;};},[session?.user.id,projectId,request,busy,registration]);
  const signedIn=(v:unknown)=>{const next=readSession(v),channel=openSessionChannel(()=>{});channel.announce();channel.close();setSession(next);return next;};
  async function submit(event:FormEvent){
   event.preventDefault();if(working.current||!request)return;working.current=true;setBusy(true);setFailure(null);setProblem(null);const secret=password;setPassword('');
@@ -60,6 +60,7 @@ export function ConnectPage({client}:{client:ApiClient}){
   <p className="pc-connect-number"><span>확인 번호</span><strong aria-live="polite">{number}</strong></p>
   <p>PC 창의 번호와 같을 때만 연결하세요. PC 창을 직접 열지 않았다면 이 화면을 닫으세요.</p>
   <dl><dt>PC</dt><dd>{request.host}{known===false?<span className="pc-connect-new">처음 연결하는 PC</span>:null}</dd><dt>폴더</dt><dd>{request.folder}</dd></dl>
+  {replaces&&!stopped?<p role="status">연결하면 지금 연결된 PC({replaces})의 연결은 끊깁니다.</p>:null}
   {stopped?<p role="alert">{failure?connectMessage(failure):'연결 시간이 지났습니다. PC에서 "Anvil PC 연결"을 다시 실행해 주세요.'}</p>:<>{alert}
   {loading?<p role="status">로그인 상태를 확인하고 있습니다.</p>:<form onSubmit={e=>void submit(e)}>
    {session?<label>프로젝트<select value={projectId} onChange={e=>{setFailure(null);setProjectId(e.target.value);}} required disabled={busy}><option value="">프로젝트를 고르세요</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}<option value={creating}>새 프로젝트 만들기</option></select></label>

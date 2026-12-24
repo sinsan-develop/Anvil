@@ -64,7 +64,8 @@ export class ProjectConnectorRegistrations {
   if(inspectArtifact(Buffer.from(p.reason,'utf8')).state==='SUSPECTED')throw new AuthFailure('CONNECTOR_REGISTRATION_SENSITIVE_CONTENT_SUSPECTED',412);
   if(c.targetId!==p.connectorRef.id||c.expectedVersion!==p.connectorRef.version)throw new AuthFailure('CONNECTOR_VERSION_CONFLICT',409);
   const row=(await db.query('SELECT r.*,h.generation,h.owner_user_id,h.status connector_status FROM anvil.connector_registrations r JOIN anvil.connectors h ON h.id=r.connector_id AND h.project_id=r.project_id WHERE r.project_id=$1 AND h.id=$2 FOR UPDATE OF r,h',[c.projectId,c.targetId])).rows[0];if(!row)throw new AuthFailure('NOT_FOUND',404);
-  if(row.owner_user_id!==actor.actorId||row.client_id!==actor.clientId)throw new AuthFailure('CONNECTOR_REVOKE_DENIED',403);
+  // 이전 브라우저에서 만든 등록도 지금 작업 권한을 가진 본인이면 해제한다. 해제는 권한을 줄이기만 한다.
+  if(row.owner_user_id!==actor.actorId)throw new AuthFailure('CONNECTOR_REVOKE_DENIED',403);
   const previousRef=connectorRef(row,Number(row.generation));if(row.connector_status==='REVOKED'||!same(previousRef,p.connectorRef))throw new AuthFailure('CONNECTOR_VERSION_CONFLICT',409);
   const generation=Number(row.generation)+1,ref=connectorRef(row,generation);
   const receipt=await persistProjectReceipt(db,actor,c,ref,{status:'REVOKED',connectorRef:ref,registrationId:row.id,scopeDigest:row.scope_digest,previousRef,grants:[],executionAuthorized:false},policyRef as any,'EXPLICIT_STATUS_ONLY_HOST_REVOCATION');

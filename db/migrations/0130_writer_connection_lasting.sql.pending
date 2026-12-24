@@ -1,0 +1,70 @@
+-- PC 연결이 로그인과 함께 끝나지 않게 한다. 함수만 바꾸고 표·열·행은 바꾸지 않는다.
+-- ① 쓰기 기록에 쓰는 등록 확인을 로그인·정책 버전에서 떼어 낸다. 다른 기능이 쓰는 connector_basis_current는 그대로다.
+-- ② 이전 연결이 끝난 뒤 새 연결이 이어받게 한다. 회차를 하나 올려 새로 확인하고, 이전 회차에는 더 쓰지 못한다.
+-- 원문 해시나 바꿀 문장의 수가 다르면 아무것도 바꾸지 않고 멈춘다.
+
+-- TRUSTED: 써도 된다. PAUSED: 조건이 다시 맞으면 이어진다. ENDED: 되돌아오지 않으므로 다시 연결해야 한다.
+-- 부른 사람의 권한으로 읽는다. 표 권한은 넓히지 않는다.
+CREATE FUNCTION anvil.writer_registration_state(rid uuid) RETURNS text LANGUAGE sql SET search_path=pg_catalog SET join_collapse_limit=1 AS $$
+ SELECT CASE
+  WHEN NOT EXISTS(SELECT 1 FROM anvil.connector_registrations r
+   JOIN anvil.connectors h ON h.project_id=r.project_id AND h.id=r.connector_id AND h.registration_id=r.id AND h.status='TRUSTED' AND h.revoked_at IS NULL
+   JOIN anvil.users u ON u.id=r.requested_by AND u.status='ACTIVE' AND u.revoked_at IS NULL AND u.credential_generation=r.credential_generation
+   JOIN anvil.clients cl ON cl.user_id=u.id AND cl.id=r.client_id AND cl.revoked_at IS NULL
+   WHERE r.id=rid AND r.state='ISSUED' AND r.revoked_at IS NULL) THEN 'ENDED'
+  WHEN EXISTS(SELECT 1 FROM anvil.connector_registrations r
+   JOIN anvil.projects p ON p.id=r.project_id AND p.archived_at IS NULL
+   JOIN anvil.project_members pm ON pm.project_id=p.id AND pm.user_id=r.requested_by AND pm.participation='OWNER' AND pm.revoked_at IS NULL
+   JOIN anvil.project_control pc ON pc.project_id=p.id AND pc.actor_id=r.requested_by AND pc.client_id=r.client_id AND pc.revoked_at IS NULL
+   JOIN anvil.permission_policies pp ON pp.project_id=p.id
+   JOIN anvil.permission_policy_versions pv ON pv.project_id=p.id AND pv.policy_id=pp.id AND pv.version=pp.head_version
+   CROSS JOIN LATERAL(SELECT count(*) FILTER(WHERE rule->>'disposition' IN('AUTO','REQUIRE_APPROVAL')) allowed,count(*) FILTER(WHERE rule->>'disposition' NOT IN('AUTO','REQUIRE_APPROVAL')) refused
+    FROM jsonb_array_elements(pv.rules_json) rule WHERE rule->'subjectRef'=jsonb_build_object('kind','HUMAN','userId',r.requested_by)
+     AND rule->'targetScopes'=jsonb_build_array(jsonb_build_object('kind','PROJECT','projectId',p.id)) AND (rule->'operations') ? 'registerConnector' AND (rule->>'expiresAt')::timestamptz>clock_timestamp()) v
+   WHERE r.id=rid AND v.allowed>0 AND v.refused=0) THEN 'TRUSTED'
+  ELSE 'PAUSED' END;
+$$;
+ALTER FUNCTION anvil.writer_registration_state(uuid) OWNER TO anvil_v3_migrator;
+REVOKE ALL ON FUNCTION anvil.writer_registration_state(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION anvil.writer_registration_state(uuid) TO anvil_v3_app;
+
+DO $fix$
+DECLARE edit record;body text;definition text;changed text;target text;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'WRITER_LASTING_MIGRATOR_REQUIRED';END IF;
+ FOR edit IN SELECT * FROM (VALUES
+  (1,'writer_access_registration(uuid)','23e2fe29fe935c0d572d876ec950c44b',1,'NOT COALESCE(anvil.connector_basis_current(rid,false),false)',
+   'anvil.writer_registration_state(rid) IS DISTINCT FROM ''TRUSTED'''),
+  (2,'writer_authority_connector_read(uuid)','9a298f1094af4cfa2b38c5577a37a0f6',1,'IF state->''head''<>''null''::jsonb AND state->''head''->''snapshot''->''registrationRef''->>''id''<>rid::text THEN RAISE EXCEPTION ''WRITER_REGISTRATION_CONFLICT'' USING ERRCODE=''42501'';END IF;',
+   '-- 다른 등록의 상태는 보여 주지 않는다. 이어받기 전의 새 등록은 자기 앞의 요청만 본다.'),
+  (3,'writer_authority_connector_read(uuid)','9a298f1094af4cfa2b38c5577a37a0f6',1,'''head'',state->''head'',''subject''',
+   '''head'',CASE WHEN state->''head''->''snapshot''->''registrationRef''->>''id''=rid::text THEN state->''head'' ELSE ''null''::jsonb END,''subject'''),
+  (4,'writer_authority_event_guard()','2b2bc22a2d4d106a6c7f9e3c3918c84e',1,'IF h.project_id IS NOT NULL AND (h.authority_epoch<>NEW.authority_epoch OR h.registration_ref<>NEW.registration_ref OR h.scope_hash<>NEW.scope_hash) THEN RAISE EXCEPTION ''HEAD_HISTORY_CONFLICT'';END IF;',
+   'IF h.project_id IS NOT NULL AND NEW.authority_epoch=h.authority_epoch+1 THEN
+  -- 새 회차는 셋 중 하나로만 연다: 해제된 등록에서 넘겨받아 경계 확인, 해제된 같은 PC의 남은 권한 회수, 같은 등록의 폴더 변경.
+  IF (h.phase IN(''EMPTY_AT'',''RECLAIMED_AT'') OR h.phase=''UNKNOWN'' AND h.lease_id IS NULL) THEN
+   IF NEW.kind NOT IN(''BOUNDARY_OBSERVATION_REQUESTED'',''BOUNDARY_OBSERVATION_ACCEPTED'',''BOUNDARY_ESTABLISHED'') THEN RAISE EXCEPTION ''HEAD_HISTORY_CONFLICT'';END IF;
+  ELSIF NEW.kind<>''REVOKE_REQUESTED'' OR NEW.scope_hash<>h.scope_hash OR NEW.registration_ref->>''id''=h.registration_ref->>''id'' THEN RAISE EXCEPTION ''HEAD_HISTORY_CONFLICT'';
+  END IF;
+  IF NEW.registration_ref->>''id''=h.registration_ref->>''id'' THEN
+   IF NEW.registration_ref<>h.registration_ref OR NEW.scope_hash=h.scope_hash AND NOT EXISTS(SELECT 1 FROM anvil.project_writer_authority_events x WHERE x.project_id=NEW.project_id AND x.authority_epoch=NEW.authority_epoch) THEN RAISE EXCEPTION ''HEAD_HISTORY_CONFLICT'';END IF;
+  ELSIF NOT EXISTS(SELECT 1 FROM anvil.connector_registrations o JOIN anvil.connector_registrations n ON n.project_id=o.project_id WHERE o.project_id=NEW.project_id AND o.id=(h.registration_ref->>''id'')::uuid AND o.state=''REVOKED'' AND o.revoked_at IS NOT NULL AND n.id=(NEW.registration_ref->>''id'')::uuid AND n.expected_host_fingerprint=NEW.host_fingerprint AND(NEW.kind<>''REVOKE_REQUESTED'' OR n.expected_host_fingerprint=o.expected_host_fingerprint)) THEN RAISE EXCEPTION ''HEAD_HISTORY_CONFLICT'';
+  END IF;
+ ELSIF h.project_id IS NOT NULL AND (h.authority_epoch<>NEW.authority_epoch OR h.registration_ref<>NEW.registration_ref OR h.scope_hash<>NEW.scope_hash OR EXISTS(SELECT 1 FROM anvil.project_writer_authority_events x WHERE x.project_id=NEW.project_id AND x.authority_epoch>NEW.authority_epoch)) THEN RAISE EXCEPTION ''HEAD_HISTORY_CONFLICT'';END IF;'),
+  (5,'writer_authority_event_guard()','2b2bc22a2d4d106a6c7f9e3c3918c84e',2,'NOT (h.expires_at<=NEW.at AND(h.phase IN',
+   'NOT ((h.expires_at<=NEW.at OR NEW.authority_epoch=h.authority_epoch+1) AND(h.phase IN'),
+  (6,'writer_authority_head_guard()','a2fde6b8e1f555486c54012cdc581ac3',1,'OR NEW.authority_epoch<>OLD.authority_epoch OR',
+   'OR NEW.authority_epoch<>OLD.authority_epoch AND(NEW.authority_epoch<>OLD.authority_epoch+1 OR e.kind NOT IN(''BOUNDARY_ESTABLISHED'',''REVOKE_REQUESTED'')) OR')
+ ) v(ord,fn,original_md5,hits,old_text,new_text) ORDER BY ord LOOP
+  IF target IS DISTINCT FROM edit.fn THEN
+   IF target IS NOT NULL THEN EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);END IF;
+   target=edit.fn;
+   SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid=('anvil.'||target)::pg_catalog.regprocedure;
+   IF pg_catalog.md5(body)<>edit.original_md5 OR pg_catalog.strpos(definition,'AS $function$'||body)=0 THEN RAISE EXCEPTION 'WRITER_LASTING_SOURCE_CHANGED: %',target;END IF;
+   changed=body;
+  END IF;
+  IF pg_catalog.length(changed)-pg_catalog.length(pg_catalog.replace(changed,edit.old_text,''))<>edit.hits*pg_catalog.length(edit.old_text) THEN RAISE EXCEPTION 'WRITER_LASTING_SOURCE_CHANGED: % %',target,edit.ord;END IF;
+  changed=pg_catalog.replace(changed,edit.old_text,edit.new_text);
+ END LOOP;
+ EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);
+END;$fix$;

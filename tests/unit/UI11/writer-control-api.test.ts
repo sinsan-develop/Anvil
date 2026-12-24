@@ -23,15 +23,18 @@ test('상태마다 할 수 있는 일과 경고가 정해진다. 만료와 확�
  for(const [phase,ms,establish,revoke,warn] of [['EMPTY_AT',60000,false,false,false],['EMPTY_AT',0,true,false,true],['RESERVED',60000,false,true,false],['RESERVED',-1,false,true,true],['ACTIVE',600000,false,true,false],['ACTIVE',-1,false,true,true],['RECLAIM_PENDING',60000,false,true,false],['RECLAIM_PENDING',-1,false,true,true],['RECLAIMED_AT',60000,false,false,false],['RECLAIMED_AT',-1,true,false,false],['UNKNOWN',60000,false,false,true]] as const){const s=at(phase,ms);assert.deepEqual([s.canEstablish,s.canRevoke,s.warning!==null],[establish,revoke,warn],phase+ms);}
  assert.equal(at('ACTIVE',125000).remaining,'2분 5초');assert.equal(at('ACTIVE',-1).remaining,'지남');
 });
-test('경계 확인 명령은 고른 등록·폴더·파일로만 만들고, 처음 확인한 범위와 다르면 만들지 않는다',async()=>{
+test('경계 확인 명령은 고른 등록·폴더·파일로만 만들고, 이전과 다르면 다음 회차로 만든다',async()=>{
  const make=(o:any={})=>prepareBoundary({projectId:pid,session,generation:4,registrationRef:ref(24),rootRef:ref(6),paths:'notes/a.txt\n',current:{...current('EMPTY_AT',0),head:null},...o});
  const first=await make();assert.equal(first.operation,'establishProjectWriterBoundary');assert.equal(first.controlGeneration,4);assert.deepEqual(first.payload,{authorityEpoch:1,registrationRef:ref(24),sourceScopes:scopes,expectedHeadRef:null});
  const again=current('EMPTY_AT',0);assert.deepEqual((await make({current:again})).payload.expectedHeadRef,again.head.ref);
- await assert.rejects(make({current:again,paths:'notes/b.txt'}),{code:'WRITER_SCOPE_CHANGED'});await assert.rejects(make({current:again,registrationRef:ref(99)}),{code:'WRITER_REGISTRATION_CONFLICT'});
+ assert.equal((await make({current:again})).payload.authorityEpoch,1);
+ // 폴더나 PC가 바뀌면 회차를 하나 올린다. 남은 쓰기 권한이 있으면 회수하기 전에는 만들지 않는다.
+ for(const change of [{paths:'notes/b.txt'},{registrationRef:ref(99)}]){const c=await make({current:again,...change});assert.equal(c.payload.authorityEpoch,2);assert.deepEqual(c.payload.expectedHeadRef,again.head.ref);await assert.rejects(make({current:current('ACTIVE',1000),...change}),{code:'WRITER_CURRENT_CONFLICT'});}
  for(const paths of ['','../a','C:/a','a\\b','a.txt\na.txt'])await assert.rejects(make({paths}),{code:'WRITER_PATH_INVALID'},paths);
 });
 test('회수 명령은 화면에 보인 상태 번호에 묶이고, 회수할 권한이 없으면 만들지 않는다',()=>{
  const c=current('ACTIVE',1000),command=prepareRevoke({projectId:pid,session,generation:4,current:c});assert.equal(command.operation,'revokeProjectWriterAuthority');assert.deepEqual(command.payload,{expectedHeadRef:c.head.ref,leaseId:id(22)});
+ assert.deepEqual(prepareRevoke({projectId:pid,session,generation:4,current:c,registrationRef:ref(99)}).payload,{expectedHeadRef:c.head.ref,leaseId:id(22),registrationRef:ref(99)},'같은 PC를 다시 등록해 회수');
  assert.throws(()=>prepareRevoke({projectId:pid,session,generation:4,current:current('EMPTY_AT',1000)}),{code:'WRITER_CURRENT_CONFLICT'});
 });
 test('전송은 같은 출처의 정해진 두 주소로만 가고, 다른 명령의 응답은 받아들이지 않는다',async()=>{

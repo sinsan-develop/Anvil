@@ -5,11 +5,11 @@ import {AuthFailure} from '../access/repository.ts';
 import {projectMember,currentProjectController,authorizeMaterial} from '../access/project-command.ts';
 import {uuidV1,recordV1} from '../../../../contracts/runtime/validation-v1.ts';
 import {writerSame} from '../../../../contracts/runtime/project-writer-authority-v1.ts';
-import {WriterAuthorityModel,ProjectWriterAuthorityRepository} from './project-writer-authority.ts';
+import {WriterAuthorityModel,ProjectWriterAuthorityRepository,isWriterRevoke} from './project-writer-authority.ts';
 import {WriterConnectorService} from './writer-authority-source.ts';
 export interface WriterAuthorityRoutesOptions{enabled:true;model?:WriterAuthorityModel;persistence?:ProjectWriterAuthorityRepository;/** 실제 등록 PC 연결. 있으면 persistence와 PC 주소를 모두 이것이 맡는다. */connector?:WriterConnectorService;observationSource?:{transport:'SOURCE_ONLY_MODEL';read(request:FastifyRequest):Promise<unknown>;transaction?(request:FastifyRequest,accept:(db:import('pg').PoolClient,actor:import('../access/repository.ts').AuthenticatedIdentity,report:unknown)=>Promise<unknown>):Promise<unknown>}}
 /** 운영자가 다음 행동을 알 수 있도록 실제 연결의 거절 이유를 그대로 내보낸다. 모르는 오류는 감춘다. */
-const reasons:Record<string,number>={WRITER_REGISTRATION_CONFLICT:409,WRITER_REGISTRATION_REVOKED:409,WRITER_CURRENT_CONFLICT:409,WRITER_REQUEST_CONFLICT:409,HEAD_HISTORY_CONFLICT:409,WRITER_COMMAND_CONFLICT:409,WRITER_AUTH_REQUIRED:412,WRITER_POLICY_DENIED:412,WRITER_APPROVAL_INVALID:412,WRITER_DEADLINE:412,WRITER_RUNTIME_CHANGED:412,WRITER_NOT_CONFIRMED:412,WRITER_CAPACITY_EXCEEDED:412,WRITER_PROOF_INVALID:403,WRITER_AUTHORITY_INVALID:422,WRITER_FACTS_INVALID:422,WRITER_RUNTIME_INVALID:422,WRITER_REQUEST_READ_INVALID:422};
+const reasons:Record<string,number>={WRITER_REGISTRATION_CONFLICT:409,WRITER_REGISTRATION_REVOKED:409,WRITER_REGISTRATION_PAUSED:409,WRITER_PREVIOUS_PC_REQUIRED:409,WRITER_CURRENT_CONFLICT:409,WRITER_REQUEST_CONFLICT:409,HEAD_HISTORY_CONFLICT:409,WRITER_COMMAND_CONFLICT:409,WRITER_AUTH_REQUIRED:412,WRITER_POLICY_DENIED:412,WRITER_APPROVAL_INVALID:412,WRITER_DEADLINE:412,WRITER_RUNTIME_CHANGED:412,WRITER_NOT_CONFIRMED:412,WRITER_CAPACITY_EXCEEDED:412,WRITER_PROOF_INVALID:403,WRITER_AUTHORITY_INVALID:422,WRITER_FACTS_INVALID:422,WRITER_RUNTIME_INVALID:422,WRITER_REQUEST_READ_INVALID:422};
 const explained=async<T>(work:()=>Promise<T>)=>{try{return await work();}catch(error){const status=error instanceof Error&&!(error instanceof AuthFailure)?reasons[error.message]:undefined;if(status)throw new AuthFailure((error as Error).message,status);throw error;}};
 const unavailable=():never=>{throw new AuthFailure('WRITER_AUTHORITY_UNAVAILABLE',503);};
 /** 명시 등록된 source-only 검수 입구. 기본 앱에는 등록하지 않는다. */
@@ -25,7 +25,7 @@ export function registerWriterAuthorityRoutes(app:FastifyInstance,options:Writer
  };
  scope.get<{Params:{projectId:string}}>('/api/v1/projects/:projectId/writer-authorities/current',r=>human(r,r.params.projectId,false,(a,db)=>persistence?persistence.current(db,a,r.params.projectId):model!.current(a)));
  scope.post<{Params:{projectId:string}}>('/api/v1/projects/:projectId/writer-boundaries/establish',r=>human(r,r.params.projectId,true,(a,db)=>persistence?persistence.command(db,a,r.body as any):model!.establish(r.body,{caller:a})));
- scope.post<{Params:{projectId:string;leaseId:string}}>('/api/v1/projects/:projectId/writer-authorities/:leaseId/revoke',r=>human(r,r.params.projectId,true,(a,db)=>{if(!recordV1((r.body as any)?.payload,['expectedHeadRef','leaseId'])||(r.body as any).payload.leaseId!==r.params.leaseId)throw new AuthFailure('INPUT_INVALID',422);return persistence?persistence.command(db,a,r.body as any):model!.revoke(r.body,a);}));
+ scope.post<{Params:{projectId:string;leaseId:string}}>('/api/v1/projects/:projectId/writer-authorities/:leaseId/revoke',r=>human(r,r.params.projectId,true,(a,db)=>{if(!isWriterRevoke((r.body as any)?.payload)||(r.body as any).payload.leaseId!==r.params.leaseId)throw new AuthFailure('INPUT_INVALID',422);return persistence?persistence.command(db,a,r.body as any):model!.revoke(r.body,a);}));
  if(connector){
   const signed=(request:FastifyRequest)=>{if(!access||request.headers.host!==new URL(access.origin).host||request.headers.cookie!==undefined||request.headers.authorization!==undefined||request.headers.origin!==undefined)throw new AuthFailure('ORIGIN_INVALID',403);return request.body;};
   scope.post('/api/v1/connector/writer-requests',{bodyLimit:16384},request=>explained(()=>connector.requests(signed(request))));

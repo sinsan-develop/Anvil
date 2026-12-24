@@ -10,7 +10,7 @@ const reasons: Record<string, string> = {
   PROJECT_WRITE_DENIED: '프로젝트 소유자만 이어받을 수 있습니다.',
   NOT_FOUND: '프로젝트를 찾을 수 없거나 참여하고 있지 않습니다.',
   CONTROL_TAKEOVER_NOT_ALLOWED: '작업 권한이 다른 사용자에게 있거나 회수되어 이 방법으로 옮길 수 없습니다.',
-  CONTROL_TAKEOVER_EXECUTION_PRESENT: '실행 기록이 있는 프로젝트는 실행이 끝났는지 확인할 수 없어 옮기지 않습니다.',
+  CONTROL_TAKEOVER_EXECUTION_PRESENT: '쓰기 권한이 남아 있거나 실행 기록이 있는 프로젝트는 옮기지 않습니다. 이전 브라우저에서 쓰기 권한을 회수한 뒤 다시 확인하세요.',
   CONTROL_TAKEOVER_SESSION_ACTIVE: '이전 기기에 로그인이 남아 있습니다. 그 로그인을 끝내기로 선택한 뒤 다시 시도하세요.',
   CONTROL_GENERATION_CONFLICT: '그 사이 작업 권한이 바뀌어 옮기지 않았습니다. 아래의 새 상태를 확인하세요.',
   REAUTHENTICATION_REQUIRED: '비밀번호 확인 시간이 지났습니다. 비밀번호를 다시 입력하세요.',

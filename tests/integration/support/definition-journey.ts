@@ -29,13 +29,15 @@ export async function openDefinitionQa(auto: string[], approval: string[] = [], 
     const projectId = await createQaProject(access, own, { name: '연결 정의 QA', purpose: '실제 저장', desiredOutcome: '기록 보존' });
     own = await access.reauthenticate(own.token, own.csrfToken, password, name);
     const headers = { host: 'localhost:3830', origin, cookie: '__Host-anvil.sid=' + own.token, 'x-anvil-csrf': own.csrfToken };
-    const command = (operation: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ schemaVersion: 1, projectId, commandId: randomUUID(), clientId: own.clientId, controlGeneration: 1, operation, targetId: null, expectedVersion: 0, baselineRefs: [], approvalRef: null, payload, ...extra });
+    /** 다른 브라우저가 작업 권한을 이어받으면 시험이 이 값을 올린다. */
+    const control = { generation: 1 };
+    const command = (operation: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ schemaVersion: 1, projectId, commandId: randomUUID(), clientId: own.clientId, controlGeneration: control.generation, operation, targetId: null, expectedVersion: 0, baselineRefs: [], approvalRef: null, payload, ...extra });
     const send = (body: ReturnType<typeof command>) => app.inject({ method: 'POST', url: `/api/v1/projects/${projectId}/commands`, headers: { ...headers, 'idempotency-key': body.commandId }, payload: body });
     const save = async (operation: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) => { const r = await send(command(operation, payload, extra)); assert.equal(r.statusCode, 200, operation + ' ' + r.body); return r.json().data; };
     const read = async (path: string) => { const r = await app.inject({ method: 'GET', url: `/api/v1/projects/${projectId}/${path}`, headers }); assert.equal(r.statusCode, 200, path + ' ' + r.body); return r.json(); };
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString(), rule = (ruleId: string, operations: string[], disposition: string) => ({ ruleId, subjectRef: { kind: 'HUMAN', userId: user }, operations, targetScopes: [{ kind: 'PROJECT', projectId }], disposition, limitPolicyRef: null, expiresAt });
     const policyRef = (await save('savePermissionPolicy', { rules: [rule('AUTO', auto, 'AUTO'), ...(approval.length ? [rule('APPROVAL', approval, 'REQUIRE_APPROVAL')] : [])], reason: '저장 확인', reviewRefs: [] })).ref;
     const define = () => save('registerConnection', { definition: { label: '도구', toolProduct: 'p', toolVersion: '1', adapterKind: 'cli', connectorId: null, accountRef: null, modelOptions: {}, environmentRef: null, policyRef, capabilityReportRef: null }, reason: '정의' });
-    return { pool, access, app, headers, user, loginName: name, password, own, projectId, command, send, save, read, policyRef, define, close };
+    return { pool, access, app, headers, user, loginName: name, password, own, control, projectId, command, send, save, read, policyRef, define, close };
   } catch (error) { await close(); throw error; }
 }

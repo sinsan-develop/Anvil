@@ -8,12 +8,13 @@ import {test} from 'node:test';
 import {checkNumber,connectLink,readConnectLink} from '../../../contracts/runtime/pc-connect-link.ts';
 import {codexAgentArguments,requireReadySandbox,stopCodex} from '../../../apps/connector/runtime/codex-agent-process.ts';
 import {findRegistration,registerHost} from '../../../apps/connector/runtime/register-host.ts';
+import {TrustHttpsError} from '../../../apps/connector/runtime/trust-https.ts';
 import {boundaryAllowsToken,boundaryRecord,separateFolders} from '../../../apps/connector/runtime/connector-home.ts';
 import {shortcutText} from '../../../apps/connector/runtime/desktop-connect.ts';
 import {writerServer} from '../../../apps/connector/runtime/writer-https.ts';
 import type {SavedChatGptLogin} from '../../../apps/connector/security/chatgpt-sign-in.ts';
 import {endSavedLogin,savedAccessToken} from '../../../apps/connector/security/saved-login.ts';
-import {endings} from '../../../apps/connector/runtime/connector.ts';
+import {endings,waitings} from '../../../apps/connector/runtime/connector.ts';
 
 const h='a'.repeat(64),ref=()=>({id:randomUUID(),version:5,contentHash:h}),nonce=()=>randomBytes(32).toString('base64url');
 function registration(waits:number,change:Record<string,unknown>={},lost:Record<string,number>={}){
@@ -102,6 +103,11 @@ test('PC는 화면의 등록 요청이 생길 때까지 묻고, 기한이 지나
  assert.equal((await wait(4,60_000)).registrationId,'r');assert.equal(asked,4);asked=0;await assert.rejects(wait(9999,clock+60_000),{message:'CONNECT_NOT_APPROVED'});
  await assert.rejects(findRegistration({client:{find:async()=>{throw Error('CONNECTOR_TLS_FAILED');}} as any,code:'c',until:clock+9999,sleep:async()=>{},now:()=>clock}),{message:'CONNECTOR_TLS_FAILED'});
 });
+test('화면 승인을 기다리는 동안 서버가 잠깐 오류를 내도 기한까지 다시 묻고, 거절은 바로 전한다',async()=>{
+ let clock=0,asked=0;const flaky=(status:number)=>findRegistration({client:{find:async()=>{if(++asked<3)throw new TrustHttpsError('CONNECTOR_REQUEST_FAILED',status);return {registrationId:'r'};}} as any,code:'c',until:clock+60_000,sleep:async ms=>{clock+=ms;},now:()=>clock});
+ assert.equal((await flaky(500)).registrationId,'r');assert.equal(asked,3);asked=0;await assert.rejects(flaky(403),{message:'CONNECTOR_REQUEST_FAILED'});assert.equal(asked,1);
+});
+test('잠시 멈춘 연결은 끝난 연결로 다루지 않는다',()=>{assert.ok(!('WRITER_REGISTRATION_PAUSED' in endings));assert.match(waitings.WRITER_REGISTRATION_PAUSED!,/권한/);});
 test('바로가기는 한글과 %가 든 경로에서도 연결 명령을 그대로 넘긴다',{skip:process.platform!=='win32'},()=>{
  const root=mkdtempSync(join(tmpdir(),'anvil-바로 가기-'));try{
   const folder=join(root,'인증 & %TEMP% 100%');mkdirSync(folder);const script=join(folder,'connector.mjs'),ca=join(folder,'서버.crt'),file=join(root,'Anvil PC 연결.cmd');writeFileSync(script,'console.log(JSON.stringify(process.argv.slice(2)))');

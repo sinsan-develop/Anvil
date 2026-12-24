@@ -36,7 +36,7 @@ export function writerServer(o:{post:WriterPost;identity:WriterIdentity;sign:(do
    const v=reply(await o.post('/api/v1/connector/writer-requests',{request,signature:await o.sign(request)}));
    try{
     if(!recordV1(v,['schemaVersion','projectId','installationId','runtime','head','requests','observedAt'])||v.schemaVersion!==1||!uuidV1(v.projectId)||!uuidV1(v.installationId)||!isoV1(v.observedAt)||!Array.isArray(v.requests)||v.requests.length>100)throw Error();
-    return {installationId:v.installationId,projectId:v.projectId,runtime:readWriterRuntimeV1(v.runtime),head:v.head===null?null:readWriterHead(v.head),requests:v.requests.map(readWriterEvent)};
+    return {installationId:v.installationId,projectId:v.projectId,runtime:readWriterRuntimeV1(v.runtime),head:v.head===null?null:readWriterHead(v.head),requests:v.requests.map(readWriterEvent),observedAt:v.observedAt};
    }catch{throw new TrustHttpsError('CONNECTOR_RESPONSE_INVALID',200);}
   },
   async observe(report:WriterReport,facts:WriterFactsV1){reply(await o.post('/api/v1/connector/writer-observations',{report,facts,signature:await o.sign(report)}));},

@@ -5,11 +5,13 @@ import type {TrustHttpsClient} from './trust-https.ts';
 import type {WriterIdentity} from './writer-agent.ts';
 
 type Client=Pick<TrustHttpsClient,'enroll'|'prove'|'exchange'|'find'>;
-const unsure=new Set(['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT']),code=(error:unknown)=>(error as Error).message,invalid=()=>Error('CONNECTOR_RESPONSE_INVALID');
+const code=(error:unknown)=>(error as Error).message,invalid=()=>Error('CONNECTOR_RESPONSE_INVALID');
+/** 서버 안에서 난 오류도 저장됐는지 알 수 없으므로 같은 요청을 다시 보낸다. */
+const unsure=(error:unknown)=>['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT'].includes(code(error))||code(error)==='CONNECTOR_REQUEST_FAILED'&&(error as {status?:number}).status!>=500;
 /** 이 PC가 만든 일회 값으로 된 등록 요청이 화면에서 생길 때까지 묻는다. */
 export async function findRegistration(o:{client:Pick<TrustHttpsClient,'find'>;code:string;until:number;sleep:(ms:number)=>Promise<void>;now?:()=>number}):Promise<Record<string,any>>{
  for(const now=o.now??Date.now;;){
-  try{return await o.client.find(o.code);}catch(error){if(code(error)!=='NOT_FOUND'&&!unsure.has(code(error)))throw error;}
+  try{return await o.client.find(o.code);}catch(error){if(code(error)!=='NOT_FOUND'&&!unsure(error))throw error;}
   if(now()+3000>=o.until)throw Error('CONNECT_NOT_APPROVED');await o.sleep(3000);
  }
 }
@@ -17,7 +19,7 @@ export async function findRegistration(o:{client:Pick<TrustHttpsClient,'find'>;c
 export async function registerHost(o:{client:Client;key:{publicKeySpki:string;fingerprint:string};sign:(payload:HostProofPayload)=>Promise<string>;registrationId:string;projectId:string;oneTimeCode:string;notify:(message:string)=>void;sleep:(ms:number)=>Promise<void>;now?:()=>number;proved?:string}):Promise<WriterIdentity>{
  const now=o.now??Date.now,nonce=()=>randomBytes(32).toString('base64url'),id=o.registrationId;let until=now()+60_000;
  const own=(payload:any)=>{if(payload?.registrationId!==id||payload.publicKeyFingerprint!==o.key.fingerprint)throw invalid();return payload as HostProofPayload;};
- const send=async<T>(work:(again:boolean)=>Promise<T>):Promise<T>=>{for(let again=false;;again=true)try{return await work(again);}catch(error){if(!unsure.has(code(error))||now()+3000>=until)throw error;await o.sleep(3000);}};
+ const send=async<T>(work:(again:boolean)=>Promise<T>):Promise<T>=>{for(let again=false;;again=true)try{return await work(again);}catch(error){if(!unsure(error)||now()+3000>=until)throw error;await o.sleep(3000);}};
  const request={registrationId:id,oneTimeCode:o.oneTimeCode,observedHostFingerprint:o.key.fingerprint,clientNonce:nonce(),connectorVersion:'anvil-connector-1',publicKeySpki:o.key.publicKeySpki};
  const enrolled=await send(()=>o.client.enroll(request)),first=own(enrolled.challenge?.payload);
  // 첫 문제의 기한은 2분이지만 화면 확인은 등록 기한까지 할 수 있다. 승인 요청도 등록 기한으로 서명해야 서버가 받는다.

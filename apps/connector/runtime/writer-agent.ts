@@ -5,7 +5,7 @@ import {writerAssertionOf,writerFactsHash,type WriterFactsV1,type WriterRuntimeV
 /** 이 PC가 띄운 실행자. count는 지금 살아 있는 수이고, 알 수 없으면 null이다. stop은 0이 되거나 60초가 지나면 돌아온다. */
 export interface AgentProcess{count():Promise<number|null>;start():Promise<void>;stop():Promise<void>}
 export interface WriterServer{
- requests():Promise<{installationId:string;projectId:string;runtime:WriterRuntimeV1;head:WriterHead|null;requests:WriterEvent[]}>;
+ requests():Promise<{installationId:string;projectId:string;runtime:WriterRuntimeV1;head:WriterHead|null;requests:WriterEvent[];/** 서버가 답한 시각 */observedAt:string}>;
  observe(report:WriterReport,facts:WriterFactsV1):Promise<void>;
 }
 export interface WriterIdentity{installationId:string;projectId:string;registrationRef:RuntimeRefV1;connectorId:string;fingerprint:string}
@@ -14,10 +14,24 @@ const unsure=new Set(['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT']);
 export interface WriterAgentOptions{identity:WriterIdentity;runtime:WriterRuntimeV1;process:AgentProcess;server:WriterServer;notify:(message:string)=>void;now?:()=>number}
 /** 서버의 요청을 하나씩 확인하고, 직접 센 사실이 물음에 맞을 때만 보고한다. C2에서는 Agent에게 쓰기를 시키지 않으므로 쓰기 문은 늘 닫혀 있다. */
 export class WriterAgent{
- readonly #o:WriterAgentOptions;#stopped=false;
+ readonly #o:WriterAgentOptions;#stopped=false;/** 마지막으로 확인한 쓰기 기한. 두 시계 중 하나라도 지나면 끝난 것이다. */#until:{wall:number;elapsed:number}|null=null;#ended=false;
  constructor(o:WriterAgentOptions){this.#o=o;}
+ #left(){const u=this.#until;return u?Math.min(u.wall-(this.#o.now??Date.now)(),u.elapsed-performance.now()):Infinity;}
+ /** 기한이 지났으면 서버에 닿지 않아도 실행자에게 멈추라고 한다. 다 끝나지 않아도 강제로 끝내지 않는다. 만료는 회수가 아니므로 권한은 화면에서 회수해야 끝난다. */
+ async #expire(){
+  if(this.#ended||this.#left()>0)return;this.#ended=true;if(await this.#o.process.count()!==0)await this.#o.process.stop();const n=await this.#o.process.count();
+  this.#o.notify(`쓰기 기한이 지나 실행자를 멈췄습니다. ${n===null?'남은 프로세스는 셀 수 없습니다(확인 안 됨).':`남은 프로세스 ${n}개.`} 화면에서 회수해 주세요.`);
+ }
+ /** 답이 늦어도 기한에는 멈춘다. */
+ async #read(){
+  await this.#expire();const wall=(this.#o.now??Date.now)(),elapsed=performance.now(),left=this.#left();let expiring:Promise<void>|undefined;
+  const timer=!this.#ended&&left<60_000?setTimeout(()=>{expiring=this.#expire();expiring.catch(()=>{});},Math.max(0,left)+1):undefined;
+  let state;try{state=await this.#o.server.requests();}finally{clearTimeout(timer);await expiring;}
+  const head=state.head?.snapshot;if(head&&['RESERVED','ACTIVE','RECLAIM_PENDING'].includes(head.phase)){const left=Date.parse(head.expiresAt)-Date.parse(state.observedAt);this.#until={wall:wall+left,elapsed:elapsed+left};if(left>0)this.#ended=false;}else this.#until=null;
+  if(head?.phase!=='RECLAIM_PENDING')await this.#expire();return state;
+ }
  async step():Promise<{phase:string|null;expiresAt:string|null;processes:number|null}>{
-  const {identity,runtime,process,server,notify}=this.#o,state=await server.requests(),phase=state.head?.snapshot.phase??null;
+  const {identity,runtime,process,server,notify}=this.#o,state=await this.#read(),phase=state.head?.snapshot.phase??null;
   if(state.installationId!==identity.installationId||state.projectId!==identity.projectId)throw Error('WRITER_REGISTRATION_CONFLICT');
   if(!writerSame(state.runtime,runtime))throw Error('WRITER_RUNTIME_CHANGED');
   let started=false;if(phase!=='RECLAIM_PENDING')this.#stopped=false;

@@ -10,13 +10,13 @@ const runtime:WriterRuntimeV1={agent:'CODEX',version:'0.172.0',executableSha256:
 const identity={installationId:randomUUID(),projectId:randomUUID(),registrationRef:ref(),connectorId:randomUUID(),fingerprint:hash()};
 type Stage='ACTIVATE'|'EXTEND'|'RECLAIM'|null;
 /** 서버 한 대와 프로세스 묶음 하나를 흉내 낸다. */
-function world(o:{count?:number|null;stopLeaves?:number;sendError?:string;serverRuntime?:WriterRuntimeV1}={}){
- const calls:string[]=[],sent:any[]=[],messages:string[]=[];let count:number|null=o.count??0,phase:string|null=null,requests:any[]=[];if(o.count===null)count=null;
+function world(o:{count?:number|null;stopLeaves?:number;sendError?:string;serverRuntime?:WriterRuntimeV1;readError?:string}={}){
+ const calls:string[]=[],sent:any[]=[],messages:string[]=[];let count:number|null=o.count??0,phase:string|null=null,requests:any[]=[],slow:Promise<void>|undefined,left=600_000,shift=0;if(o.count===null)count=null;
  const process:AgentProcess={count:async()=>count,start:async()=>{calls.push('start');count=2;},stop:async()=>{calls.push('stop');if(count!==null)count=o.stopLeaves??0;}};
  const ask=(stage:Stage)=>{const lease=stage===null?null:randomUUID();requests=(stage===null?['WRITER_BOUNDARY','SOURCE_WRITE_BOUNDARY']:['WRITER_AUTHORITY','SOURCE_WRITE_FENCE']).map(purpose=>({ref:ref(),snapshot:{projectId:identity.projectId,authorityEpoch:1,leaseId:lease,executionId:lease&&randomUUID(),executionGeneration:lease&&1,registrationRef:identity.registrationRef,nonceDigest:hash(),scopeHash:hash(),expiresAt:new Date(Date.now()+120_000).toISOString(),payload:{purpose,expectedHeadRef:stage===null?null:ref(),...(stage?{stage}:{})}}}));};
- const agent=new WriterAgent({identity,runtime,process,notify:m=>messages.push(m),
-  server:{requests:async()=>({installationId:identity.installationId,projectId:identity.projectId,runtime:o.serverRuntime??runtime,head:phase&&{snapshot:{phase}} as any,requests}),observe:async(report,facts)=>{if(o.sendError)throw Error(o.sendError);sent.push({report:readWriterReport(report),facts});requests=requests.filter(r=>r.ref.id!==report.requestRef.id);}}});
- return {agent,calls,sent,messages,ask,phase:(v:string|null)=>{phase=v;},set:(v:number|null)=>{count=v;}};
+ const agent=new WriterAgent({identity,runtime,process,notify:m=>messages.push(m),now:()=>Date.now()+shift,
+  server:{requests:async()=>{await slow;if(o.readError)throw Error(o.readError);const at=Date.now()-3_600_000;return {installationId:identity.installationId,projectId:identity.projectId,runtime:o.serverRuntime??runtime,head:phase&&{snapshot:{phase,expiresAt:new Date(at+left).toISOString()}} as any,requests,observedAt:new Date(at).toISOString()};},observe:async(report,facts)=>{if(o.sendError)throw Error(o.sendError);sent.push({report:readWriterReport(report),facts});requests=requests.filter(r=>r.ref.id!==report.requestRef.id);}}});
+ return {agent,o,slow:(p:Promise<void>)=>{slow=p;},left:(ms:number)=>{left=ms;},pass:(ms:number)=>{shift+=ms;},calls,sent,messages,ask,phase:(v:string|null)=>{phase=v;},set:(v:number|null)=>{count=v;}};
 }
 test('경계 확인은 프로세스가 0개일 때만 두 관측을 보낸다',async()=>{
  const w=world();w.ask(null);await w.agent.step();assert.equal(w.sent.length,2);
@@ -45,4 +45,18 @@ test('서버 설정의 실행 정보가 이 PC와 다르면 아무것도 띄우�
 test('띄운 뒤 보고가 거절되면 실행자를 남기지 않고, 결과를 모르면 다음 조회에 맡긴다',async()=>{
  const denied=world({sendError:'WRITER_NOT_CONFIRMED'});denied.phase('RESERVED');denied.ask('ACTIVATE');await assert.rejects(denied.agent.step(),{message:'WRITER_NOT_CONFIRMED'});assert.deepEqual(denied.calls,['start','stop']);
  const lost=world({sendError:'CONNECTOR_RESULT_UNKNOWN'});lost.phase('RESERVED');lost.ask('ACTIVATE');await assert.rejects(lost.agent.step(),{message:'CONNECTOR_RESULT_UNKNOWN'});assert.deepEqual(lost.calls,['start']);
+});
+test('쓰기 기한이 지나면 서버에 닿지 않아도 실행자를 한 번 멈추고 남은 수를 알린다',async()=>{
+ // 서버 시계는 이 PC보다 한 시간 느리다. 기한은 서버가 답한 시각부터의 남은 시간으로 센다.
+ const w=world({count:3});w.phase('ACTIVE');await w.agent.step();assert.deepEqual(w.calls,[]);
+ w.o.readError='CONNECTOR_RESULT_UNKNOWN';w.pass(590_000);await assert.rejects(w.agent.step(),{message:'CONNECTOR_RESULT_UNKNOWN'});assert.deepEqual(w.calls,[]);
+ w.pass(11_000);await assert.rejects(w.agent.step(),{message:'CONNECTOR_RESULT_UNKNOWN'});assert.deepEqual(w.calls,['stop']);assert.match(w.messages.at(-1)!,/기한.*남은 프로세스 0개/);
+ // 다 끝나지 않아도 강제로 끝내지 않고 남은 수만 알린다.
+ const left=world({count:3,stopLeaves:2});left.phase('ACTIVE');left.left(-1);await left.agent.step();assert.deepEqual(left.calls,['stop']);assert.match(left.messages.at(-1)!,/남은 프로세스 2개/);
+ await left.agent.step();assert.deepEqual(left.calls,['stop']);left.left(600_000);await left.agent.step();left.left(-1);await left.agent.step();assert.deepEqual(left.calls,['stop','stop']);
+ const unknown=world({count:3,stopLeaves:3});unknown.phase('ACTIVE');unknown.left(-1);unknown.set(null);await unknown.agent.step();assert.match(unknown.messages.at(-1)!,/셀 수 없/);
+});
+test('서버의 답을 기다리는 동안 기한이 지나도 바로 멈춘다',async()=>{
+ const w=world({count:1});w.phase('ACTIVE');w.left(300);await w.agent.step();
+ let release!:()=>void;const slow=new Promise<void>(r=>{release=r;});w.slow(slow);const step=w.agent.step();await new Promise(r=>setTimeout(r,600));assert.deepEqual(w.calls,['stop']);w.left(-1);release();await step;assert.deepEqual(w.calls,['stop']);
 });

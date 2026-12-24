@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openWriterQa } from '../support/writer-journey.ts';
 
-test('등록 뒤 재인증해도 같은 PC로 연장·회수가 되고, 옛 로그인 값과 로그아웃한 등록은 거절된다', async () => {
+test('등록 뒤 재인증해도 같은 PC로 연장·회수가 되고, 옛 로그인 값은 거절되며, 로그아웃해도 연결은 남는다', async () => {
   const w = await openWriterQa(), { qa } = w, old = { ...qa.headers }, address = `/api/v1/projects/${qa.projectId}`;
   const sessions = async () => (await qa.pool.query('SELECT id,revoked_at FROM anvil.auth_sessions WHERE user_id=$1 ORDER BY created_at', [qa.user])).rows;
   try {
@@ -20,7 +20,6 @@ test('등록 뒤 재인증해도 같은 PC로 연장·회수가 되고, 옛 로�
     const { requests } = await w.poll(); assert.deepEqual(requests.map(r => r.snapshot.payload.stage), ['EXTEND', 'EXTEND']);
     const extended = await w.answer(); assert.equal(extended.snapshot.phase, 'ACTIVE');
     await w.ok(w.revoke(extended)); assert.equal((await w.answer()).snapshot.phase, 'RECLAIMED_AT');
-    await qa.access.logout(next.token, next.csrfToken); const request = w.readRequest(), { writerRequestReadBytes } = await import('../../../contracts/runtime/writer-connector-v1.ts');
-    assert.equal((await w.post('writer-requests', { request, signature: w.signed(writerRequestReadBytes(request)) })).json().code, 'WRITER_REGISTRATION_CONFLICT');
+    await qa.access.logout(next.token, next.csrfToken); assert.equal(await w.refused(), null);
   } finally { await qa.close(); }
 });
