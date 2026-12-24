@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {TrustHttpsClient,readProtocolReply} from '../../../apps/connector/runtime/trust-https.ts';
 
-test('native HTTPS 연결은 정확 Origin·3830·명시 CA만 받고 임의 URL/평문/다른 경로를 거절한다',()=>{
- for(const origin of ['http://172.27.253.53:3830','https://172.27.253.53:3831','https://user:pass@172.27.253.53:3830','https://172.27.253.53:3830/other','https://172.27.253.53:3830?token=x','https://172.27.253.53:3830#x'])assert.throws(()=>new TrustHttpsClient({origin,ca:'public-ca'}),{message:'CONNECTOR_HTTPS_CONFIG_INVALID'});
+test('native HTTPS 연결은 정확 Origin만 받고 임의 URL/평문/다른 경로를 거절한다',()=>{
+ for(const origin of ['http://172.27.253.53:3830','https://user:pass@172.27.253.53:3830','https://172.27.253.53:3830/other','https://172.27.253.53:3830?token=x','https://172.27.253.53:3830#x'])assert.throws(()=>new TrustHttpsClient({origin,ca:'public-ca'}),{message:'CONNECTOR_HTTPS_CONFIG_INVALID'});
  assert.throws(()=>new TrustHttpsClient({origin:'https://172.27.253.53:3830',ca:''}),{message:'CONNECTOR_HTTPS_CONFIG_INVALID'});
+ // 공인 인증서를 쓰는 서버는 따로 줄 인증서가 없다. Node가 아는 인증 기관으로 확인한다.
+ assert.equal(new TrustHttpsClient({origin:'https://anvil.example',ca:null}).origin,'https://anvil.example');
  const client=new TrustHttpsClient({origin:'https://172.27.253.53:3830',ca:'public-ca'});assert.equal(client.origin,'https://172.27.253.53:3830');
 });
 test('native reply는 비밀 원문을 오류로 반사하지 않고 redirect·과대·잘못된 JSON을 성공 처리하지 않는다',()=>{

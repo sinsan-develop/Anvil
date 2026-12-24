@@ -7,7 +7,7 @@
   "scripts": {
     "test": "node --experimental-test-module-mocks --experimental-vm-modules --test tests/unit/**/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.base.json",
-    "build": "npm run typecheck && vite build --config apps/web/vite.config.ts",
+    "build": "npm run typecheck && vite build --config apps/web/vite.config.ts && node scripts/build-connector.ts",
     "start": "node apps/server/main.ts",
     "contracts:generate": "node scripts/generate-contract-types.ts",
     "test:db": "node --test tests/integration/P03/*.test.ts"

@@ -145,6 +145,7 @@ summary+.help-tip,legend+.help-tip{position:absolute;top:2px;right:var(--space-1
 .definition-editor button{width:fit-content;max-width:100%;justify-self:start}
 .project-toolbar,.project-toolbar form{display:flex;gap:var(--space-2);align-items:end;flex-wrap:wrap}
 .project-toolbar{margin:0 0 var(--space-3)}
+.pc-setup{align-items:center}
 .project-toolbar>label[for]{align-self:center}
 .project-toolbar label,.project-toolbar button,.project-toolbar .button-link{margin:0}
 .project-toolbar input{border:1px solid var(--color-border-strong)}

@@ -143,7 +143,7 @@ async function initializeAuth() {
       await db.query('LOCK TABLE anvil.users,anvil.installation_claims IN SHARE ROW EXCLUSIVE MODE');
       const current = (await db.query('SELECT (SELECT count(*)::int FROM anvil.users) AS users,(SELECT count(*)::int FROM anvil.installation_claims) AS claims')).rows[0];
       if (current.users !== 0 || current.claims !== 0) throw Error('SETUP_AUTH_ALREADY_PRESENT');
-      const bundle = generateAuthBundle(new Date());
+      const bundle = generateAuthBundle(new Date(), process.env.ANVIL_ORIGIN);
       release = await persistNewAuthFiles(root, bundle);
       await db.query('INSERT INTO anvil.installation_claims(installation_id,bootstrap_digest,expires_at) VALUES($1,$2,$3)', [bundle.auth.installationId, bundle.bootstrapDigest, bundle.bootstrap.expiresAt]);
       commitAttempted = true;

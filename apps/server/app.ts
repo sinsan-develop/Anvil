@@ -21,6 +21,7 @@ import {registerCommonSetupRoutes} from './modules/user-common-setup/routes.ts';
 import type {DocumentSourceObservationPort} from './modules/documents/document-source-observation.ts';
 import {registerDesktopRuntimeCatalogue,type RuntimeCatalogueReadSource} from './modules/runtime-catalogue/desktop-runtime-catalogue-routes.ts';
 import {registerNativePreparationRoutes,type NativePreparationRoutesOptions} from './modules/executions/native-preparation-routes.ts';
+import {registerConnectorSetup} from './modules/connections/connector-setup.ts';
 import {registerWriterAuthorityRoutes,type WriterAuthorityRoutesOptions} from './modules/executions/project-writer-authority-routes.ts';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import { readFile } from 'node:fs/promises';
@@ -126,6 +127,7 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   if(nativeReceive?.enabled===true){if(nativeReceive.service instanceof NativeFirstReceiveService&&nativePreparation?.preparations)nativeReceive.service.connectNativeCommand(nativePreparation.preparations);registerNativeFirstReceiveRoutes(app,nativeReceive,access);}
   else if(access){const service=new NativeFirstReceiveService(access.repository,undefined,Date.now,nativePreparation?.preparations??null,undefined,access.origin);if(nativePreparation?.preparations)service.connectNativeCommand(nativePreparation.preparations);registerNativeFirstReceiveRoutes(app,{enabled:true,service},access);}
   if(writerAuthority?.enabled===true)registerWriterAuthorityRoutes(app,writerAuthority,access);
+  if(access&&writerAuthority?.setup)registerConnectorSetup(app,access,writerAuthority.setup);
   if(writerAuthority?.connector&&nativePreparation?.enabled!==true)registerNativePreparationRoutes(app,{enabled:true,preparations:writerAuthority.connector.preparations},access);
   if (access) registerControlTakeoverRoutes(app, access);
   if (controlHandoff?.enabled === true) registerControlHandoffRoutes(app, controlHandoff);

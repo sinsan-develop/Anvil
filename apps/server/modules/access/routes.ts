@@ -7,7 +7,7 @@ const text = (maxLength: number) => ({ type: 'string', minLength: 1, maxLength }
 const commandIdSchema = { ...text(36), pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' };
 const opaqueSecretSchema = { ...text(43), pattern: '^[A-Za-z0-9_-]{43}$' };
 function body(properties: Record<string, unknown>) { return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }; }
-function sessionToken(request: FastifyRequest) {
+export function sessionToken(request: FastifyRequest) {
   const found = (request.headers.cookie ?? '').split(';').map(v => v.trim()).filter(v => v.startsWith('__Host-anvil.sid='));
   return found.length === 1 ? found[0]!.slice('__Host-anvil.sid='.length) : '';
 }

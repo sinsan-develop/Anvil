@@ -10,11 +10,11 @@ import type {WriterIdentity,WriterServer} from './writer-agent.ts';
 const limit=8*1024*1024;
 export type WriterPost=(path:string,body:unknown)=>Promise<{status:number;body:string}>;
 /** 서버 인증서를 확인한 https로만 보낸다. 로그인 정보·cookie·origin은 싣지 않는다. 확인은 등록 키의 서명이 맡는다. */
-export function writerHttpsPost(options:{origin:string;ca:string}):WriterPost{
+export function writerHttpsPost(options:{origin:string;ca:string|null}):WriterPost{
  const {origin}=new TrustHttpsClient(options);
  return (path,body)=>new Promise((accept,reject)=>{
   const bytes=Buffer.from(JSON.stringify(body)),chunks:Buffer[]=[];let total=0;const fail=(code:string)=>{clearTimeout(timer);reject(new TrustHttpsError(code));};
-  const req=request(new URL(path,origin),{method:'POST',ca:options.ca,rejectUnauthorized:true,agent:false,headers:{accept:'application/json','content-type':'application/json','content-length':bytes.length}},res=>{
+  const req=request(new URL(path,origin),{method:'POST',ca:options.ca??undefined,rejectUnauthorized:true,agent:false,headers:{accept:'application/json','content-type':'application/json','content-length':bytes.length}},res=>{
    res.on('data',(part:Buffer)=>{total+=part.length;if(total>limit){fail('CONNECTOR_RESPONSE_INVALID');req.destroy();}else chunks.push(part);});
    res.on('end',()=>{clearTimeout(timer);accept({status:res.statusCode??0,body:Buffer.concat(chunks).toString('utf8')});});res.on('error',()=>fail('CONNECTOR_RESULT_UNKNOWN'));
   });

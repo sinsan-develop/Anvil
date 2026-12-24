@@ -3,18 +3,18 @@ import { lstat, open, readFile, realpath, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { validateAuthConfig } from './config.ts';
 
-export function generateAuthBundle(now: Date) {
+export function generateAuthBundle(now: Date, origin = 'https://localhost:3830') {
   if (!Number.isFinite(now.getTime())) throw Error('AUTH_INITIALIZATION_TIME_INVALID');
   const installationId = randomUUID(), bootstrapSecret = randomBytes(32).toString('base64url');
   return {
-    auth: { kind: 'ANVIL_AUTH_KEY_V1', installationId, fingerprintKey: randomBytes(32).toString('hex'), origin: 'https://localhost:3830' },
+    auth: { kind: 'ANVIL_AUTH_KEY_V1', installationId, fingerprintKey: randomBytes(32).toString('hex'), origin },
     bootstrap: { kind: 'ANVIL_BOOTSTRAP_V1', installationId, bootstrapSecret, expiresAt: new Date(now.getTime() + 30 * 60_000).toISOString() },
     bootstrapDigest: createHash('sha256').update(bootstrapSecret).digest('hex'),
   };
 }
 
 export async function persistNewAuthFiles(root: string, bundle: ReturnType<typeof generateAuthBundle>): Promise<() => Promise<void>> {
-  validateAuthConfig(bundle.auth);
+  validateAuthConfig(bundle.auth, bundle.auth.origin);
   const normalize = (v: string) => process.platform === 'win32' ? v.toLowerCase() : v;
   if (!(await lstat(root)).isDirectory() || normalize(await realpath(root)) !== normalize(resolve(root))) throw Error('AUTH_ROOT_INVALID');
   const files = [['auth.json', bundle.auth], ['bootstrap.json', bundle.bootstrap]] as const;

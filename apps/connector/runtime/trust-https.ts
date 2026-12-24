@@ -1,5 +1,6 @@
 import {request} from 'node:https';
 import {parseWireJson} from '../../../contracts/canonical.ts';
+import {readServerOrigin} from '../../../contracts/server-origin.ts';
 import {canonicalBase64,proofBytes,publicKeyFingerprint,type HostProofPayload} from '../../server/modules/connections/registration-proof.ts';
 
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
@@ -16,14 +17,15 @@ export function readProtocolReply(status:number,body:string):Record<string,any>{
  return value;
 }
 export class TrustHttpsClient{
- readonly origin:string;readonly #ca:string;
- constructor(options:{origin:string;ca:string}){let url:URL;try{url=new URL(options.origin);}catch{throw Error('CONNECTOR_HTTPS_CONFIG_INVALID');}if(url.protocol!=='https:'||url.port!=='3830'||url.origin!==options.origin||url.username||url.password||url.pathname!=='/'||url.search||url.hash||!options.ca||Buffer.byteLength(options.ca)>65536)throw Error('CONNECTOR_HTTPS_CONFIG_INVALID');this.origin=url.origin;this.#ca=options.ca;}
+ readonly origin:string;readonly #ca:string|null;
+ /** ca가 null이면 공인 인증서를 쓰는 서버다. 인증서 확인은 언제나 한다. */
+ constructor(options:{origin:string;ca:string|null}){const {ca}=options;try{this.origin=readServerOrigin(options.origin);}catch{throw Error('CONNECTOR_HTTPS_CONFIG_INVALID');}if(ca!==null&&(typeof ca!=='string'||!ca||Buffer.byteLength(ca)>65536))throw Error('CONNECTOR_HTTPS_CONFIG_INVALID');this.#ca=ca;}
  async #send(path:string,body:unknown,credential?:string):Promise<Record<string,any>>{
   const bytes=body===undefined?null:Buffer.from(JSON.stringify(body));if(bytes&&bytes.length>16384){bytes.fill(0);throw new TrustHttpsError('CONNECTOR_PROTOCOL_INPUT_INVALID');}
   return new Promise((resolve,reject)=>{
    let done=false,total=0;const chunks:Buffer[]=[];
    const finish=(error?:Error,value?:Record<string,any>)=>{if(done)return;done=true;clearTimeout(timer);if(error)reject(error);else resolve(value!);};
-   const req=request(new URL(path,this.origin),{method:bytes?'POST':'GET',ca:this.#ca,rejectUnauthorized:true,agent:false,headers:{origin:this.origin,accept:'application/json',...(bytes?{'content-type':'application/json','content-length':bytes.length}:{}),...(credential?{authorization:'Bearer '+credential}:{})}},res=>{
+   const req=request(new URL(path,this.origin),{method:bytes?'POST':'GET',ca:this.#ca??undefined,rejectUnauthorized:true,agent:false,headers:{origin:this.origin,accept:'application/json',...(bytes?{'content-type':'application/json','content-length':bytes.length}:{}),...(credential?{authorization:'Bearer '+credential}:{})}},res=>{
     if(res.statusCode&&res.statusCode>=300&&res.statusCode<400){finish(new TrustHttpsError('CONNECTOR_REDIRECT_DENIED',res.statusCode));res.destroy();return;}
     res.on('data',(part:Buffer)=>{total+=part.length;if(total>16384){finish(new TrustHttpsError('CONNECTOR_RESPONSE_INVALID'));req.destroy();}else chunks.push(part);});
     res.on('end',()=>{try{if(!/^application\/json(?:;|$)/i.test(String(res.headers['content-type']??'')))throw new TrustHttpsError('CONNECTOR_RESPONSE_INVALID');finish(undefined,readProtocolReply(res.statusCode??0,Buffer.concat(chunks).toString('utf8')));}catch(e){finish(e instanceof TrustHttpsError?e:new TrustHttpsError('CONNECTOR_RESPONSE_INVALID',res.statusCode));}});

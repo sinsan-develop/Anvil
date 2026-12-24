@@ -1,3 +1,4 @@
+import {SetupPc} from '../connections/SetupPc.ts';
 import { Help } from '../../shell/Help.ts';
 import {ProjectSetupCopies} from '../project-create/ProjectSetupCopies.tsx';
 import type {MembershipUI} from './membership-api.ts';
@@ -70,6 +71,7 @@ export function ProjectsPage({ client, onAuthenticationLost, onNewProject, membe
   }, [client, applied, archived, cursor, refresh]);
   return <section aria-label="프로젝트 목록">
     <div className="project-toolbar"><form onSubmit={event => filter(event)}><label>프로젝트 검색<input value={query} onChange={event => setQuery(event.target.value)} maxLength={200} /></label><button disabled={pending}>검색</button></form><a className="button-link" href={newUrl.pathname + newUrl.search + newUrl.hash} onClick={event => { if (!onNewProject()) event.preventDefault(); }}>새 프로젝트</a><button disabled={pending} onClick={() => { setCursor(null); setRefresh(value => value + 1); }}>목록 새로고침</button></div>
+    <SetupPc client={client}/>
     <div className="project-toolbar" role="group" aria-label="보관 필터"><button aria-pressed={!archived} onClick={() => filter(undefined, false)}>미보관</button><button aria-pressed={archived} onClick={() => filter(undefined, true)}>보관</button></div>
     <Help showLabel>실행 진행·완료 단계와 다음 행동은 연결 전입니다. 대기 결정·저장 임무는 카드에서 별도로 조회하며 이 목록을 여는 것만으로 Agent를 시작하지 않습니다.</Help>
     <ProjectListResults membership={membership} client={client} snapshot={visible} pending={pending} error={error} onAuthenticationLost={onAuthenticationLost}/>

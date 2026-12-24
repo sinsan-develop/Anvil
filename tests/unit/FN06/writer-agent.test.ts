@@ -44,9 +44,9 @@ test('서버 설정의 실행 정보가 이 PC와 다르면 아무것도 띄우�
 });
 test('실행 정보가 다르면 무엇을 해야 하는지 알려 준다',async()=>{
  const other='c'.repeat(64),said=async(serverRuntime:WriterRuntimeV1)=>{const w=world({serverRuntime});await assert.rejects(w.agent.step(),{message:'WRITER_RUNTIME_CHANGED'});assert.equal(w.messages.length,1);return w.messages[0]!;};
- assert.equal(await said({...runtime,version:'0.173.0',executableSha256:other,helperSourceSha256:other}),'이 PC의 Codex는 0.172.0이고 서버는 0.173.0을 씁니다. Codex 0.173.0을 설치해 주세요. 설치 명령: npm install -g @openai/codex@0.173.0');
- assert.equal(await said({...runtime,executableSha256:other}),'이 PC의 Codex 파일이 서버가 확인한 것과 다릅니다. Codex 0.172.0을 다시 설치해 주세요. 설치 명령: npm install -g @openai/codex@0.172.0');
- assert.equal(await said({...runtime,helperSourceSha256:other}),'이 PC의 Anvil 프로그램이 서버와 다른 버전입니다. 프로그램을 업데이트해 주세요.');
+ assert.equal(await said({...runtime,version:'0.173.0',executableSha256:other,helperSourceSha256:other}),'이 PC의 Codex는 0.172.0이고 서버는 0.173.0을 씁니다. Codex 0.173.0을 설치해 주세요. 화면에서 "이 PC에 설치"를 눌러 받은 파일을 실행하면 설치됩니다.');
+ assert.equal(await said({...runtime,executableSha256:other}),'이 PC의 Codex 파일이 서버가 확인한 것과 다릅니다. Codex 0.172.0을 다시 설치해 주세요. 화면에서 "이 PC에 설치"를 눌러 받은 파일을 실행하면 설치됩니다.');
+ assert.equal(await said({...runtime,helperSourceSha256:other}),'이 PC의 Anvil 프로그램이 서버와 다른 버전입니다. 화면에서 "이 PC에 설치"를 눌러 받은 파일을 다시 실행해 주세요.');
 });
 test('띄운 뒤 보고가 거절되면 실행자를 남기지 않고, 결과를 모르면 다음 조회에 맡긴다',async()=>{
  const denied=world({sendError:'WRITER_NOT_CONFIRMED'});denied.phase('RESERVED');denied.ask('ACTIVATE');await assert.rejects(denied.agent.step(),{message:'WRITER_NOT_CONFIRMED'});assert.deepEqual(denied.calls,['start','stop']);

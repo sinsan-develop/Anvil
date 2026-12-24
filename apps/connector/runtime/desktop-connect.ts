@@ -12,7 +12,7 @@ export const pickFolder=async():Promise<string|null>=>await powershell("Add-Type
 export const desktopFolder=()=>powershell("[Console]::Write([Environment]::GetFolderPath('Desktop'))");
 export const openBrowser=async(url:string):Promise<void>=>{await new Promise<void>((ok,fail)=>{const c=spawn(system('rundll32.exe'),['url.dll,FileProtocolHandler',url],{stdio:'ignore'});c.on('error',fail);c.on('spawn',ok);});};
 /** 더블클릭용 파일. 서버 주소와 공개 인증서 위치만 담고 비밀은 넣지 않는다. */
-export function shortcutText(o:{node:string;script:string;server:string;ca:string}):string{
+export function shortcutText(o:{node:string;script:string;server:string;ca:string|null}):string{
  const quote=(v:string)=>{if(!v||/["\u0000-\u001f]/.test(v))throw Error('CONNECTOR_SHORTCUT_INVALID');return '"'+v.replaceAll('%','%%')+'"';};
- return ['@echo off','chcp 65001 >nul','title Anvil PC 연결',`${quote(o.node)} ${quote(o.script)} connect --server ${quote(o.server)} --ca ${quote(o.ca)}`,'pause',''].join('\r\n');
+ return ['@echo off','chcp 65001 >nul','title Anvil PC 연결',`${quote(o.node)} ${quote(o.script)} connect --server ${quote(o.server)}${o.ca===null?'':' --ca '+quote(o.ca)}`,'pause',''].join('\r\n');
 }

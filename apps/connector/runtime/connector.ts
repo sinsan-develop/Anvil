@@ -11,6 +11,7 @@ import {endSavedLogin,savedAccessToken} from '../security/saved-login.ts';
 import {CodexAgentProcess,stopCodex} from './codex-agent-process.ts';
 import {forceRemaining,remainingProcesses,type RunProcess} from './codex-run-host.ts';
 import {codexPicker,codexRuntime,type CodexInstall,findCodex} from './codex-install.ts';
+import {fileSha256} from './connector-helpers.ts';
 import {defaultHome,openHome,separateFolders,single,type ConnectorConfig,type ConnectorHome} from './connector-home.ts';
 import {desktopFolder,openBrowser,pickFolder,shortcutText} from './desktop-connect.ts';
 import {findRegistration,registerHost} from './register-host.ts';
@@ -29,7 +30,8 @@ const usage=`사용법: node apps/connector/runtime/connector.ts <명령>
   대기 --folder <작업 폴더>                 화면의 요청을 기다리며 확인하고 보고한다
   로그인                                    ChatGPT 로그인을 이 PC에 보관한다
   강제종료                                  남은 프로세스 목록을 보고 직접 승인해 끝낸다
-  연결 해제                                 보관한 로그인을 폐기하고 연결 정보를 지운다`;
+  연결 해제                                 보관한 로그인을 폐기하고 연결 정보를 지운다
+공인 인증서를 쓰는 서버면 --ca를 주지 않는다.`;
 const say=(text:string)=>console.log(new Date().toLocaleTimeString('ko-KR',{hour12:false})+' '+text);
 const showProcesses=(v:RunProcess[]|null)=>v===null?'셀 수 없음(확인 안 됨)':v.length?`${v.length}개\n`+v.map(p=>`    ${p.pid}  ${p.startedAt}  ${p.image}`).join('\n'):'없음';
 async function ask(question:string):Promise<string>{const line=createInterface({input:process.stdin,output:process.stdout});try{return (await line.question(question)).trim();}finally{line.close();}}
@@ -49,8 +51,10 @@ function workFolder(home:ConnectorHome,folder:string|undefined):string{
 }
 /** 화면에서 비밀번호와 "연결"만 누르면 끝나게 한다. 일회 값의 원문은 이 프로그램의 메모리에만 둔다. */
 type FindCodex=()=>CodexInstall[];
+/** 공인 인증서를 쓰는 서버면 인증 파일을 주지 않는다. */
+const certificate=(path:string|undefined)=>path===undefined?null:readFileSync(path,'utf8');
 async function connect(home:ConnectorHome,codex:FindCodex,o:{server?:string;ca?:string;folder?:string}){
- if(!o.server||!o.ca)throw Error('CONNECTOR_ARGUMENTS_REQUIRED');const ca=readFileSync(o.ca,'utf8'),client=new TrustHttpsClient({origin:o.server,ca}),{keyId}=await ownKey(home),release=await single(keyId);
+ if(!o.server)throw Error('CONNECTOR_ARGUMENTS_REQUIRED');const ca=certificate(o.ca),client=new TrustHttpsClient({origin:o.server,ca}),{keyId}=await ownKey(home),release=await single(keyId);
  try{
   const saved=home.config()!;let choice=o.folder??saved.folder;if(!choice||!o.folder&&!existsSync(choice)){say('작업 폴더를 골라 주세요.');choice=await pickFolder()??undefined;if(!choice)throw Error('CONNECT_FOLDER_NOT_CHOSEN');}
   const folder=workFolder(home,choice),{connection}=saved;let project:string|null=null;
@@ -66,16 +70,16 @@ async function connect(home:ConnectorHome,codex:FindCodex,o:{server?:string;ca?:
   home.save({...home.config()!,folder,connection:{origin:client.origin,ca,identity}});say('이 PC를 등록했습니다. 폴더를 확인합니다.');await watch(home,codex,folder,true);
  }finally{release();}
 }
-async function shortcut(o:{server?:string;ca?:string}){
- if(!o.server||!o.ca)throw Error('CONNECTOR_ARGUMENTS_REQUIRED');const ca=resolve(o.ca);void new TrustHttpsClient({origin:o.server,ca:readFileSync(ca,'utf8')});
- const file=join(await desktopFolder(),'Anvil PC 연결.cmd');writeFileSync(file,shortcutText({node:process.execPath,script:import.meta.filename,server:o.server,ca}));say('바탕 화면에 만들었습니다: '+file);
+async function shortcut(o:{server?:string;ca?:string;desktop?:string}){
+ if(!o.server)throw Error('CONNECTOR_ARGUMENTS_REQUIRED');const ca=o.ca===undefined?null:resolve(o.ca);void new TrustHttpsClient({origin:o.server,ca:certificate(o.ca)});
+ const file=join(o.desktop??await desktopFolder(),'Anvil PC 연결.cmd');writeFileSync(file,shortcutText({node:process.execPath,script:import.meta.filename,server:o.server,ca}));say('바탕 화면에 만들었습니다: '+file);
 }
 async function register(home:ConnectorHome,o:{server?:string;ca?:string;project?:string;registration?:string}){
  const config=await ownKey(home);
  if(!o.server&&!o.registration){console.log('이 PC의 공개키 지문: '+config.fingerprint+'\n화면의 "도구·환경"에서 신뢰 등록을 요청하고 이 지문을 넣어 주세요. 코드가 나오면 화면에 표시된 명령을 실행하세요.');return;}
- if(!o.server||!o.ca||!o.project||!o.registration)throw Error('CONNECTOR_ARGUMENTS_REQUIRED');
+ if(!o.server||!o.project||!o.registration)throw Error('CONNECTOR_ARGUMENTS_REQUIRED');
  const left=await remainingProcesses(runOptions(home));if(left===null||left.length)throw Error('RUN_STILL_REMAINING');
- const {keyId}=config,ca=readFileSync(o.ca,'utf8'),client=new TrustHttpsClient({origin:o.server,ca}),oneTimeCode=await ask('화면에 표시된 일회 코드: ');
+ const {keyId}=config,ca=certificate(o.ca),client=new TrustHttpsClient({origin:o.server,ca}),oneTimeCode=await ask('화면에 표시된 일회 코드: ');
  const identity=await registerHost({client,key:config,sign:async v=>(await home.keys.signHostProof(keyId,v)).signature,registrationId:o.registration,projectId:o.project,oneTimeCode,notify:say,sleep:wait});
  home.save({...config,connection:{origin:client.origin,ca,identity}});say('등록이 끝났습니다. 이제 "대기" 명령을 실행하세요.');
 }
@@ -143,9 +147,11 @@ async function disconnect(home:ConnectorHome){
 }
 const reasons:Record<string,string>={WINDOWS_FOLDER_UNKNOWN:'Windows 폴더를 알 수 없습니다. PC를 다시 켠 뒤 실행해 주세요.',CONNECTOR_ALREADY_RUNNING:'이미 실행 중인 연결 프로그램이 있습니다. 먼저 끝내 주세요.',RUN_STILL_REMAINING:'남은 프로세스가 있거나 셀 수 없습니다. "상태"로 확인해 주세요.',CONNECTOR_NOT_REGISTERED:'아직 등록하지 않았습니다. "등록"을 먼저 실행하세요.',TOKEN_STORAGE_NOT_ALLOWED:'폴더 밖 읽기가 막힌 것을 이 실행 정보로 확인하지 않아 로그인을 보관하지 않습니다.',CONNECTOR_FOLDER_CONTAINS_SECRETS:'작업 폴더와 비밀 보관 폴더가 겹칩니다. 다른 폴더를 쓰세요.',CONNECT_NOT_APPROVED:'화면에서 연결을 누르지 않아 끝냈습니다. 다시 실행해 주세요.',CONNECT_FOLDER_NOT_CHOSEN:'작업 폴더를 고르지 않아 끝냈습니다.',CONNECTOR_FOLDER_INVALID:'작업 폴더를 찾을 수 없습니다.',CONNECTOR_BASIS_NOT_CURRENT:'화면의 로그인이나 권한이 바뀌었습니다. 다시 실행해 주세요.',CONNECTOR_HOST_OR_CODE_MISMATCH:'화면이 다른 PC를 등록하려 했습니다. 다시 실행해 주세요.',CONNECTOR_TLS_FAILED:'서버의 인증서를 확인할 수 없어 연결하지 않았습니다.',CONNECTOR_RESULT_UNKNOWN:'서버에 연결할 수 없습니다. 서버가 켜져 있는지 확인해 주세요.',CONNECTOR_CHALLENGE_EXPIRED:'화면 확인이 기한 안에 오지 않았습니다. 새로 등록해 주세요.'};
 export async function main(args:string[]):Promise<void>{
- const {values,positionals}=parseArgs({args,allowPositionals:true,options:{home:{type:'string'},codex:{type:'string'},server:{type:'string'},ca:{type:'string'},project:{type:'string'},registration:{type:'string'},folder:{type:'string'}}}),command=positionals.join(' ');
+ const {values,positionals}=parseArgs({args,allowPositionals:true,options:{home:{type:'string'},codex:{type:'string'},server:{type:'string'},ca:{type:'string'},project:{type:'string'},registration:{type:'string'},folder:{type:'string'},desktop:{type:'string'},sha256:{type:'string'}}}),command=positionals.join(' ');
  const run:Record<string,(home:ConnectorHome,codex:FindCodex)=>Promise<void>>={'연결':(home,codex)=>connect(home,codex,values),connect:(home,codex)=>connect(home,codex,values),'등록':home=>register(home,values),'상태':status,'대기':(home,codex)=>watch(home,codex,values.folder),'로그인':login,'강제종료':force,'연결 해제':disconnect};
  if(command==='바로가기'){await shortcut(values);return;}
+ // 설치 파일이 쓴다. 맞는 Codex가 이미 있으면 내려받지 않는다.
+ if(command==='find-codex'){for(const v of findCodex(values.codex))if(await fileSha256(v.path)===values.sha256)return;process.exitCode=1;return;}
  if(!Object.hasOwn(run,command)){console.log(usage);process.exitCode=2;return;}
  await run[command]!(await openHome(values.home??defaultHome()),()=>findCodex(values.codex));
 }

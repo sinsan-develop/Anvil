@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { buildApp } from './app.ts';
 import { readConfig } from './config.ts';
 import { checkExecutionParts } from './execution-parts.ts';
+import { setupCa } from './modules/connections/connector-setup.ts';
 import { validateDevelopmentDbConfig } from './storage/development-config.ts';
 import { Pool } from 'pg';
 import { AccessRepository } from './modules/access/repository.ts';
@@ -24,7 +25,7 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
     await readFile(new URL('../web/dist/index.html', import.meta.url));
     let access: AccessRoutesOptions | undefined;
     if (env.ANVIL_AUTH_CONFIG) {
-      const auth = validateAuthConfig(JSON.parse(await readFile(env.ANVIL_AUTH_CONFIG, 'utf8')));
+      const auth = validateAuthConfig(JSON.parse(await readFile(env.ANVIL_AUTH_CONFIG, 'utf8')), config.origin);
       // COMMIT 검사 함수가 짧은 질의를 많이 실행한다. JIT 컴파일이 함수마다 약 1초씩 붙어 저장이 20초까지 걸린다.
       pool = new Pool({ ...dbConfig, options: '-c jit=off' });
       pool.on('error', () => console.error('ANVIL_DATABASE_CONNECTION_UNAVAILABLE'));
@@ -32,7 +33,8 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
     }
     if (parts !== 'OFF' && !access) throw Error('EXECUTION_PARTS_NEED_LOGIN');
     // 꺼져 있으면 실행 부품 코드를 불러오지도 않는다.
-    const writer = parts === 'OFF' ? undefined : { enabled: true as const, connector: new (await import('./modules/executions/writer-authority-source.ts')).WriterConnectorService(access!.repository, parts.runtime) };
+    const writer = parts === 'OFF' ? undefined : { enabled: true as const, connector: new (await import('./modules/executions/writer-authority-source.ts')).WriterConnectorService(access!.repository, parts.runtime),
+      setup: { origin: config.origin, ca: await setupCa(config.tlsCert, config.tlsCa), runtime: parts.runtime, bundle: new URL('../connector/dist/bundle.json', import.meta.url) } };
     app = buildApp({ https: { key, cert } }, new URL('../web/dist/', import.meta.url), access, undefined, undefined, writer);
     app.addHook('onClose', async () => { await pool?.end(); });
     poolOwnedByApp = true;

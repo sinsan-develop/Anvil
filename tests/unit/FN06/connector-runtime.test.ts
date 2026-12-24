@@ -114,6 +114,7 @@ test('바로가기는 한글과 %가 든 경로에서도 연결 명령을 그대
   writeFileSync(file,shortcutText({node:process.execPath,script,server:'https://localhost:3830',ca}));
   const out=execFileSync('cmd.exe',['/d','/c','call','.\\Anvil PC 연결.cmd'],{encoding:'utf8',input:'\n',cwd:root});
   assert.deepEqual(JSON.parse(out.split(/\r?\n/).find(v=>v.startsWith('['))!),['connect','--server','https://localhost:3830','--ca',ca]);
+  assert.doesNotMatch(shortcutText({node:process.execPath,script,server:'https://anvil.example',ca:null}),/--ca/);
  }finally{rmSync(root,{recursive:true,force:true});}
  for(const bad of ['C:\\a"b','C:\\a\nb'])assert.throws(()=>shortcutText({node:bad,script:'x',server:'https://localhost:3830',ca:'y'}),{message:'CONNECTOR_SHORTCUT_INVALID'});
 });

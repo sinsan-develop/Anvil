@@ -3,12 +3,10 @@ import type {InstallationKeyLeaseRegistry} from '../backups/installation-resourc
 import type {InstallationResourceCatalogPort} from '../backups/installation-resource-catalog.ts';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { AuthFailure } from './failure.ts';
 import { hashPassword, verifyPassword, sessionIsActive } from './service.ts';
 
-export class AuthFailure extends Error {
-  statusCode: number;
-  constructor(code: string, status = 401) { super(code); this.statusCode = status; }
-}
+export { AuthFailure };
 interface SafeUser { id: string; displayName: string; serverOwner: boolean }
 interface SessionView { user: SafeUser; clientId: string; csrfToken: string; expiresAt: string; absoluteExpiresAt: string; reauthUntil: string | null }
 type Result<T> = { value: T } | { failure: string; status: number };

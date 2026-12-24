@@ -24,6 +24,10 @@ test('Codex를 설치 방법과 상관없이 찾고 버전은 설치 정보에�
  const a=npm(join(appData,'npm'),'0.172.0','a'),b=npm(other,'0.171.0','b',true),c=official(codexHome,'0.173.0','c'),d=put(join(bare,'codex.exe'),'d');
  assert.deepEqual(new Set(findCodex(undefined,env({path:[other,bare],appData,codexHome})).map(v=>v.path+' '+v.version)),new Set([a+' 0.172.0',b+' 0.171.0',c+' 0.173.0',d+' null']));
 });
+test('설치 파일이 전용 폴더에 둔 Codex를 가장 먼저 찾는다',{skip},()=>{
+ const local=folder(),appData=folder(),mine=put(join(local,'Programs','AnvilConnector','codex','0.172.0','bin','codex.exe'),'mine');npm(join(appData,'npm'),'0.171.0','user');
+ assert.deepEqual(findCodex(undefined,{...env({appData}),LOCALAPPDATA:local}).map(v=>v.path)[0],mine);
+});
 test('--codex로 정하면 그 파일만 보고, 같은 파일은 한 번만 센다',{skip},()=>{
  const appData=folder(),a=npm(join(appData,'npm'),'0.172.0','a'),only=put(join(folder(),'codex.exe'),'x');
  assert.deepEqual(findCodex(only,env({appData})),[{path:only,version:null}]);
@@ -44,10 +48,10 @@ test('서버가 확인한 파일과 같은 것을 고른다. 버전을 몰라도
 test('맞는 Codex가 없으면 이유에 맞는 할 일을 알려 준다',{skip},async()=>{
  const appData=folder(),bare=folder();npm(join(appData,'npm'),'0.171.0','old');put(join(bare,'codex.exe'),'unknown');const old=findCodex(undefined,env({appData})),unknown=findCodex(undefined,env({path:[bare]}));
  const say=async(v:ReturnType<typeof findCodex>,server=wanted('right'),mine=helper)=>{const r=await chooseCodex(v,server,mine);assert.ok('advice'in r);return r.advice;};
- assert.equal(await say([]),'이 PC에서 Codex를 찾지 못했습니다. Codex 0.172.0을 설치해 주세요. 설치 명령: npm install -g @openai/codex@0.172.0');
- assert.equal(await say(old),'이 PC의 Codex는 0.171.0이고 서버는 0.172.0을 씁니다. Codex 0.172.0을 설치해 주세요. 설치 명령: npm install -g @openai/codex@0.172.0');
- for(const v of [unknown,findCodex(npm(folder(),'0.172.0','broken'),env())])assert.equal(await say(v),'이 PC의 Codex 파일이 서버가 확인한 것과 다릅니다. Codex 0.172.0을 다시 설치해 주세요. 설치 명령: npm install -g @openai/codex@0.172.0');
- assert.equal(await say(old,wanted('old','0.171.0'),'c'.repeat(64)),'이 PC의 Anvil 프로그램이 서버와 다른 버전입니다. 프로그램을 업데이트해 주세요.');
+ assert.equal(await say([]),'이 PC에서 Codex를 찾지 못했습니다. Codex 0.172.0을 설치해 주세요. 화면에서 "이 PC에 설치"를 눌러 받은 파일을 실행하면 설치됩니다.');
+ assert.equal(await say(old),'이 PC의 Codex는 0.171.0이고 서버는 0.172.0을 씁니다. Codex 0.172.0을 설치해 주세요. 화면에서 "이 PC에 설치"를 눌러 받은 파일을 실행하면 설치됩니다.');
+ for(const v of [unknown,findCodex(npm(folder(),'0.172.0','broken'),env())])assert.equal(await say(v),'이 PC의 Codex 파일이 서버가 확인한 것과 다릅니다. Codex 0.172.0을 다시 설치해 주세요. 화면에서 "이 PC에 설치"를 눌러 받은 파일을 실행하면 설치됩니다.');
+ assert.equal(await say(old,wanted('old','0.171.0'),'c'.repeat(64)),'이 PC의 Anvil 프로그램이 서버와 다른 버전입니다. 화면에서 "이 PC에 설치"를 눌러 받은 파일을 다시 실행해 주세요.');
 });
 test('기다리는 동안 Codex를 설치하면 그 파일로 이어 가고, 프로그램이 다르면 기다리지 않는다',{skip},async()=>{
  const codexHome=folder(),pick=codexPicker(()=>findCodex(undefined,env({codexHome}))),server=wanted('right');
