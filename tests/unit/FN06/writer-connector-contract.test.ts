@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readWriterRuntimeV1,writerAssertionOf,writerRequestReadBytes,writerRuntimeHash} from '../../../contracts/runtime/writer-connector-v1.ts';
 
-const h='a'.repeat(64),runtime={agent:'CODEX',version:'0.172.0',executableSha256:h,helperSha256:'b'.repeat(64),isolation:'WINDOWS_MXC'},id='11111111-1111-4111-8111-111111111111';
+const h='a'.repeat(64),runtime={agent:'CODEX',version:'0.172.0',executableSha256:h,helperSourceSha256:'b'.repeat(64),isolation:'WINDOWS_MXC'},id='11111111-1111-4111-8111-111111111111';
 const facts=(trackedProcesses:number,writeGate='CLOSED')=>({schemaVersion:1,runtime,trackedProcesses,writeGate});
 
 test('판정은 센 사실이 요청의 물음에 맞을 때만 나온다. 남은 프로세스가 있으면 회수·경계가 아니고, 없으면 활성·연장이 아니다',()=>{
@@ -13,8 +13,8 @@ test('판정은 센 사실이 요청의 물음에 맞을 때만 나온다. 남�
  for(const v of [facts(-1),facts(1.5),{...facts(0),trackedProcesses:null},{...facts(0),extra:1},facts(0,'MAYBE')])assert.throws(()=>writerAssertionOf('WRITER_BOUNDARY',null,v),{message:'WRITER_FACTS_INVALID'});
 });
 test('실행 정보는 다섯 값이 모두 맞아야 하고 하나만 달라도 해시가 다르다',()=>{
- for(const bad of [{...runtime,agent:'CLAUDE'},{...runtime,version:'0.172'},{...runtime,executableSha256:'A'.repeat(64)},{...runtime,isolation:'NONE'},{...runtime,extra:1}])assert.throws(()=>readWriterRuntimeV1(bad),{message:'WRITER_RUNTIME_INVALID'});
- for(const other of [{...runtime,version:'0.172.1'},{...runtime,helperSha256:h}])assert.notEqual(writerRuntimeHash(other),writerRuntimeHash(runtime));
+ for(const bad of [{...runtime,agent:'CLAUDE'},{...runtime,version:'0.172'},{...runtime,executableSha256:'A'.repeat(64)},{...runtime,isolation:'NONE'},{...runtime,extra:1},{agent:'CODEX',version:'0.172.0',executableSha256:h,helperSha256:h,isolation:'WINDOWS_MXC'}])assert.throws(()=>readWriterRuntimeV1(bad),{message:'WRITER_RUNTIME_INVALID'});
+ for(const other of [{...runtime,version:'0.172.1'},{...runtime,helperSourceSha256:h}])assert.notEqual(writerRuntimeHash(other),writerRuntimeHash(runtime));
 });
 test('요청 조회 문서는 60초를 넘길 수 없고 다른 용도의 서명과 섞이지 않는다',()=>{
  const at=Date.parse('2026-12-24T00:00:00.000Z'),read=(ms:number,extra={})=>({schemaVersion:1,purpose:'WRITER_REQUEST_READ',installationId:id,projectId:id,registrationRef:{id,version:1,contentHash:h},nonce:'n'.repeat(43),issuedAt:new Date(at).toISOString(),expiresAt:new Date(at+ms).toISOString(),...extra});

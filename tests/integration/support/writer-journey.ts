@@ -13,7 +13,7 @@ import { openDefinitionQa } from './definition-journey.ts';
 import { requireDisposableDb } from './disposable-db.ts';
 
 type Ref = { id: string; version: number; contentHash: string };
-export const runtime: WriterRuntimeV1 = { agent: 'CODEX', version: '0.172.0', executableSha256: 'a'.repeat(64), helperSha256: 'b'.repeat(64), isolation: 'WINDOWS_MXC' };
+export const runtime: WriterRuntimeV1 = { agent: 'CODEX', version: '0.172.0', executableSha256: 'a'.repeat(64), helperSourceSha256: 'b'.repeat(64), isolation: 'WINDOWS_MXC' };
 const operations = ['registerConnector', 'revokeConnector', 'confirmConnectorRegistration', 'saveSourceRoot', 'establishProjectWriterBoundary', 'revokeProjectWriterAuthority', 'readProjectWriterAuthority', 'prepareNativeBoundary', 'readNativePreparationAuthority'];
 // 화면에서 줄 수 없는 권한을 시험이 직접 넣으면 실제 사용자는 막히는데도 시험은 통과한다. 화면 목록에 있는 것만 쓴다.
 const screenOperations = new Set<string>(Object.values(policyEditorOperations).flatMap(rows => rows.map(([op]) => op)));

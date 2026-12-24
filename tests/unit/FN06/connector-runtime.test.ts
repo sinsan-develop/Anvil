@@ -42,7 +42,7 @@ test('화면 확인이 오지 않으면 기한에 멈추고, 다른 등록의 �
  for(const bad of [{registrationId:randomUUID()},{publicKeyFingerprint:h}]){const r=registration(0,bad);await assert.rejects(r.run,{message:'CONNECTOR_RESPONSE_INVALID'});assert.equal(r.signed.length,0);}
 });
 test('서버 응답: 거절 이유는 그대로, 서버 오류와 깨진 응답은 결과 불명으로 읽는다',async()=>{
- const identity={installationId:randomUUID(),projectId:randomUUID(),registrationRef:ref(),connectorId:randomUUID(),fingerprint:h},runtime={agent:'CODEX',version:'0.172.0',executableSha256:h,helperSha256:h,isolation:'WINDOWS_MXC'};
+ const identity={installationId:randomUUID(),projectId:randomUUID(),registrationRef:ref(),connectorId:randomUUID(),fingerprint:h},runtime={agent:'CODEX',version:'0.172.0',executableSha256:h,helperSourceSha256:h,isolation:'WINDOWS_MXC'};
  const read=(status:number,body:unknown)=>writerServer({identity,sign:async()=>'sig',post:async(path,sent:any)=>{assert.equal(path,'/api/v1/connector/writer-requests');assert.equal(sent.signature,'sig');assert.equal(Date.parse(sent.request.expiresAt)-Date.parse(sent.request.issuedAt)<=60_000,true);return {status,body:typeof body==='string'?body:JSON.stringify(body)};}}).requests();
  const good={schemaVersion:1,projectId:identity.projectId,installationId:identity.installationId,runtime,head:null,requests:[],observedAt:new Date().toISOString()};assert.deepEqual((await read(200,good)).requests,[]);
  for(const [status,body,code] of [[412,{code:'WRITER_REGISTRATION_CONFLICT'},'WRITER_REGISTRATION_CONFLICT'],[412,{code:'<script>'},'CONNECTOR_REQUEST_FAILED'],[503,{code:'STORAGE_FAILED'},'CONNECTOR_RESULT_UNKNOWN'],[502,'<html>','CONNECTOR_RESULT_UNKNOWN'],[200,'<html>','CONNECTOR_RESPONSE_INVALID'],[200,{...good,extra:1},'CONNECTOR_RESPONSE_INVALID'],[200,{...good,requests:[{}]},'CONNECTOR_RESPONSE_INVALID']] as const)await assert.rejects(read(status,body),{message:code});
@@ -67,7 +67,7 @@ test('Agent는 작업 폴더와 기본 도구 경로만 읽는 권한으로 켜�
  assert.equal(sent[1].permissionProfile,'anvil');assert.equal('sandboxPolicy' in sent[1],false);
 });
 test('로그인 보관은 지금 실행 정보와 지금 권한 설정으로 읽기 차단을 확인했을 때만 허용한다',()=>{
- const runtime={agent:'CODEX',version:'0.172.0',executableSha256:h,helperSha256:h,isolation:'WINDOWS_MXC'} as const,ok=boundaryRecord(runtime,'BLOCKED');assert.equal(boundaryAllowsToken(JSON.stringify(ok),runtime),true);
+ const runtime={agent:'CODEX',version:'0.172.0',executableSha256:h,helperSourceSha256:h,isolation:'WINDOWS_MXC'} as const,ok=boundaryRecord(runtime,'BLOCKED');assert.equal(boundaryAllowsToken(JSON.stringify(ok),runtime),true);
  const {permissionsHash:_,...old}=ok;for(const bad of [boundaryRecord(runtime,'READABLE'),boundaryRecord(runtime,'NOT_CHECKED'),old,{...ok,permissionsHash:h},{...ok,runtimeHash:h}])assert.equal(boundaryAllowsToken(JSON.stringify(bad),runtime),false);
  assert.equal(boundaryAllowsToken('{',runtime),false);assert.equal(boundaryAllowsToken(JSON.stringify(ok),{...runtime,version:'0.173.0'}),false);
 });

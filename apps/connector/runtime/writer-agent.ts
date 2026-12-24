@@ -11,6 +11,12 @@ export interface WriterServer{
 export interface WriterIdentity{installationId:string;projectId:string;registrationRef:RuntimeRefV1;connectorId:string;fingerprint:string}
 const unsure=new Set(['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT']);
 
+/** 실행 정보가 다를 때 사용자가 할 일. */
+function runtimeAdvice(server:WriterRuntimeV1,mine:WriterRuntimeV1):string{
+ if(server.version!==mine.version)return `이 PC의 Codex는 ${mine.version}이고 서버는 ${server.version}을 씁니다. Codex ${server.version}을 설치한 뒤 다시 실행해 주세요.`;
+ if(server.executableSha256!==mine.executableSha256)return `이 PC의 Codex 파일이 서버가 확인한 것과 다릅니다. Codex ${server.version}을 다시 설치한 뒤 실행해 주세요.`;
+ return '이 PC의 Anvil 프로그램이 서버와 다른 버전입니다. 프로그램을 업데이트한 뒤 다시 실행해 주세요.';
+}
 export interface WriterAgentOptions{identity:WriterIdentity;runtime:WriterRuntimeV1;process:AgentProcess;server:WriterServer;notify:(message:string)=>void;now?:()=>number}
 /** 서버의 요청을 하나씩 확인하고, 직접 센 사실이 물음에 맞을 때만 보고한다. C2에서는 Agent에게 쓰기를 시키지 않으므로 쓰기 문은 늘 닫혀 있다. */
 export class WriterAgent{
@@ -33,7 +39,7 @@ export class WriterAgent{
  async step():Promise<{phase:string|null;expiresAt:string|null;processes:number|null}>{
   const {identity,runtime,process,server,notify}=this.#o,state=await this.#read(),phase=state.head?.snapshot.phase??null;
   if(state.installationId!==identity.installationId||state.projectId!==identity.projectId)throw Error('WRITER_REGISTRATION_CONFLICT');
-  if(!writerSame(state.runtime,runtime))throw Error('WRITER_RUNTIME_CHANGED');
+  if(!writerSame(state.runtime,runtime)){notify(runtimeAdvice(state.runtime,runtime));throw Error('WRITER_RUNTIME_CHANGED');}
   let started=false;if(phase!=='RECLAIM_PENDING')this.#stopped=false;
   // 권한이 없는 상태에서 실행자가 남아 있으면 먼저 멈춘다.
   if(!['RESERVED','ACTIVE','RECLAIM_PENDING'].includes(phase??'')&&(await process.count()??0)>0&&!state.requests.some(r=>r.snapshot.leaseId===null))await process.stop();

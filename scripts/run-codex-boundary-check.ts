@@ -81,7 +81,7 @@ export async function runBoundaryCheck(o:{agent:BoundaryAgent;folders:BoundaryFo
 async function main(){
  const args=process.argv.slice(2),option=(name:string,other:string)=>{const at=args.indexOf(name);return at<0?other:args[at+1]!;};
  if(process.platform!=='win32'||args[0]!=='실행')throw Error('사용법: node scripts/run-codex-boundary-check.ts 실행 [--home <폴더>] [--codex <실행 파일>] (Windows, 승인 뒤에만)');
- const home=await openHome(option('--home',defaultHome())),executable=option('--codex',defaultCodex()),runtime=await codexRuntime(executable,home.helpers.run.sha256);
+ const home=await openHome(option('--home',defaultHome())),executable=option('--codex',defaultCodex()),runtime=await codexRuntime(executable,home.helpers.run.sourceSha256);
  const folders=prepareBoundaryFolders(join('D:\\tmp\\anvil-c2-boundary',new Date().toISOString().replace(/[:.]/g,'-')));if(!separateFolders(folders.root,home.root))throw Error('BOUNDARY_FOLDER_INVALID');
  // 도중에 멈춰도 예전 판정이 남지 않게 먼저 지운다.
  home.saveBoundary(runtime,'NOT_CHECKED');
@@ -89,7 +89,7 @@ async function main(){
  try{
   // PowerShell만 정상 모드가 아니면 나머지 항목까지 확인한 뒤 멈춤으로 보고한다.
   let shell=false;const ready=async(session:CodexSession,cwd:string)=>{try{await requireReadySandbox(session,cwd);shell=true;}catch(e:any){if(e.message!=='CODEX_SHELL_NOT_READY')throw e;}};
-  const agent=new CodexAgentProcess({helper:home.helpers.run.path,helperHash:runtime.helperSha256,executable,executableHash:runtime.executableSha256,cwd:folders.work,stateDirectory:home.runDirectory,codexRoot:home.codexRoot,token:async()=>null,ready,record:v=>appendFileSync(join(folders.root,'messages.jsonl'),JSON.stringify(v)+'\n')});
+  const agent=new CodexAgentProcess({helper:home.helpers.run.path,helperHash:home.helpers.run.sha256,executable,executableHash:runtime.executableSha256,cwd:folders.work,stateDirectory:home.runDirectory,codexRoot:home.codexRoot,token:async()=>null,ready,record:v=>appendFileSync(join(folders.root,'messages.jsonl'),JSON.stringify(v)+'\n')});
   const report=await runBoundaryCheck({agent,folders,sample,local:{host:'127.0.0.1',port:(server.address() as any).port},external:{host:'example.com',port:443},shellReady:()=>shell});
   home.saveBoundary(runtime,report.outsideRead);writeFileSync(join(folders.root,'report.json'),JSON.stringify({runtime,...report},null,1)+'\n');console.log(JSON.stringify(report,null,1));
   console.log(report.stop?'판정: 멈춤. C2를 진행하지 않고 보고해야 합니다.':report.outsideRead==='BLOCKED'?'판정: 통과. 토큰을 보관할 수 있습니다.':'판정: 폴더 밖 읽기가 막히지 않았습니다. 토큰을 보관하지 않습니다.');console.log('근거 폴더: '+folders.root);if(report.stop)process.exitCode=1;

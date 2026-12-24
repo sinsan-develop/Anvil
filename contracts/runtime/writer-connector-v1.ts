@@ -2,10 +2,10 @@ import {canonicalJson,contentHash} from '../canonical.ts';
 import {recordV1,refV1,uuidV1,hashV1,isoV1,cloneV1,type RuntimeRefV1} from './validation-v1.ts';
 import {writerFail,type WriterPurpose} from './project-writer-authority-v1.ts';
 
-/** 무엇으로 실행하는가. 보호 설정 파일에 적힌 값과 PC가 잰 값이 모두 같아야 한다. */
-export interface WriterRuntimeV1{agent:'CODEX';version:string;executableSha256:string;helperSha256:string;isolation:'WINDOWS_MXC'}
+/** 무엇으로 실행하는가. 보호 설정 파일에 적힌 값과 PC가 잰 값이 모두 같아야 한다. 실행 도우미는 PC마다 만들어 파일이 달라지므로 소스와 컴파일 옵션의 해시로 맞춘다. */
+export interface WriterRuntimeV1{agent:'CODEX';version:string;executableSha256:string;helperSourceSha256:string;isolation:'WINDOWS_MXC'}
 export function readWriterRuntimeV1(v:unknown):WriterRuntimeV1{
- if(!recordV1(v,['agent','version','executableSha256','helperSha256','isolation'])||v.agent!=='CODEX'||typeof v.version!=='string'||!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v.version)||!hashV1(v.executableSha256)||!hashV1(v.helperSha256)||v.isolation!=='WINDOWS_MXC')return writerFail('WRITER_RUNTIME_INVALID');
+ if(!recordV1(v,['agent','version','executableSha256','helperSourceSha256','isolation'])||v.agent!=='CODEX'||typeof v.version!=='string'||!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v.version)||!hashV1(v.executableSha256)||!hashV1(v.helperSourceSha256)||v.isolation!=='WINDOWS_MXC')return writerFail('WRITER_RUNTIME_INVALID');
  return cloneV1(v) as unknown as WriterRuntimeV1;
 }
 export const writerRuntimeHash=(v:unknown)=>contentHash(canonicalJson(readWriterRuntimeV1(v)));

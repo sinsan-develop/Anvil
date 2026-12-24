@@ -56,7 +56,7 @@ async function connect(home:ConnectorHome,codex:string,o:{server?:string;ca?:str
    if((await connected(home).server.requests()).head){say('이미 연결되어 있습니다.');await watch(home,codex,folder,true);return;}project=connection.identity.projectId;
   }catch(error){if(unreachable.has((error as Error).message))throw error;if((error as Error).message==='WRITER_REGISTRATION_PAUSED')project=connection.identity.projectId;/* 등록이 끝났으면 새로 연결한다. */}
   // Codex가 없으면 화면을 열기 전에 알린다.
-  await codexRuntime(codex,home.helpers.run.sha256);const left=await remainingProcesses(runOptions(home));if(left===null||left.length)throw Error('RUN_STILL_REMAINING');
+  await codexRuntime(codex,home.helpers.run.sourceSha256);const left=await remainingProcesses(runOptions(home));if(left===null||left.length)throw Error('RUN_STILL_REMAINING');
   const startedAt=Date.now(),code=randomBytes(32).toString('base64url'),until=startedAt+connectWindowMs,link=await connectLink(client.origin,code,{fingerprint:saved.fingerprint,host:hostname(),folder,startedAt,project});
   console.log('\n  확인 번호  '+await checkNumber(saved.fingerprint,await sha256Hex(code))+'\n');say('브라우저에서 번호가 같은지 보고 "연결"을 눌러 주세요. 이 창은 닫지 마세요.');await openBrowser(link);
   const found=await findRegistration({client,code,until,sleep:wait});if(typeof found.registrationId!=='string'||typeof found.projectId!=='string')throw Error('CONNECTOR_RESPONSE_INVALID');
@@ -78,22 +78,22 @@ async function register(home:ConnectorHome,o:{server?:string;ca?:string;project?
  home.save({...config,connection:{origin:client.origin,ca,identity}});say('등록이 끝났습니다. 이제 "대기" 명령을 실행하세요.');
 }
 async function status(home:ConnectorHome,codex:string){
- const config=home.config(),runtime=await codexRuntime(codex,home.helpers.run.sha256);
+ const config=home.config(),runtime=await codexRuntime(codex,home.helpers.run.sourceSha256);
  console.log('등록: '+(config?.connection?`됨 (${config.connection.origin}, 프로젝트 ${config.connection.identity.projectId})`:'안 됨')+'\n지문: '+(config?.fingerprint??'없음')+'\n남은 프로세스: '+showProcesses(await remainingProcesses(runOptions(home)))+'\n보관한 로그인: '+(await home.tokens.load().then(v=>v?'있음':'없음',()=>'읽을 수 없음'))+'\n로그인 보관 허용: '+(home.tokenAllowed(runtime)?'예':'아니요(폴더 밖 읽기 차단을 이 실행 정보로 확인하지 않음)')+'\n실행 정보(서버 설정과 같아야 함): '+JSON.stringify(runtime));
  if(config?.connection)try{const v=await connected(home).server.requests();console.log(`쓰기 권한: ${v.head?.snapshot.phase??'기록 없음'}, 기한 ${v.head?.snapshot.expiresAt??'-'}, 답할 요청 ${v.requests.length}건`);}catch(error){console.log('서버 확인 실패: '+(error as Error).message);}
 }
 /** 연결이 끝난 이유. 이때는 오류 코드 대신 이 말로 끝낸다. */
-export const endings:Record<string,string>={WRITER_REGISTRATION_REVOKED:'화면에서 연결을 해제했습니다. 이 창은 닫아도 됩니다.',WRITER_REGISTRATION_CONFLICT:'비밀번호나 이 PC의 등록이 바뀌어 연결이 끝났습니다. "Anvil PC 연결"을 다시 실행해 주세요.'};
+export const endings:Record<string,string>={WRITER_REGISTRATION_REVOKED:'화면에서 연결을 해제했습니다. 이 창은 닫아도 됩니다.',WRITER_REGISTRATION_CONFLICT:'비밀번호나 이 PC의 등록이 바뀌어 연결이 끝났습니다. "Anvil PC 연결"을 다시 실행해 주세요.',WRITER_RUNTIME_CHANGED:'이 PC의 실행 정보가 서버와 달라 연결을 끝냈습니다.'};
 /** 기다리면 풀리는 이유. 끝내지 않고 이 말을 보여 준다. */
 export const waitings:Record<string,string>={WRITER_REGISTRATION_PAUSED:'프로젝트의 권한 설정 때문에 연결을 잠시 멈췄습니다. 권한이 돌아오면 이어집니다.',CONNECTOR_RESULT_UNKNOWN:'서버에 닿지 않습니다. 다시 닿을 때까지 기다립니다.',CONNECTOR_HTTPS_TIMEOUT:'서버의 답이 늦습니다. 다시 확인합니다.'};
 /** 이 오류들은 기다려도 풀리지 않는다. 실행자를 멈추고 끝낸다. */
-const fatal=new Set([...Object.keys(endings),'WRITER_RUNTIME_CHANGED','WRITER_PROOF_INVALID','CONNECTOR_TLS_FAILED','CONNECTOR_RESPONSE_INVALID']);
+const fatal=new Set([...Object.keys(endings),'WRITER_PROOF_INVALID','CONNECTOR_TLS_FAILED','CONNECTOR_RESPONSE_INVALID']);
 const unreachable=new Set(['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT','CONNECTOR_TLS_FAILED']);
 /** held는 부른 쪽이 이미 이 PC의 단독 실행을 잡고 있다는 뜻이다. */
 async function watch(home:ConnectorHome,codex:string,folder:string|undefined,held=false){
  const cwd=workFolder(home,folder),{config,server}=connected(home),release=held?()=>{}:await single(config.keyId);
  try{
-  const runtime=await codexRuntime(codex,home.helpers.run.sha256),agentProcess=new CodexAgentProcess({...runOptions(home),executable:realpathSync(codex),executableHash:runtime.executableSha256,cwd,codexRoot:home.codexRoot,token:()=>savedAccessToken({store:home.tokens,fetch:fetcher,now:Date.now})});
+  const runtime=await codexRuntime(codex,home.helpers.run.sourceSha256),agentProcess=new CodexAgentProcess({...runOptions(home),executable:realpathSync(codex),executableHash:runtime.executableSha256,cwd,codexRoot:home.codexRoot,token:()=>savedAccessToken({store:home.tokens,fetch:fetcher,now:Date.now})});
   let last='',revoked=false;const once=(text:string)=>{if(text!==last){last=text;say(text);}},agent=new WriterAgent({identity:config.connection!.identity,runtime,process:agentProcess,server,notify:once});
   const stop=new AbortController();for(const signal of ['SIGINT','SIGHUP'] as const)process.once(signal,()=>{stop.abort();});say('요청을 기다립니다. 끝내려면 Ctrl+C를 누르세요.');
   while(!stop.signal.aborted){
@@ -106,7 +106,7 @@ async function watch(home:ConnectorHome,codex:string,folder:string|undefined,hel
  }finally{release();}
 }
 async function login(home:ConnectorHome,codex:string){
- const config=home.config();if(!config)throw Error('CONNECTOR_NOT_REGISTERED');if(!home.tokenAllowed(await codexRuntime(codex,home.helpers.run.sha256)))throw Error('TOKEN_STORAGE_NOT_ALLOWED');
+ const config=home.config();if(!config)throw Error('CONNECTOR_NOT_REGISTERED');if(!home.tokenAllowed(await codexRuntime(codex,home.helpers.run.sourceSha256)))throw Error('TOKEN_STORAGE_NOT_ALLOWED');
  const release=await single(config.keyId);
  try{
   say('브라우저에서 ChatGPT 로그인을 직접 진행해 주세요. 10분 동안 기다립니다.');

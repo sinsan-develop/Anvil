@@ -37,10 +37,10 @@ export async function openHome(root:string){
 }
 export type ConnectorHome=Awaited<ReturnType<typeof openHome>>;
 /** Codex를 켜지 않고 설치된 파일에서만 읽는다. */
-export async function codexRuntime(executable:string,helperSha256:string):Promise<WriterRuntimeV1>{
+export async function codexRuntime(executable:string,helperSourceSha256:string):Promise<WriterRuntimeV1>{
  const path=realpathSync(executable);let folder=dirname(path),version='';
  for(let n=0;n<10&&!version;n++,folder=dirname(folder)){const file=join(folder,'package.json');if(existsSync(file)){const v=JSON.parse(readFileSync(file,'utf8'));if(typeof v.name==='string'&&v.name.startsWith('@openai/codex'))version=/^\d+\.\d+\.\d+/.exec(v.version)?.[0]??'';}}
- return readWriterRuntimeV1({agent:'CODEX',version,executableSha256:await fileSha256(path),helperSha256,isolation:'WINDOWS_MXC'});
+ return readWriterRuntimeV1({agent:'CODEX',version,executableSha256:await fileSha256(path),helperSourceSha256,isolation:'WINDOWS_MXC'});
 }
 /** 이 PC에서 한 번에 하나만 돌게 한다. 프로그램이 어떻게 끝나든 Windows가 이름을 풀어 준다. */
 export async function single(keyId:string):Promise<()=>void>{

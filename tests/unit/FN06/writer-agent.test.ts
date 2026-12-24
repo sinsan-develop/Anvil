@@ -6,7 +6,7 @@ import {readWriterReport,writerHash} from '../../../contracts/runtime/project-wr
 import {writerFactsHash,type WriterRuntimeV1} from '../../../contracts/runtime/writer-connector-v1.ts';
 
 const ref=(v:unknown={n:randomUUID()})=>({id:randomUUID(),version:1,contentHash:writerHash(v)}),hash=()=>ref().contentHash;
-const runtime:WriterRuntimeV1={agent:'CODEX',version:'0.172.0',executableSha256:'a'.repeat(64),helperSha256:'b'.repeat(64),isolation:'WINDOWS_MXC'};
+const runtime:WriterRuntimeV1={agent:'CODEX',version:'0.172.0',executableSha256:'a'.repeat(64),helperSourceSha256:'b'.repeat(64),isolation:'WINDOWS_MXC'};
 const identity={installationId:randomUUID(),projectId:randomUUID(),registrationRef:ref(),connectorId:randomUUID(),fingerprint:hash()};
 type Stage='ACTIVATE'|'EXTEND'|'RECLAIM'|null;
 /** 서버 한 대와 프로세스 묶음 하나를 흉내 낸다. */
@@ -41,6 +41,12 @@ test('권한이 없는데 남은 실행자는 중지하고, 권한이 살아 있
 });
 test('서버 설정의 실행 정보가 이 PC와 다르면 아무것도 띄우거나 보고하지 않는다',async()=>{
  const w=world({serverRuntime:{...runtime,version:'0.173.0'}});w.phase('RESERVED');w.ask('ACTIVATE');await assert.rejects(w.agent.step(),{message:'WRITER_RUNTIME_CHANGED'});assert.deepEqual(w.calls,[]);assert.equal(w.sent.length,0);
+});
+test('실행 정보가 다르면 무엇을 해야 하는지 알려 준다',async()=>{
+ const other='c'.repeat(64),said=async(serverRuntime:WriterRuntimeV1)=>{const w=world({serverRuntime});await assert.rejects(w.agent.step(),{message:'WRITER_RUNTIME_CHANGED'});assert.equal(w.messages.length,1);return w.messages[0]!;};
+ assert.equal(await said({...runtime,version:'0.173.0',executableSha256:other,helperSourceSha256:other}),'이 PC의 Codex는 0.172.0이고 서버는 0.173.0을 씁니다. Codex 0.173.0을 설치한 뒤 다시 실행해 주세요.');
+ assert.equal(await said({...runtime,executableSha256:other}),'이 PC의 Codex 파일이 서버가 확인한 것과 다릅니다. Codex 0.172.0을 다시 설치한 뒤 실행해 주세요.');
+ assert.equal(await said({...runtime,helperSourceSha256:other}),'이 PC의 Anvil 프로그램이 서버와 다른 버전입니다. 프로그램을 업데이트한 뒤 다시 실행해 주세요.');
 });
 test('띄운 뒤 보고가 거절되면 실행자를 남기지 않고, 결과를 모르면 다음 조회에 맡긴다',async()=>{
  const denied=world({sendError:'WRITER_NOT_CONFIRMED'});denied.phase('RESERVED');denied.ask('ACTIVATE');await assert.rejects(denied.agent.step(),{message:'WRITER_NOT_CONFIRMED'});assert.deepEqual(denied.calls,['start','stop']);

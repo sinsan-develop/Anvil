@@ -11,7 +11,7 @@ test('실행 부품은 설정이 없거나 꺼져 있으면 켜지지 않고, �
   try {
     assert.equal(await checkExecutionParts({}), 'OFF'); assert.equal(await check('{"schemaVersion":1,"enabled":false}'), 'OFF');
     await assert.rejects(check('{"schemaVersion":1,"enabled":true}'), /^Error: EXECUTION_PARTS_NOT_READY$/);
-    const runtime = { agent: 'CODEX', version: '0.172.0', executableSha256: 'a'.repeat(64), helperSha256: 'b'.repeat(64), isolation: 'WINDOWS_MXC' }, on = (value: unknown, enabled = true) => check(JSON.stringify({ schemaVersion: 1, enabled, runtime: value }));
+    const runtime = { agent: 'CODEX', version: '0.172.0', executableSha256: 'a'.repeat(64), helperSourceSha256: 'b'.repeat(64), isolation: 'WINDOWS_MXC' }, on = (value: unknown, enabled = true) => check(JSON.stringify({ schemaVersion: 1, enabled, runtime: value }));
     assert.deepEqual(await on(runtime), { runtime }); assert.equal(await on(runtime, false), 'OFF');
     for (const bad of [null, {}, { ...runtime, version: 'latest' }, { ...runtime, isolation: 'NONE' }, { ...runtime, extra: 1 }]) for (const enabled of [true, false]) await assert.rejects(on(bad, enabled), /^Error: EXECUTION_CONFIG_INVALID$/);
     for (const bad of ['', '[]', 'null', '{}', '{"enabled":false}', '{"schemaVersion":2,"enabled":false}', '{"schemaVersion":1,"enabled":"false"}', '{"schemaVersion":1,"enabled":false,"extra":1}']) await assert.rejects(check(bad), /^Error: EXECUTION_CONFIG_INVALID$/, bad);

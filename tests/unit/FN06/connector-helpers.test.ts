@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {createHash,createPublicKey,randomBytes,randomUUID,verify} from 'node:crypto';
-import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,renameSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {after,before,test} from 'node:test';
-import {buildConnectorHelper} from '../../../apps/connector/runtime/connector-helpers.ts';
+import {buildConnectorHelper,helperSourceSha256} from '../../../apps/connector/runtime/connector-helpers.ts';
 import {forceRemaining,remainingProcesses,startRunHost,type RunProcess} from '../../../apps/connector/runtime/codex-run-host.ts';
 import {WindowsProtectedStore} from '../../../apps/connector/security/secret-store.ts';
 import {WindowsTokenStore} from '../../../apps/connector/security/token-store.ts';
@@ -13,7 +13,7 @@ import {writerRequestReadBytes,type WriterRequestReadV1} from '../../../contract
 
 // 실제 도우미를 임시 폴더에 만들어 실행한다. 합성 자식 프로세스만 띄운다.
 const skip=process.platform!=='win32',fixture=resolve('tests/unit/FN06/fixtures/codex-trial-child.mjs');
-let dir='',nodeHash='';const helpers:Record<string,{path:string;sha256:string}>={};
+let dir='',nodeHash='';const helpers:Record<string,{path:string;sha256:string;sourceSha256:string}>={};
 const folder=()=>{const path=join(dir,randomUUID());mkdirSync(path);return path;};
 before(async()=>{if(skip)return;dir=mkdtempSync(join(tmpdir(),'anvil-c2-helpers-'));nodeHash=createHash('sha256').update(readFileSync(process.execPath)).digest('hex');
  for(const name of ['ProtectedStore','TokenStore','CodexRunHost'] as const)helpers[name]=await buildConnectorHelper(name,dir);});
@@ -23,6 +23,27 @@ const until=async(check:()=>boolean|Promise<boolean>)=>{for(let n=0;n<300;n++){i
 const ref=(version=1)=>({id:randomUUID(),version,contentHash:createHash('sha256').update(randomUUID()).digest('hex')}),h=()=>ref().contentHash;
 
 test('도우미는 한 번만 만들고 같은 파일을 다시 쓴다',{skip},async()=>{assert.deepEqual(await buildConnectorHelper('CodexRunHost',dir),helpers.CodexRunHost);assert.equal(readdirSync(dir).some(v=>v.endsWith('.new')),false);});
+
+test('다른 폴더에서 만들어도 식별값은 같고, 소스나 컴파일 옵션이 바뀌면 달라진다',{skip},async()=>{
+ const other=await buildConnectorHelper('CodexRunHost',folder());assert.equal(other.sourceSha256,helpers.CodexRunHost!.sourceSha256);assert.notEqual(other.path,helpers.CodexRunHost!.path);
+ const id=helperSourceSha256('class A{\n}\n',['/optimize+']);assert.match(id,/^[0-9a-f]{64}$/);assert.equal(helperSourceSha256('class A{\r\n}\r\n',['/optimize+']),id);
+ for(const [source,options] of [['class B{\n}\n',['/optimize+']],['class A{\n}\n',['/optimize-']]] as const)assert.notEqual(helperSourceSha256(source,options),id);
+ assert.equal(new Set(Object.values(helpers).map(v=>v.sourceSha256)).size,3);
+});
+test('소스가 바뀌면 옛 도우미가 실행 중이어도 새로 만들어 쓴다',{skip},async()=>{
+ const at=folder(),state=folder(),source=join(at,'changed.cs'),old=await buildConnectorHelper('CodexRunHost',at),host=await startRunHost({helper:old.path,helperHash:old.sha256,stateDirectory:state,executable:process.execPath,executableHash:nodeHash,cwd:dir,args:[fixture,'echo'],env:{SystemRoot:'C:\\Windows',PATH:'C:\\Windows\\System32',TEMP:dir,TMP:dir,ACCESS_TOKEN:'synthetic-token'},onLine:()=>{},onError:()=>{}});
+ try{
+  await host.ready;writeFileSync(source,readFileSync('apps/connector/native/CodexRunHost.cs','utf8')+'// 바뀐 소스\n');
+  const next=await buildConnectorHelper('CodexRunHost',at,source);assert.notEqual(next.path,old.path);assert.notEqual(next.sourceSha256,old.sourceSha256);
+  assert.equal(own((await remainingProcesses({helper:next.path,helperHash:next.sha256,stateDirectory:state}))!).length,1);assert.deepEqual(await buildConnectorHelper('CodexRunHost',at),old);
+ }finally{host.end();await host.closed;}
+});
+test('만든 파일이 기록과 다르거나 기록이 없거나 깨졌으면 쓰지 않고 새로 만든다',{skip},async()=>{
+ const at=folder(),made=await buildConnectorHelper('TokenStore',at),record=made.path+'.json',ok=async()=>{const v=await buildConnectorHelper('TokenStore',at);assert.equal(v.path,made.path);assert.equal(v.sourceSha256,made.sourceSha256);assert.equal(createHash('sha256').update(readFileSync(v.path)).digest('hex'),v.sha256);assert.equal(JSON.parse(readFileSync(record,'utf8')).sha256,v.sha256);return v;};
+ copyFileSync(helpers.CodexRunHost!.path,made.path);assert.notEqual((await ok()).sha256,helpers.CodexRunHost!.sha256);
+ renameSync(record,record+'.old');await ok();writeFileSync(record,'broken');await ok();
+ writeFileSync(record,JSON.stringify({...JSON.parse(readFileSync(record,'utf8')),sourceSha256:'0'.repeat(64)}));await ok();rmSync(made.path);await ok();
+});
 
 test('등록 키는 요청 조회와 관측 보고만 서명하고, 서버가 확인하는 바이트와 같다',{skip},async()=>{
  const store=new WindowsProtectedStore({executablePath:helpers.ProtectedStore!.path,protectedRoot:folder(),expectedExecutableHash:helpers.ProtectedStore!.sha256}),keyId=randomUUID(),key=await store.createHostKey(keyId);
