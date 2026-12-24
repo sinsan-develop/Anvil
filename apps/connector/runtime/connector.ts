@@ -82,23 +82,25 @@ async function status(home:ConnectorHome,codex:string){
  console.log('등록: '+(config?.connection?`됨 (${config.connection.origin}, 프로젝트 ${config.connection.identity.projectId})`:'안 됨')+'\n지문: '+(config?.fingerprint??'없음')+'\n남은 프로세스: '+showProcesses(await remainingProcesses(runOptions(home)))+'\n보관한 로그인: '+(await home.tokens.load().then(v=>v?'있음':'없음',()=>'읽을 수 없음'))+'\n로그인 보관 허용: '+(home.tokenAllowed(runtime)?'예':'아니요(폴더 밖 읽기 차단을 이 실행 정보로 확인하지 않음)')+'\n실행 정보(서버 설정과 같아야 함): '+JSON.stringify(runtime));
  if(config?.connection)try{const v=await connected(home).server.requests();console.log(`쓰기 권한: ${v.head?.snapshot.phase??'기록 없음'}, 기한 ${v.head?.snapshot.expiresAt??'-'}, 답할 요청 ${v.requests.length}건`);}catch(error){console.log('서버 확인 실패: '+(error as Error).message);}
 }
+/** 연결이 끝난 이유. 이때는 오류 코드 대신 이 말로 끝낸다. */
+export const endings:Record<string,string>={WRITER_REGISTRATION_REVOKED:'화면에서 연결을 해제했습니다. 이 창은 닫아도 됩니다.',WRITER_REGISTRATION_CONFLICT:'화면의 로그인이나 권한이 바뀌어 연결이 끝났습니다. "Anvil PC 연결"을 다시 실행해 주세요.'};
 /** 이 오류들은 기다려도 풀리지 않는다. 실행자를 멈추고 끝낸다. */
-const fatal=new Set(['WRITER_REGISTRATION_CONFLICT','WRITER_RUNTIME_CHANGED','WRITER_PROOF_INVALID','CONNECTOR_TLS_FAILED','CONNECTOR_RESPONSE_INVALID']);
+const fatal=new Set([...Object.keys(endings),'WRITER_RUNTIME_CHANGED','WRITER_PROOF_INVALID','CONNECTOR_TLS_FAILED','CONNECTOR_RESPONSE_INVALID']);
 const unreachable=new Set(['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT','CONNECTOR_TLS_FAILED']);
 /** held는 부른 쪽이 이미 이 PC의 단독 실행을 잡고 있다는 뜻이다. */
 async function watch(home:ConnectorHome,codex:string,folder:string|undefined,held=false){
  const cwd=workFolder(home,folder),{config,server}=connected(home),release=held?()=>{}:await single(config.keyId);
  try{
   const runtime=await codexRuntime(codex,home.helpers.run.sha256),agentProcess=new CodexAgentProcess({...runOptions(home),executable:realpathSync(codex),executableHash:runtime.executableSha256,cwd,codexRoot:home.codexRoot,token:()=>savedAccessToken({store:home.tokens,fetch:fetcher,now:Date.now})});
-  let last='';const once=(text:string)=>{if(text!==last){last=text;say(text);}},agent=new WriterAgent({identity:config.connection!.identity,runtime,process:agentProcess,server,notify:once});
+  let last='',revoked=false;const once=(text:string)=>{if(text!==last){last=text;say(text);}},agent=new WriterAgent({identity:config.connection!.identity,runtime,process:agentProcess,server,notify:once});
   const stop=new AbortController();for(const signal of ['SIGINT','SIGHUP'] as const)process.once(signal,()=>{stop.abort();});say('요청을 기다립니다. 끝내려면 Ctrl+C를 누르세요.');
   while(!stop.signal.aborted){
    try{const v=await agent.step();once(`쓰기 권한 ${v.phase??'기록 없음'}, 프로세스 ${v.processes??'확인 안 됨'}`);}
-   catch(error){const code=(error as Error).message;once('확인하지 못했습니다: '+code);if(fatal.has(code)){process.exitCode=1;break;}}
+   catch(error){const code=(error as Error).message;once(endings[code]??'확인하지 못했습니다: '+code);if(fatal.has(code)){revoked=code==='WRITER_REGISTRATION_REVOKED';if(!revoked)process.exitCode=1;break;}}
    await sleep(5000,undefined,{signal:stop.signal}).catch(()=>{});
   }
   if(await agentProcess.count()!==0){say('실행자를 멈춥니다. 최대 60초 걸립니다.');await agentProcess.stop();}
-  say('남은 프로세스: '+showProcesses(await remainingProcesses(runOptions(home)).catch(()=>null))+'. 쓰기 권한은 화면에서 회수해야 끝납니다.');
+  say('남은 프로세스: '+showProcesses(await remainingProcesses(runOptions(home)).catch(()=>null))+(revoked?'':'. 쓰기 권한은 화면에서 회수해야 끝납니다.'));
  }finally{release();}
 }
 async function login(home:ConnectorHome,codex:string){

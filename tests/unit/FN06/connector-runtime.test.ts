@@ -13,6 +13,7 @@ import {shortcutText} from '../../../apps/connector/runtime/desktop-connect.ts';
 import {writerServer} from '../../../apps/connector/runtime/writer-https.ts';
 import type {SavedChatGptLogin} from '../../../apps/connector/security/chatgpt-sign-in.ts';
 import {endSavedLogin,savedAccessToken} from '../../../apps/connector/security/saved-login.ts';
+import {endings} from '../../../apps/connector/runtime/connector.ts';
 
 const h='a'.repeat(64),ref=()=>({id:randomUUID(),version:5,contentHash:h}),nonce=()=>randomBytes(32).toString('base64url');
 function registration(waits:number,change:Record<string,unknown>={},lost:Record<string,number>={}){
@@ -109,4 +110,9 @@ test('바로가기는 한글과 %가 든 경로에서도 연결 명령을 그대
   assert.deepEqual(JSON.parse(out.split(/\r?\n/).find(v=>v.startsWith('['))!),['connect','--server','https://localhost:3830','--ca',ca]);
  }finally{rmSync(root,{recursive:true,force:true});}
  for(const bad of ['C:\\a"b','C:\\a\nb'])assert.throws(()=>shortcutText({node:bad,script:'x',server:'https://localhost:3830',ca:'y'}),{message:'CONNECTOR_SHORTCUT_INVALID'});
+});
+
+test('화면에서 해제하면 오류 코드 없이 해제했다고 알리고, 로그인이 바뀐 것과 구별한다',()=>{
+ assert.match(endings.WRITER_REGISTRATION_REVOKED!,/^화면에서 연결을 해제했습니다\./);assert.doesNotMatch(endings.WRITER_REGISTRATION_CONFLICT!,/해제했습니다/);
+ for(const text of Object.values(endings))assert.doesNotMatch(text,/[A-Z]{3,}_/);
 });

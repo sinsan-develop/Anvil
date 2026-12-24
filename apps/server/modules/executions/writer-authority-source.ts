@@ -25,7 +25,7 @@ export const writerRuntimeRef=(runtime:WriterRuntimeV1):RuntimeRefV1=>({id:'c200
 async function registrationRow(db:Pick<PoolClient,'query'>,pid:string,id:string){
  const rows=(await db.query('SELECT r.*,h.public_key_spki,h.status AS connector_status,h.revoked_at AS connector_revoked_at,anvil.connector_basis_current(r.id,false) AS basis_current FROM anvil.connector_registrations r JOIN anvil.connectors h ON h.project_id=r.project_id AND h.id=r.connector_id AND h.registration_id=r.id WHERE r.project_id=$1 AND r.id=$2',[pid,id])).rows;
  if(rows.length!==1)return writerFail('WRITER_REGISTRATION_CONFLICT');const r=rows[0];
- return{ref:registrationRef(r),connectorId:r.connector_id as string,fingerprint:r.expected_host_fingerprint as string,spki:r.public_key_spki as string,active:r.state==='ISSUED'&&r.revoked_at===null&&r.connector_status==='TRUSTED'&&r.connector_revoked_at===null&&r.basis_current===true};
+ return{ref:registrationRef(r),connectorId:r.connector_id as string,fingerprint:r.expected_host_fingerprint as string,spki:r.public_key_spki as string,revoked:r.state==='REVOKED',active:r.state==='ISSUED'&&r.revoked_at===null&&r.connector_status==='TRUSTED'&&r.connector_revoked_at===null&&r.basis_current===true};
 }
 const readState=async(db:Pick<PoolClient,'query'>,actor:AuthenticatedIdentity,pid:string)=>(await db.query('SELECT anvil.writer_authority_read($1,$2,$3,$4) AS state',[actor.authSession!.id,actor.actorId,actor.clientId,pid])).rows[0].state;
 
@@ -108,7 +108,11 @@ export class WriterConnectorService{
   if(!recordV1(body,['request','signature']))return writerFail();const request=readWriterRequestReadV1(body.request);if(request.installationId!==this.access.installationId)return writerFail('WRITER_REGISTRATION_CONFLICT');
   // 화면 요청과 같이 로그인 → 프로젝트 순서로 잠근다. 그래서 누구의 요청인지 먼저 읽고, 고쳐 쓸 때는 새 거래에서 로그인부터 잠근다.
   const run=(subject:WriterSubject|null)=>this.#transaction<{subject:WriterSubject}|{value:unknown}>(async db=>{
-   const actor=subject&&await this.#actor(db,subject),now=Date.now(),r=await this.#registered(db,request.projectId,request.registrationRef);let valid=false;try{valid=Date.parse(request.issuedAt)<=now+5000&&Date.parse(request.expiresAt)>now&&verify('sha256',writerRequestReadBytes(request),{key:readHostPublicKey(r.spki),dsaEncoding:'ieee-p1363'},canonicalBase64(body.signature,64));}catch{}if(!valid)return writerFail('WRITER_PROOF_INVALID');
+   const actor=subject&&await this.#actor(db,subject),now=Date.now();
+   const signed=(spki:string)=>{try{return Date.parse(request.issuedAt)<=now+5000&&Date.parse(request.expiresAt)>now&&verify('sha256',writerRequestReadBytes(request),{key:readHostPublicKey(spki),dsaEncoding:'ieee-p1363'},canonicalBase64(body.signature,64));}catch{return false;}};
+   // 해제한 사실은 그 PC의 키로 서명한 요청에만 알려 준다. 나머지는 이유를 구별하지 않는다.
+   const known=await registrationRow(db,request.projectId,request.registrationRef.id);if(known.revoked&&signed(known.spki))return writerFail('WRITER_REGISTRATION_REVOKED');
+   const r=await this.#registered(db,request.projectId,request.registrationRef);if(!signed(r.spki))return writerFail('WRITER_PROOF_INVALID');
    let state=await this.#read(db,r.ref.id);if(state.projectId!==request.projectId)return writerFail('WRITER_REGISTRATION_CONFLICT');
    if(state.head?.snapshot.phase==='ACTIVE'&&Date.parse(state.head.snapshot.expiresAt)>now&&!state.requests.length&&state.subject){if(!actor||!writerSame(state.subject,subject))return{subject:state.subject};const {requestRefs}=await this.persistence.requestExtension(db,actor,state.projectId) as {requestRefs:unknown[]};if(requestRefs.length)state=await this.#read(db,r.ref.id);}
    return{value:{schemaVersion:1,projectId:state.projectId,installationId:this.access.installationId,runtime:this.runtime,head:state.head,requests:state.requests,observedAt:new Date(now).toISOString()}};

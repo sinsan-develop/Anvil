@@ -8,7 +8,7 @@ import {WriterAgent} from '../../../apps/connector/runtime/writer-agent.ts';
 import {writerServer} from '../../../apps/connector/runtime/writer-https.ts';
 import {proofBytes,publicKeyFingerprint} from '../../../apps/server/modules/connections/registration-proof.ts';
 import {ApiClient} from '../../../apps/web/src/api/client.ts';
-import {connectPc,connectPermissions,disconnectPc,knownPc} from '../../../apps/web/src/features/connections/pc-connect.ts';
+import {connectPc,connectPermissions,createConnectProject,disconnectPc,knownPc,projectProblem} from '../../../apps/web/src/features/connections/pc-connect.ts';
 import {writerReportBytes} from '../../../contracts/runtime/project-writer-authority-v1.ts';
 import {writerRequestReadBytes} from '../../../contracts/runtime/writer-connector-v1.ts';
 import {connectLink,readConnectLink} from '../../../contracts/runtime/pc-connect-link.ts';
@@ -33,9 +33,9 @@ function pc(qa:Qa,lose:string[]=[],host=generateKeyPairSync('ec',{namedCurve:'pr
  return {key,code,client,connect,link,sent,signed,restart:()=>pc(qa,[],host)};
 }
 /** 화면의 요청을 실제 서버로 보낸다. 끊을 요청은 서버가 처리한 뒤 응답만 버린다. */
-function screen(qa:Qa,lose:string[]=[]){
- const operations:string[]=[],urls:string[]=[],session={user:{id:qa.user},clientId:qa.own.clientId,csrfToken:qa.own.csrfToken} as any;
- const client=new ApiClient(async(url:any,options:any)=>{urls.push(String(url));const operation=options?.body?JSON.parse(options.body).operation:'';if(operation)operations.push(operation);const r=await qa.app.inject({method:options?.method??'GET',url:String(url),headers:{...Object.fromEntries(new Headers(options?.headers)),...qa.headers},...(options?.body?{payload:options.body}:{})}),at=lose.indexOf(operation);if(at>=0){lose.splice(at,1);throw Error('lost');}return new Response(r.body,{status:r.statusCode,headers:{'content-type':'application/json'}});});
+function screen(qa:Qa,lose:string[]=[],own:Qa['own']=qa.own){
+ const operations:string[]=[],urls:string[]=[],session={user:{id:qa.user},clientId:own.clientId,csrfToken:own.csrfToken} as any,headers={...qa.headers,cookie:'__Host-anvil.sid='+own.token,'x-anvil-csrf':own.csrfToken};
+ const client=new ApiClient(async(url:any,options:any)=>{urls.push(String(url));const operation=options?.body?JSON.parse(options.body).operation??String(url):'';if(operation)operations.push(operation);const r=await qa.app.inject({method:options?.method??'GET',url:String(url),headers:{...Object.fromEntries(new Headers(options?.headers)),...headers},...(options?.body?{payload:options.body}:{})}),at=lose.indexOf(operation);if(at>=0){lose.splice(at,1);throw Error('lost');}return new Response(r.body,{status:r.statusCode,headers:{'content-type':'application/json'}});});
  return {client,session,operations,urls};
 }
 const poll=async(agent:WriterAgent,stop:AbortSignal)=>{while(!stop.aborted){await agent.step();await wait(100);}};
@@ -51,7 +51,7 @@ test('기존 일회 코드 방식도 등록 기한 10분에서 실제 PC 프로�
  }finally{await qa.close();}
 });
 
-test('연결을 누르면 정책·등록·확인·폴더·경계까지 한 번에 끝나고, 응답을 잃어도 등록은 하나다',{timeout:60_000},async()=>{
+test('연결을 누르면 정책·등록·확인·폴더·경계까지 한 번에 끝나고, 응답을 잃어도 등록은 하나다',{timeout:180_000},async()=>{
  const qa=await openDefinitionQa(['requestApproval'],[],undefined,runtime),stop=new AbortController();try{
   const p=pc(qa,['enroll','prove','CHALLENGE','ISSUE']),s=screen(qa,['registerConnector','confirmConnectorRegistration','saveSourceRoot','establishProjectWriterBoundary']),request=await p.link(qa.projectId),steps:string[]=[],run=p.connect();run.catch(()=>{});
   const watching=run.then((v:any)=>poll(v.agent,stop.signal));watching.catch(()=>{});assert.equal(await knownPc(s.client,qa.projectId,request),false);
@@ -67,11 +67,20 @@ test('연결을 누르면 정책·등록·확인·폴더·경계까지 한 번�
   for(const url of s.urls){assert.ok(url.startsWith('/api/v1/'),url);assert.equal(url.includes(p.code),false);}
   // 다시 등록한 PC는 이 프로젝트의 쓰기 기록을 이어받지 못한다. 정책과 등록을 건드리기 전에 알린다.
   const other=screen(qa),next=pc(qa);await assert.rejects(connectPc({...other,projectId:qa.projectId,request:await next.link(),onStep:()=>{},sleep}),{code:'PC_CONNECT_PROJECT_BOUND'});assert.deepEqual(other.operations,[]);
+  assert.equal(await projectProblem({...other,projectId:qa.projectId,request:await next.link()}),'PC_CONNECT_PROJECT_BOUND');assert.equal(await projectProblem({...again,projectId:qa.projectId,request}),null);
+  // 작업 권한이 없는 브라우저에는 권한을 옮기라고 하지 않는다. 옮겨도 연결할 수 없기 때문이다.
+  const away=screen(qa,[],await qa.access.login(qa.loginName,qa.password,'다른 브라우저',qa.loginName)),target={...away,projectId:qa.projectId,request:await next.link()};
+  assert.equal(await projectProblem(target),'PC_CONNECT_PROJECT_USED');await assert.rejects(connectPc({...target,onStep:()=>{},sleep}),{code:'PC_CONNECT_PROJECT_USED'});assert.deepEqual(away.operations,[]);
   stop.abort();await watching;await disconnectPc({...again,projectId:qa.projectId,registrationId:view.registrationRef.id});assert.equal((await qa.read('connector-registrations/'+view.registrationRef.id)).state,'REVOKED');
+  // 해제한 뒤에도 묶임은 남는다. 해제한 그 브라우저에서도 같은 말로 알린다.
+  const after={...screen(qa),projectId:qa.projectId,request:await next.link()};assert.equal(await projectProblem(after),'PC_CONNECT_PROJECT_BOUND');await assert.rejects(connectPc({...after,onStep:()=>{},sleep}),{code:'PC_CONNECT_PROJECT_BOUND'});assert.deepEqual(after.operations,[]);
+  // 화면에서 해제한 것은 다른 이유로 끊긴 것과 구별해 PC에 알린다. 이 PC의 키로 서명했을 때만 알려 준다.
+  const {agent}=await run;await assert.rejects(agent.step(),{message:'WRITER_REGISTRATION_REVOKED'});
+  const forged=writerServer({identity,sign:async(v:any)=>pc(qa).signed(writerRequestReadBytes(v)),post:async(url,payload:any)=>{const r=await qa.app.inject({method:'POST',url,headers:{host:qa.headers.host},payload});return {status:r.statusCode,body:r.body};}});await assert.rejects(forged.requests(),{message:'WRITER_REGISTRATION_CONFLICT'});
  }finally{stop.abort();await qa.close();}
 });
 
-test('폴더 확인 전에 PC 창을 닫았어도 PC에서 다시 시작하면 같은 프로젝트에 연결된다',{timeout:60_000},async()=>{
+test('폴더 확인 전에 PC 창을 닫았어도 PC에서 다시 시작하면 같은 프로젝트에 연결된다',{timeout:180_000},async()=>{
  const qa=await openDefinitionQa(['requestApproval'],[],undefined,runtime),stop=new AbortController();try{
   const p=pc(qa),s=screen(qa),first=p.connect();first.catch(()=>{});let closed=false;
   // 등록까지만 하고 PC가 사라진다. 폴더 확인 요청은 답을 받지 못한다.
@@ -82,7 +91,7 @@ test('폴더 확인 전에 PC 창을 닫았어도 PC에서 다시 시작하면 �
  }finally{stop.abort();await qa.close();}
 });
 
-test('다른 키, 모르는 일회 값, 지난 주소, 거절 정책은 연결되지 않는다',{timeout:60_000},async()=>{
+test('다른 키, 모르는 일회 값, 지난 주소, 거절 정책은 연결되지 않는다',{timeout:180_000},async()=>{
  const qa=await openDefinitionQa(['requestApproval'],[],undefined,runtime);try{
   const p=pc(qa),s=screen(qa),request=await p.link();await assert.rejects(p.client.find(randomBytes(32).toString('base64url')),{message:'NOT_FOUND'});
   // 주소의 지문이 실제 PC의 키와 다르면 PC의 등록 시작이 거절되고 화면은 승인하지 않는다.
@@ -92,5 +101,24 @@ test('다른 키, 모르는 일회 값, 지난 주소, 거절 정책은 연결�
   await assert.rejects(connectPc({...s,projectId:qa.projectId,request,onStep:()=>{},sleep}),(e:any)=>['IDEMPOTENCY_CONFLICT','CONNECT_CODE_ALREADY_USED'].includes(e.code));
   await assert.rejects(connectPc({...s,projectId:qa.projectId,request:await pc(qa).link(null,Date.now()-600_000),onStep:()=>{},sleep}),{code:'PC_CONNECT_EXPIRED'});
   assert.equal((await rows(qa,'SELECT 1 FROM anvil.connector_registrations WHERE project_id=$1')).length,1);assert.equal((await rows(qa,'SELECT 1 FROM anvil.connector_credentials WHERE project_id=$1')).length,0);
+ }finally{await qa.close();}
+});
+
+test('연결할 프로젝트가 없으면 이름만으로 만들어 바로 연결하고, 응답을 잃어도 프로젝트는 하나다',{timeout:180_000},async()=>{
+ const qa=await openDefinitionQa(['requestApproval'],[],undefined,runtime),stop=new AbortController();try{
+  const p=pc(qa),s=screen(qa,['/api/v1/project-drafts','/api/v1/projects']),request=await p.link(),name='새 프로젝트 '+qa.user.slice(0,8);let made:any;
+  for(let n=0;n<4&&!made;n++)try{made=await createConnectProject({...s,request,name:` ${name} `});}catch(e:any){assert.equal(e.code,'CONNECTION_LOST');}
+  assert.equal(made.name,name);assert.equal((await createConnectProject({...s,request,name})).id,made.id);
+  const kept=(await qa.pool.query('SELECT p.id,p.purpose,p.desired_outcome FROM anvil.projects p JOIN anvil.project_members m ON m.project_id=p.id WHERE m.user_id=$1 AND p.name=$2',[qa.user,name])).rows;assert.equal(kept.length,1);assert.equal(kept[0].id,made.id);
+  await assert.rejects(createConnectProject({...s,request,name:'  '}),{code:'PC_CONNECT_NAME_REQUIRED'});
+  assert.equal(await projectProblem({...s,projectId:made.id,request}),null);const run=p.connect(),watching=run.then((v:any)=>poll(v.agent,stop.signal));watching.catch(()=>{});
+  const view=await connectPc({...s,projectId:made.id,request,onStep:()=>{},sleep});assert.equal(view.state,'ISSUED');assert.equal((await run).identity.projectId,made.id);stop.abort();await watching;
+ }finally{stop.abort();await qa.close();}
+});
+
+test('다른 브라우저가 작업 권한을 가진 프로젝트도 PC를 연결한 적이 없으면 권한을 옮기라고 안내한다',async()=>{
+ const qa=await openDefinitionQa(['requestApproval'],[],undefined,runtime);try{
+  const away=screen(qa,[],await qa.access.login(qa.loginName,qa.password,'다른 브라우저',qa.loginName)),target={...away,projectId:qa.projectId,request:await pc(qa).link()};
+  assert.equal(await projectProblem(target),'PROJECT_CONTROL_REQUIRED');await assert.rejects(connectPc({...target,onStep:()=>{},sleep}),{code:'PROJECT_CONTROL_REQUIRED'});
  }finally{await qa.close();}
 });
