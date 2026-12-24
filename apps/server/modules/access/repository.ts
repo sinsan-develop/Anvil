@@ -211,8 +211,8 @@ export class AccessRepository {
       const expiresAt = new Date(Math.min(row.absolute_expires_at.getTime(), now.getTime() + 30 * 60_000)).toISOString();
       const reauthUntil = new Date(Math.min(row.absolute_expires_at.getTime(), now.getTime() + 5 * 60_000)).toISOString();
       this.installationKeyRegistry?.invalidateSession(row.id);
-      await db.query('UPDATE anvil.auth_sessions SET revoked_at=$2 WHERE id=$1', [row.id, now]);
-      await db.query('INSERT INTO anvil.auth_sessions(id,token_digest,user_id,client_id,credential_generation,csrf_digest,idle_expires_at,absolute_expires_at,reauth_until) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)', [randomUUID(), digest(nextToken), row.uid, row.client_id, row.current_generation, digest(csrfToken), expiresAt, row.absolute_expires_at, reauthUntil]);
+      // 같은 로그인이므로 세션 번호는 유지하고 로그인 값만 바꾼다. 번호가 바뀌면 이 로그인으로 등록한 PC가 끊겨 쓰기 권한을 회수할 수 없다.
+      await db.query('UPDATE anvil.auth_sessions SET token_digest=$2,csrf_digest=$3,last_seen_at=$4,idle_expires_at=$5,reauth_until=$6 WHERE id=$1', [row.id, digest(nextToken), digest(csrfToken), now, expiresAt, reauthUntil]);
       await this.#audit(db, 'REAUTHENTICATE', 'APPLIED', 'SESSION_ROTATED', row.uid, row.client_id);
       return { value: { user: { id: row.uid, displayName: row.display_name, serverOwner: row.server_owner }, clientId: row.client_id, token: nextToken, csrfToken, expiresAt, absoluteExpiresAt: row.absolute_expires_at.toISOString(), reauthUntil } };
     });

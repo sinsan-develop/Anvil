@@ -23,7 +23,7 @@ async function harness(fault=''){
   if(sql.startsWith('INSERT INTO anvil.auth_sessions')){trace.push('SESSION');sessions.set(args[1],{id:args[0],token_digest:args[1],uid:args[2],client_id:args[3],credential_generation:args[4],current_generation:args[4],csrf_digest:args[5],idle_expires_at:new Date(args[6]),absolute_expires_at:new Date(args[7]),reauth_until:args[8]?new Date(args[8]):null,server_owner:false,user_status:'ACTIVE',display_name:'합성 사용자',normalized_login_name:input.loginName,revoked_at:null,user_revoked_at:null,client_revoked_at:null});return{rows:[]};}
   if(sql.startsWith('SELECT s.*')){trace.push('SESSION_READ');const row=sessions.get(args[0]);if(fault==='generation'&&row?.reauth_until)return{rows:[{...row,current_generation:2}]};if(fault==='late'&&row?.reauth_until)active=false;return{rows:row?[row]:[]};}
   if(sql.startsWith('SELECT argon2_phc'))return{rows:[{argon2_phc:encoded,credential_generation:1}]};
-  if(sql.startsWith('UPDATE anvil.auth_sessions SET revoked_at')){trace.push('ROTATE');for(const row of sessions.values())if(row.id===args[0])row.revoked_at=args[1];return{rows:[]};}
+  if(sql.startsWith('UPDATE anvil.auth_sessions SET token_digest')){trace.push('ROTATE');const row=[...sessions.values()].find(v=>v.id===args[0])!;sessions.delete(row.token_digest);sessions.set(args[1],{...row,token_digest:args[1],csrf_digest:args[2],idle_expires_at:new Date(args[4]),reauth_until:new Date(args[5])});return{rows:[]};}
   if(sql.startsWith('INSERT INTO anvil.auth_audit_events'))return{rows:[]};
   if(sql.startsWith('SELECT v.definition_id AS id'))return{rows:[{id:id(70),version:1,content_hash:'a'.repeat(64)}]};
   if(sql.startsWith('SELECT d.scope,v.graph_json')){trace.push('METHODOLOGY');assert.deepEqual(args,[input.methodologyRef.id,1,input.actorId]);return{rows:[{scope:'SYSTEM',graph_json:graph,content_hash:fault==='method'?'f'.repeat(64):input.methodologyRef.contentHash,origin_ref_json:{kind:'P01_APPROVED_SOURCE',sourceHash:builtinSourceHash,productAcceptance:false}}]};}
@@ -37,7 +37,7 @@ async function harness(fault=''){
 test('원 Pool의 준비→정상 login/reauth 2client→원 session/방법론 검산 후 runner 입력만 공급',async()=>{
  const h=await harness(),factory=createManagementOriginAuthFixture(h.ports,h.input);assert.deepEqual(h.trace,[]);
  const result=await factory.prepareFixtureInput(h.ports.pool),v=result.provision as any;
- assert.equal(h.trace[0],'PREPARE');assert.equal(h.trace.filter(x=>x==='LOGIN').length,2);assert.equal(h.trace.filter(x=>x==='ROTATE').length,2);assert.equal(h.trace.filter(x=>x==='METHODOLOGY').length,1);
+ assert.equal(h.trace[0],'PREPARE');assert.equal(h.trace.filter(x=>x==='LOGIN').length,2);assert.equal(h.trace.filter(x=>x==='ROTATE').length,2);assert.equal(h.trace.filter(x=>x==='METHODOLOGY').length,1);assert.equal(h.sessions.size,2);
  assert.equal(h.commits,6);assert.equal(h.releases,6);assert.equal(h.ends,0);assert.equal(v.normal.userId,h.input.actorId);assert.equal(v.denied.userId,h.input.actorId);assert.notEqual(v.normal.clientId,v.denied.clientId);assert.notEqual(v.normal.sessionId,v.denied.sessionId);
  assert.equal(JSON.stringify(result).includes(password),false);assert.equal(JSON.stringify(factory),'{}');
  for(const s of [v.normal,v.denied]){assert.equal(s.participation,'OWNER');assert.equal(s.credentialGeneration,1);assert.equal(s.tokenDigest,createHash('sha256').update(s.token).digest('hex'));assert.equal(s.sessionId,h.sessions.get(s.tokenDigest).id);assert.equal(h.sessions.get(s.tokenDigest).revoked_at,null);}
