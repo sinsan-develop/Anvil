@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { openAdmin, openWriterQa } from '../support/writer-journey.ts';
+import { assignmentOperations, confirmedAssignment } from '../support/assignment-journey.ts';
+import { missionOperations, missionQa } from '../support/mission-journey.ts';
+
+const code = async (r: Promise<any>, expected: string) => { const v = await r; assert.notEqual(v.statusCode, 200, expected); assert.equal(v.json().code, expected); };
+test('증거가 하나라도 빠지거나 확인 명령이 0으로 끝나지 않으면 합격을 거절하고, 고쳐 달라고 하면 다음 작업에 이유가 간다', async () => {
+  const w = await openWriterQa(600_000, [...assignmentOperations, ...missionOperations]), { qa } = w, m = missionQa(w), admin = await openAdmin();
+  try {
+    const { assignment } = await confirmedAssignment(qa); await m.active(['src/a.ts']); const asked = await m.understood(assignment.ref), start = () => [m.event(1, 'DELIVERED'), m.event(2, 'RECEIVED')];
+    for (const checks of [[], ['a\nb'], ['a', 'a'], 'npm test']) await code(m.work(assignment.ref, asked, checks as any), 'MISSION_INPUT_INVALID');
+    const h = 'a'.repeat(64), begin = async () => (await w.ok(m.work(assignment.ref, asked))).data.ref;
+    // 증거가 없는 결과, 파일이나 명령이 빠진 증거, 실패하거나 끝나지 않은 명령
+    const cases: [any[], string][] = [[[m.answered(3)], 'MISSION_EVIDENCE_REQUIRED'], [[m.evidence(3, { files: [{ path: 'src/b.ts', before: null, after: h }] }), m.answered(4)], 'MISSION_EVIDENCE_REQUIRED'], [[m.evidence(3, { checks: [] }), m.answered(4)], 'MISSION_EVIDENCE_REQUIRED'], [[m.evidence(3, {}, 1), m.answered(4)], 'MISSION_CHECK_FAILED'], [[m.evidence(3, {}, null), m.answered(4)], 'MISSION_CHECK_FAILED']];
+    let previous: any = null;
+    for (const [n, [events, expected]] of cases.entries()) {
+      const ref = await begin(), { snapshot } = (await m.exchange()).mission!; assert.deepEqual(snapshot.previousRef, previous); if (snapshot.mode !== 'WORK') return; assert.deepEqual(snapshot.checks, ['npm test']);
+      if (previous) { assert.match(snapshot.prompt, new RegExp(`사람이 고쳐 달라고 한 이유\n이유 ${n - 1}`)); }
+      await m.exchange({ missionRef: ref, events: [...start(), ...events] }); await code(m.review(ref, 'ACCEPTED'), expected);
+      const [item] = (await m.list(assignment.ref.id)).items; assert.equal(item.review, null); await w.ok(m.review(ref, 'REVISE', `이유 ${n}`)); await code(m.review(ref, 'ACCEPTED'), 'MISSION_ALREADY_REVIEWED'); previous = ref;
+    }
+    // 증거는 한 번만 받고, 이해 확인에는 받지 않는다.
+    const old = await begin(); await m.exchange({ missionRef: old, events: [...start(), m.evidence(3)] }); await code(m.send({ missionRef: old, events: [m.evidence(4)] }), 'MISSION_EVENT_CONFLICT'); await m.exchange({ missionRef: old, events: [m.answered(4)] });
+    const good = await begin(); await m.exchange({ missionRef: good, events: [...start(), m.evidence(3), m.answered(4)] });
+    await code(m.review(old, 'ACCEPTED'), 'MISSION_SUPERSEDED');
+    // 두 번 동시에 눌러도 판정은 하나다.
+    const both = await Promise.all([m.review(good, 'ACCEPTED'), m.review(good, 'ACCEPTED')]); assert.deepEqual(both.map(r => r.statusCode).sort(), [200, 409], both.map(r => r.body).join());
+    const [item] = (await m.list(assignment.ref.id)).items; assert.equal(item.progress, '검수 완료'); assert.equal(item.review.decision, 'ACCEPTED'); assert.equal(item.events.find((e: any) => e.kind === 'EVIDENCE').payload.checks[0].exitCode, 0); assert.deepEqual([item.targets, item.checks], [['src/a.ts'], ['npm test']]);
+    const read = (await w.ok(m.request(assignment.ref))).data.ref; await m.exchange({ missionRef: read, events: start() }); await code(m.send({ missionRef: read, events: [m.evidence(3)] }), 'MISSION_EVENT_CONFLICT');
+    assert.equal((await admin.query('SELECT count(*)::int n FROM anvil.agent_mission_reviews WHERE project_id=$1 AND decision=$2', [qa.projectId, 'ACCEPTED'])).rows[0].n, 2);
+  } finally { await admin.end(); await qa.close(); }
+});

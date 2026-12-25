@@ -98,7 +98,7 @@ async function status(home:ConnectorHome,codex:FindCodex){
 /** 연결이 끝난 이유. 이때는 오류 코드 대신 이 말로 끝낸다. */
 export const endings:Record<string,string>={WRITER_REGISTRATION_REVOKED:'화면에서 연결을 해제했습니다. 이 창은 닫아도 됩니다.',WRITER_REGISTRATION_CONFLICT:'비밀번호나 이 PC의 등록이 바뀌어 연결이 끝났습니다. "Anvil PC 연결"을 다시 실행해 주세요.',WRITER_RUNTIME_CHANGED:'이 PC의 실행 정보가 서버와 달라 끝냈습니다. 고친 뒤 다시 실행해 주세요.'};
 /** 기다리면 풀리는 이유. 끝내지 않고 이 말을 보여 준다. */
-export const waitings:Record<string,string>={WRITER_REGISTRATION_PAUSED:'프로젝트의 권한 설정 때문에 연결을 잠시 멈췄습니다. 권한이 돌아오면 이어집니다.',CONNECTOR_RESULT_UNKNOWN:'서버에 닿지 않습니다. 다시 닿을 때까지 기다립니다.',CONNECTOR_HTTPS_TIMEOUT:'서버의 답이 늦습니다. 다시 확인합니다.'};
+export const waitings:Record<string,string>={WRITER_REGISTRATION_PAUSED:'프로젝트의 권한 설정 때문에 연결을 잠시 멈췄습니다. 권한이 돌아오면 이어집니다.',CONNECTOR_RESULT_UNKNOWN:'서버에 닿지 않습니다. 다시 닿을 때까지 기다립니다.',CONNECTOR_HTTPS_TIMEOUT:'서버의 답이 늦습니다. 다시 확인합니다.',WRITER_DEADLINE:'정해진 시간 안에 Codex를 켜지 못했습니다. 화면에서 "작업 시작"을 다시 눌러 주세요.'};
 /** 이 오류들은 기다려도 풀리지 않는다. 실행자를 멈추고 끝낸다. */
 const fatal=new Set([...Object.keys(endings),'WRITER_PROOF_INVALID','CONNECTOR_TLS_FAILED','CONNECTOR_RESPONSE_INVALID']);
 const unreachable=new Set(['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT','CONNECTOR_TLS_FAILED']);
@@ -115,7 +115,7 @@ async function watch(home:ConnectorHome,codex:FindCodex,folder:string|undefined,
    if(waited)say('Codex를 찾았습니다. 브라우저에 "연결" 단추가 켜져 있으면 다시 눌러 주세요.');
    agentProcess=new CodexAgentProcess({...runOptions(home),executable:v.path,executableHash:v.runtime.executableSha256,cwd,codexRoot:home.codexRoot,token:()=>savedAccessToken({store:home.tokens,fetch:fetcher,now:Date.now})});
    const token=()=>savedAccessToken({store:home.tokens,fetch:fetcher,now:Date.now}),reader=new CodexAgentProcess({...missionOptions(home),executable:v.path,executableHash:v.runtime.executableSha256,cwd,codexRoot:home.missionCodexRoot,token,readOnly:true});
-   mission=new MissionAgent({identity:config.connection!.identity,directory:home.missionDirectory,server,notify:say,runner:new CodexMissionRunner({process:reader,cwd,ready:async()=>{if(!await home.tokens.load())await signIn(home,v);}}),writer:new CodexMissionRunner({process:agentProcess,cwd})});
+   mission=new MissionAgent({identity:config.connection!.identity,directory:home.missionDirectory,server,notify:say,runner:new CodexMissionRunner({process:reader,cwd,ready:async()=>{if(!await home.tokens.load())await signIn(home,v);}}),writer:new CodexMissionRunner({process:agentProcess,cwd,version:v.runtime.version})});
    return new WriterAgent({identity:config.connection!.identity,runtime:v.runtime,process:agentProcess,server,writing:()=>(mission as MissionAgent|null)?.writing??false,notify:once});
   };
   const stop=new AbortController();for(const signal of ['SIGINT','SIGHUP'] as const)process.once(signal,()=>{stop.abort();});say('요청을 기다립니다. 끝내려면 Ctrl+C를 누르세요.');

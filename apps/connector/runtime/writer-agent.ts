@@ -1,5 +1,5 @@
 import type {RuntimeRefV1} from '../../../contracts/runtime/validation-v1.ts';
-import {writerSame,type WriterEvent,type WriterHead,type WriterReport} from '../../../contracts/runtime/project-writer-authority-v1.ts';
+import {writerLimits,writerSame,type WriterEvent,type WriterHead,type WriterReport} from '../../../contracts/runtime/project-writer-authority-v1.ts';
 import {writerAssertionOf,writerFactsHash,type WriterFactsV1,type WriterRuntimeV1} from '../../../contracts/runtime/writer-connector-v1.ts';
 import {runtimeAdvice} from './codex-install.ts';
 
@@ -46,7 +46,9 @@ export class WriterAgent{
    const count=await process.count();if(count===null){notify('확인 안 됨: 남은 프로세스를 셀 수 없어 보고하지 않았습니다.');continue;}
    const facts:WriterFactsV1={schemaVersion:1,runtime,trackedProcesses:count,writeGate:count&&this.#o.writing?.()?'OPEN':'CLOSED'};
    if(!writerAssertionOf(request.snapshot.payload.purpose,stage,facts)){notify(count?`확인 안 됨: 프로세스 ${count}개가 남아 있어 새 쓰기를 계속 막습니다.`:'실행자가 이미 끝나 있어 연장하지 않았습니다. 화면에서 회수해 주세요.');continue;}
-   await server.observe(this.#report(request,facts),facts);if(stage==='ACTIVATE')activated=true;
+   // 켜는 데 오래 걸려 기한이 지났으면 서버는 근거가 맞지 않는다고만 답한다. 그 이유를 구별해 준다.
+   const late=(ms:number)=>this.#served.at+performance.now()-this.#served.elapsed+ms>=Date.parse(request.snapshot.expiresAt);
+   if(late(0))throw Error('WRITER_DEADLINE');await server.observe(this.#report(request,facts),facts).catch((e:Error)=>{throw e.message==='WRITER_PROOF_INVALID'&&late(5000)?Error('WRITER_DEADLINE'):e;});if(stage==='ACTIVATE')activated=true;
   }}catch(error){
    // 서버가 분명히 거절했으면 방금 띄운 실행자를 남기지 않는다. 결과를 모르면 다음 조회에서 상태를 보고 정한다.
    if(started&&!unsure.has((error as Error).message))await process.stop();throw error;
@@ -59,6 +61,6 @@ export class WriterAgent{
   const s=request.snapshot,i=this.#o.identity;
   // PC 시계는 서버와 다를 수 있다. 서버가 답한 시각에 그 뒤 지난 시간을 더한다. 서버 시계가 더 느리게 갈 수도 있어(WSL에서 5% 확인) 5초는 빼고 더한다.
   const now=Math.max(Math.floor(this.#served.at+Math.max(0,performance.now()-this.#served.elapsed-5000)),Date.parse(s.at)||0);
-  return {schemaVersion:1,phase:s.leaseId===null?'BOUNDARY_BOOTSTRAP':'LEASE_CURRENT',purpose:s.payload.purpose,installationId:i.installationId,projectId:i.projectId,authorityEpoch:s.authorityEpoch,leaseId:s.leaseId,executionId:s.executionId,executionGeneration:s.executionGeneration,expectedHeadRef:s.payload.expectedHeadRef,registrationRef:i.registrationRef,observerRef:{id:i.connectorId,version:1,contentHash:i.fingerprint},requestRef:request.ref,nonceDigest:s.nonceDigest!,scopeHash:s.scopeHash,factsHash:writerFactsHash(facts),observedAt:new Date(now).toISOString(),expiresAt:new Date(Math.min(now+60_000,Date.parse(s.expiresAt))).toISOString()};
+  return {schemaVersion:1,phase:s.leaseId===null?'BOUNDARY_BOOTSTRAP':'LEASE_CURRENT',purpose:s.payload.purpose,installationId:i.installationId,projectId:i.projectId,authorityEpoch:s.authorityEpoch,leaseId:s.leaseId,executionId:s.executionId,executionGeneration:s.executionGeneration,expectedHeadRef:s.payload.expectedHeadRef,registrationRef:i.registrationRef,observerRef:{id:i.connectorId,version:1,contentHash:i.fingerprint},requestRef:request.ref,nonceDigest:s.nonceDigest!,scopeHash:s.scopeHash,factsHash:writerFactsHash(facts),observedAt:new Date(now).toISOString(),expiresAt:new Date(Math.min(now+writerLimits.observationMs,Date.parse(s.expiresAt))).toISOString()};
  }
 }

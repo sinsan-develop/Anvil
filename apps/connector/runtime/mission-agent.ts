@@ -1,14 +1,14 @@
 import {randomUUID} from 'node:crypto';
 import {closeSync,existsSync,fsyncSync,mkdirSync,openSync,readFileSync,renameSync,rmSync,writeSync} from 'node:fs';
 import {join} from 'node:path';
-import {missionEnds,missionLimits,readApprovalRequest,readMissionEvent,type ApprovalRequest,type ApprovalVerdict,type MissionBody,type MissionEvent,type MissionReply,type MissionSnapshot} from '../../../contracts/runtime/agent-mission-v1.ts';
+import {missionEnds,missionLimits,readApprovalRequest,readMissionEvent,type ApprovalRequest,type ApprovalVerdict,type WorkEvidence,type MissionBody,type MissionEvent,type MissionReply,type MissionSnapshot} from '../../../contracts/runtime/agent-mission-v1.ts';
 import {canonicalJson} from '../../../contracts/canonical.ts';
 import type {RuntimeRefV1} from '../../../contracts/runtime/validation-v1.ts';
 import type {WriterIdentity} from './writer-agent.ts';
 
-export interface MissionResult{text:string;commands:number;declined:number;fileChanges:number}
+export interface MissionResult{text:string;commands:number;declined:number;fileChanges:number;/** 파일 작업에서 PC가 직접 모은 것. 읽기 임무거나 모으지 못했으면 null */evidence:WorkEvidence|null}
 /** Agent를 켜서 임무 하나를 시키고 끈다. received는 Agent가 지시를 받았을 때, progress는 명령 수가 바뀔 때 부른다. approve는 사람이 정할 때까지 기다린다. */
-export interface MissionRunner{run(o:{prompt:string;/** 바꿔도 되는 파일. 읽기 임무면 null */targets:readonly string[]|null;approve:(request:ApprovalRequest)=>Promise<ApprovalVerdict>;timeoutMs:number;received:()=>void;progress:(commands:number,declined:number)=>void}):Promise<MissionResult>;stop():Promise<void>;/** 남은 프로세스 수. 셀 수 없으면 null */count():Promise<number|null>}
+export interface MissionRunner{run(o:{prompt:string;/** 바꿔도 되는 파일. 읽기 임무면 null */targets:readonly string[]|null;/** 끝난 뒤 실행할 확인 명령 */checks:readonly string[];approve:(request:ApprovalRequest)=>Promise<ApprovalVerdict>;timeoutMs:number;received:()=>void;progress:(commands:number,declined:number)=>void}):Promise<MissionResult>;stop():Promise<void>;/** 남은 프로세스 수. 셀 수 없으면 null */count():Promise<number|null>}
 export interface MissionServer{exchange(body:MissionBody):Promise<MissionReply>}
 type Payload={[K in MissionEvent['kind']]:Extract<MissionEvent,{kind:K}>['payload']};
 
@@ -80,8 +80,8 @@ export class MissionAgent{
    add('APPROVAL_REQUESTED',{approvalId,...readApprovalRequest(request)});c.waiting.set(approvalId,answer.resolve);this.#o.notify(request.type==='COMMAND'?'Agent가 명령을 실행하려 합니다. 화면에서 허용하거나 거절해 주세요.':'Agent가 파일을 바꾸려 합니다. 화면에서 허용하거나 거절해 주세요.');return answer.promise;
   };
   try{
-   journal.start();const v=await c.runner.run({prompt:snapshot.prompt,targets:snapshot.mode==='WORK'?snapshot.targets:null,approve,timeoutMs,received,progress:(commands,declined)=>{c.counts=[commands,declined];}});
-   add('ANSWERED',{text:v.text,commands:v.commands,declined:v.declined,fileChanges:v.fileChanges});if(!c.stopping)this.#o.notify('임무의 답을 보냈습니다. 화면에서 확인해 주세요.');
+   journal.start();const v=await c.runner.run({prompt:snapshot.prompt,targets:snapshot.mode==='WORK'?snapshot.targets:null,checks:snapshot.mode==='WORK'?snapshot.checks:[],approve,timeoutMs,received,progress:(commands,declined)=>{c.counts=[commands,declined];}});
+   if(v.evidence)add('EVIDENCE',v.evidence);add('ANSWERED',{text:v.text,commands:v.commands,declined:v.declined,fileChanges:v.fileChanges});if(!c.stopping)this.#o.notify('임무의 답을 보냈습니다. 화면에서 확인해 주세요.');
   }catch(error){
    const message=(error as Error).message,code=this.#stopping?'CONNECTOR_STOPPED':/^[A-Z][A-Z0-9_]{2,80}$/.test(message)?message:'AGENT_FAILED';if(c.dropped||c.stopping)return;add('FAILED',{code});this.#o.notify('임무를 끝내지 못했습니다: '+code);
   }

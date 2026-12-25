@@ -18,7 +18,7 @@ test('작업 시작 한 번으로 남은 권한 회수·범위 확인·예약·�
   await connectPc({...s,projectId:qa.projectId,request:await p.link(qa.projectId),onStep:()=>{},sleep});const {identity}=await run,{assignment}=await confirmedAssignment(qa);
   const post=(url:string,body:unknown)=>qa.app.inject({method:'POST',url:'/api/v1/connector/'+url,headers:{host:qa.headers.host},payload:body as any}),ok=async(r:any)=>{const v=await r;assert.equal(v.statusCode,200,v.body);return v.json();};
   const m=missionQa({qa,registration:identity.registrationRef,signed:p.signed,post,ok} as any),understandingRef=await m.understood(assignment.ref),targets=writeTargets(assignment.snapshot.definition);assert.deepEqual(targets,['src/a.ts']);
-  const steps:string[]=[],o={projectId:qa.projectId,assignmentRef:assignment.ref,understandingRef,targets,onStep:(v:string)=>steps.push(v),sleep},lossy=screen(qa,['prepareNativeBoundary']);
+  const steps:string[]=[],o={projectId:qa.projectId,assignmentRef:assignment.ref,understandingRef,targets,checks:['npm test'],onStep:(v:string)=>steps.push(v),sleep},lossy=screen(qa,['prepareNativeBoundary']);
   const ref=await startAgentWork({...lossy,...o});assert.deepEqual(steps,['파일 범위 확인 중','쓰기 권한 받는 중','작업 맡기는 중']);assert.equal(starts,1);assert.equal(lossy.operations.filter(v=>v==='requestAgentWork').length,1);
   const mission=(await m.exchange()).mission!;assert.deepEqual(mission.ref,ref);assert.equal(mission.snapshot.mode,'WORK');
   // 하는 중에는 남은 권한이라도 회수하지 않는다.
@@ -32,6 +32,6 @@ test('작업 시작 한 번으로 남은 권한 회수·범위 확인·예약·�
 
 test('연결된 PC가 없으면 아무것도 바꾸지 않고 알린다',async()=>{
  const qa=await openDefinitionQa(['readProjectWriterAuthority','requestAgentWork'],[],undefined,runtime);try{
-  const s=screen(qa),ref={id:qa.projectId,version:1,contentHash:'a'.repeat(64)};await assert.rejects(startAgentWork({...s,projectId:qa.projectId,assignmentRef:ref,understandingRef:ref,targets:['src/a.ts'],onStep:()=>{},sleep}),{code:'MISSION_PC_REQUIRED'});assert.deepEqual(s.operations,[]);
+  const s=screen(qa),ref={id:qa.projectId,version:1,contentHash:'a'.repeat(64)};await assert.rejects(startAgentWork({...s,projectId:qa.projectId,assignmentRef:ref,understandingRef:ref,targets:['src/a.ts'],checks:['npm test'],onStep:()=>{},sleep}),{code:'MISSION_PC_REQUIRED'});assert.deepEqual(s.operations,[]);
  }finally{await qa.close();}
 });

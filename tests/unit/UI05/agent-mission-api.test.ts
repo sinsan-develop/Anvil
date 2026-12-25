@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {workEvidence} from '../../../contracts/runtime/agent-mission-v1.ts';
 import {ApiClient} from '../../../apps/web/src/api/client.ts';
-import {decideApproval,missionMessage,readMissions,requestMission,requestWork,reviewMission,stopMission,usableContext,waitingApproval} from '../../../apps/web/src/features/session-detail/agent-mission-api.ts';
+import {decideApproval,evidenceOf,evidenceProblem,missionMessage,readMissions,requestMission,requestWork,reviewMission,stopMission,usableContext,waitingApproval} from '../../../apps/web/src/features/session-detail/agent-mission-api.ts';
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,h='a'.repeat(64),ref=(n:number)=>({id:id(n),version:1,contentHash:h}),pid=id(1),session={user:{id:id(2)},clientId:id(3),csrfToken:'x'.repeat(43)} as any,at='2026-12-25T00:00:00.000Z';
 const understanding={purpose:'가',baseline:'나',decisions:'다',currentPosition:'라',gaps:'마',nextAction:'바'};
-const item=(more={})=>({mode:'READ',stopRequested:false,decisions:[],ref:ref(5),assignmentRef:ref(4),contextBundleRef:null,previousRef:null,prompt:'임무',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z',progress:'결과 제출됨',open:false,events:[{sequence:1,eventId:id(9),kind:'ANSWERED',at,payload:{text:JSON.stringify(understanding),commands:2,declined:0,fileChanges:0}}],answer:JSON.stringify(understanding),understanding,review:null,...more});
+const item=(more={})=>({mode:'READ',targets:[],checks:[],stopRequested:false,decisions:[],ref:ref(5),assignmentRef:ref(4),contextBundleRef:null,previousRef:null,prompt:'임무',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z',progress:'결과 제출됨',open:false,events:[{sequence:1,eventId:id(9),kind:'ANSWERED',at,payload:{text:JSON.stringify(understanding),commands:2,declined:0,fileChanges:0}}],answer:JSON.stringify(understanding),understanding,review:null,...more});
 const page=(items:any[]=[item()])=>({projectId:pid,assignmentId:id(4),busy:false,items,observedAt:at});
 test('목록은 이 임무의 것만 읽고, 다른 임무나 깨진 답은 쓰지 않는다',async()=>{
  const urls:string[]=[],read=(v:unknown)=>readMissions(new ApiClient(async url=>{urls.push(String(url));return Response.json(v);}),pid,ref(4));
@@ -27,7 +28,7 @@ test('맥락 자료는 빠진 것이 없고 지금 원본과 맞는 것만 붙�
 });
 test('막힌 이유를 코드가 아니라 할 일로 알린다',()=>{
  assert.match(missionMessage('MISSION_PC_REQUIRED'),/PC/);assert.match(missionMessage('PROJECT_OPERATION_DENIED'),/다시 연결/);assert.match(missionMessage('CHATGPT_SIGN_IN_REQUIRED'),/로그인/);assert.match(missionMessage('NEW_CODE'),/NEW_CODE/);
- for(const code of ['MISSION_WRITER_REQUIRED','MISSION_UNDERSTANDING_REQUIRED','MISSION_SCOPE_CONFLICT','MISSION_NOT_OPEN','MISSION_ALREADY_STOPPING','MISSION_APPROVAL_DECIDED','MISSION_WRITER_BUSY','AGENT_NOT_STARTED','WORK_PC_NO_ANSWER','WORK_BOUNDARY_UNKNOWN','WORK_FOLDER_MISSING','WORK_POLICY_APPROVAL','WORK_WRITER_OFF','PASSWORD_WRONG','REAUTHENTICATION_REQUIRED','WRITER_AUTH_REQUIRED'])assert.doesNotMatch(missionMessage(code),new RegExp(code),code);
+ for(const code of ['MISSION_WRITER_REQUIRED','MISSION_UNDERSTANDING_REQUIRED','MISSION_SCOPE_CONFLICT','MISSION_NOT_OPEN','MISSION_ALREADY_STOPPING','MISSION_APPROVAL_DECIDED','MISSION_WRITER_BUSY','AGENT_NOT_STARTED','WORK_PC_NO_ANSWER','WORK_BOUNDARY_UNKNOWN','WORK_FOLDER_MISSING','WORK_POLICY_APPROVAL','WORK_WRITER_OFF','PASSWORD_WRONG','REAUTHENTICATION_REQUIRED','WRITER_AUTH_REQUIRED','MISSION_EVIDENCE_REQUIRED','MISSION_CHECK_FAILED','MISSION_SUPERSEDED'])assert.doesNotMatch(missionMessage(code),new RegExp(code),code);
 });
 
 test('승인은 아직 정하지 않은 마지막 요청 하나만 묻고, 정했거나 적용했거나 중지했으면 묻지 않는다',()=>{
@@ -39,6 +40,21 @@ test('승인은 아직 정하지 않은 마지막 요청 하나만 묻고, 정�
 });
 test('작업 시작·중지·승인은 정한 내용만 보낸다',async()=>{
  const sent:any[]=[],client=new ApiClient(async(_url,o)=>{const body=JSON.parse(String(o!.body));sent.push([body.operation,body.payload]);return Response.json({operationId:id(20),commandId:body.commandId,projectId:pid,status:'APPLIED',targetId:id(5),version:1,data:{ref:ref(5)},evidenceRefs:[],warnings:[],serverReceivedAt:at});}),o={client,session,projectId:pid,control:async()=>3,command:null as any};
- await requestWork(o,ref(4),ref(5));await stopMission(o,ref(5));await decideApproval(o,ref(5),id(7),'DECLINE');
- assert.deepEqual(sent,[['requestAgentWork',{assignmentRef:ref(4),understandingRef:ref(5)}],['stopAgentMission',{missionRef:ref(5)}],['decideAgentMissionApproval',{missionRef:ref(5),approvalId:id(7),decision:'DECLINE'}]]);
+ await requestWork(o,ref(4),ref(5),['npm test']);await stopMission(o,ref(5));await decideApproval(o,ref(5),id(7),'DECLINE');
+ assert.deepEqual(sent,[['requestAgentWork',{assignmentRef:ref(4),understandingRef:ref(5),checks:['npm test']}],['stopAgentMission',{missionRef:ref(5)}],['decideAgentMissionApproval',{missionRef:ref(5),approvalId:id(7),decision:'DECLINE'}]]);
+});
+test('증거가 하나라도 빠지거나 확인 명령이 통과하지 않았으면 합격할 수 없는 이유를 알린다',()=>{
+ const check=(command:string,exitCode:number|null=0)=>({command,startedAt:at,finishedAt:at,exitCode,output:'',outputHash:h}),work=(evidence:any)=>item({mode:'WORK',targets:['a.ts','b.ts'],checks:['x','y'],understanding:null,events:evidence?[{sequence:1,eventId:id(9),kind:'EVIDENCE',at,payload:evidence}]:[]}) as any;
+ const good={files:[{path:'a.ts',before:null,after:h},{path:'b.ts',before:h,after:h}],checks:[check('x'),check('y')],commit:null,agent:{version:'1',model:'m'}};
+ assert.equal(evidenceProblem(work(good)),null);assert.deepEqual(evidenceOf(work(good)),good);assert.equal(evidenceOf(work(null)),null);
+ for(const bad of [null,{...good,files:good.files.slice(1)},{...good,checks:good.checks.slice(1)},{...good,checks:[]}])assert.equal(evidenceProblem(work(bad)),'MISSION_EVIDENCE_REQUIRED');
+ for(const exit of [1,null])assert.equal(evidenceProblem(work({...good,checks:[check('x'),check('y',exit)]})),'MISSION_CHECK_FAILED');
+});
+test('깨진 증거는 화면에 쓰지 않는다',async()=>{
+ const read=(payload:any)=>readMissions(new ApiClient(async()=>Response.json(page([item({mode:'WORK',understanding:null,events:[{sequence:1,eventId:id(9),kind:'EVIDENCE',at,payload}]})]))),pid,ref(4));
+ await assert.rejects(read({files:[]}),{code:'RESPONSE_INVALID'});
+});
+test('증거 검사는 Node 전용 기능이 없는 브라우저에서도 된다',()=>{
+ const check={command:'npm test',startedAt:at,finishedAt:at,exitCode:0,output:'통과',outputHash:h},payload={files:[{path:'문서/a.ts',before:null,after:h}],checks:[check],commit:{before:'a'.repeat(40),after:null},agent:{version:'1',model:'m'}};
+ const kept=globalThis.Buffer;let ok;try{(globalThis as any).Buffer=undefined;ok=workEvidence(payload);}finally{globalThis.Buffer=kept;}assert.equal(ok,true);
 });

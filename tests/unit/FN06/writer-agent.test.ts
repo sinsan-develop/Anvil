@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {test} from 'node:test';
+import {waitings} from '../../../apps/connector/runtime/connector.ts';
 import {WriterAgent,type AgentProcess} from '../../../apps/connector/runtime/writer-agent.ts';
 import {readWriterReport,writerHash} from '../../../contracts/runtime/project-writer-authority-v1.ts';
 import {writerFactsHash,type WriterRuntimeV1} from '../../../contracts/runtime/writer-connector-v1.ts';
@@ -10,10 +11,10 @@ const runtime:WriterRuntimeV1={agent:'CODEX',version:'0.172.0',executableSha256:
 const identity={installationId:randomUUID(),projectId:randomUUID(),registrationRef:ref(),connectorId:randomUUID(),fingerprint:hash()};
 type Stage='ACTIVATE'|'EXTEND'|'RECLAIM'|null;
 /** 서버 한 대와 프로세스 묶음 하나를 흉내 낸다. */
-function world(o:{count?:number|null;stopLeaves?:number;writing?:boolean;startMs?:number;onSent?:()=>void;sendError?:string;serverRuntime?:WriterRuntimeV1;readError?:string}={}){
+function world(o:{count?:number|null;stopLeaves?:number;writing?:boolean;startMs?:number;/** 서버 시각으로 요청에 남은 시간 */due?:number;onSent?:()=>void;sendError?:string;serverRuntime?:WriterRuntimeV1;readError?:string}={}){
  const calls:string[]=[],sent:any[]=[],messages:string[]=[];let count:number|null=o.count??0,phase:string|null=null,requests:any[]=[],slow:Promise<void>|undefined,left=600_000,shift=0;if(o.count===null)count=null;
  const process:AgentProcess={count:async()=>count,start:async()=>{calls.push('start');if(o.startMs)await new Promise(done=>setTimeout(done,o.startMs));count=2;},stop:async()=>{calls.push('stop');if(count!==null)count=o.stopLeaves??0;}};
- const ask=(stage:Stage)=>{const lease=stage===null?null:randomUUID();requests=(stage===null?['WRITER_BOUNDARY','SOURCE_WRITE_BOUNDARY']:['WRITER_AUTHORITY','SOURCE_WRITE_FENCE']).map(purpose=>({ref:ref(),snapshot:{projectId:identity.projectId,authorityEpoch:1,leaseId:lease,executionId:lease&&randomUUID(),executionGeneration:lease&&1,registrationRef:identity.registrationRef,nonceDigest:hash(),scopeHash:hash(),expiresAt:new Date(Date.now()+120_000).toISOString(),payload:{purpose,expectedHeadRef:stage===null?null:ref(),...(stage?{stage}:{})}}}));};
+ const ask=(stage:Stage)=>{const lease=stage===null?null:randomUUID();requests=(stage===null?['WRITER_BOUNDARY','SOURCE_WRITE_BOUNDARY']:['WRITER_AUTHORITY','SOURCE_WRITE_FENCE']).map(purpose=>({ref:ref(),snapshot:{projectId:identity.projectId,authorityEpoch:1,leaseId:lease,executionId:lease&&randomUUID(),executionGeneration:lease&&1,registrationRef:identity.registrationRef,nonceDigest:hash(),scopeHash:hash(),expiresAt:new Date(Date.now()+(o.due===undefined?120_000:o.due-3_600_000)).toISOString(),payload:{purpose,expectedHeadRef:stage===null?null:ref(),...(stage?{stage}:{})}}}));};
  const agent=new WriterAgent({identity,runtime,process,writing:()=>!!o.writing,notify:m=>messages.push(m),now:()=>Date.now()+shift,
   server:{requests:async()=>{await slow;if(o.readError)throw Error(o.readError);const at=Date.now()-3_600_000;return {installationId:identity.installationId,projectId:identity.projectId,runtime:o.serverRuntime??runtime,head:phase&&{snapshot:{phase,expiresAt:new Date(at+left).toISOString()}} as any,requests,observedAt:new Date(at).toISOString()};},observe:async(report,facts)=>{if(o.sendError)throw Error(o.sendError);sent.push({report:readWriterReport(report),facts});o.onSent?.();requests=requests.filter(r=>r.ref.id!==report.requestRef.id);}}});
  return {agent,o,slow:(p:Promise<void>)=>{slow=p;},left:(ms:number)=>{left=ms;},pass:(ms:number)=>{shift+=ms;},calls,sent,messages,ask,phase:(v:string|null)=>{phase=v;},set:(v:number|null)=>{count=v;}};
@@ -83,6 +84,16 @@ test('PC 시계가 서버와 달라도 관측 시각은 서버 시각을 넘지 
  // world의 서버 시계는 PC보다 한 시간 느리다.
  for(const ahead of [0,-7_200_000]){
   const w=world();w.pass(ahead);w.ask(null);const before=Date.now()-3_600_000;await w.agent.step();const after=Date.now()-3_600_000;
-  for(const {report} of w.sent){const at=Date.parse(report.observedAt);assert.ok(at<=after&&at>=before,`${at-after}`);assert.ok(Date.parse(report.expiresAt)-at<=60_000);}assert.equal(w.sent.length,2);
+  for(const {report} of w.sent){const at=Date.parse(report.observedAt);assert.ok(at<=after&&at>=before,`${at-after}`);assert.ok(Date.parse(report.expiresAt)-at<=120_000);}assert.equal(w.sent.length,2);
  }
+});
+test('켜는 데 오래 걸려 기한이 지났으면 보고하지 않고 실행자를 멈추며, 연결은 끊지 않는 이유로 알린다',async()=>{
+ const w=world({startMs:80,due:40});w.phase('RESERVED');w.ask('ACTIVATE');await assert.rejects(w.agent.step(),{message:'WRITER_DEADLINE'});assert.deepEqual(w.calls,['start','stop']);assert.equal(w.sent.length,0);
+ // 보내는 동안 지났으면 서버는 근거가 맞지 않는다고만 답한다.
+ const edge=world({due:1500,sendError:'WRITER_PROOF_INVALID'});edge.phase('RESERVED');edge.ask('ACTIVATE');await assert.rejects(edge.agent.step(),{message:'WRITER_DEADLINE'});assert.deepEqual(edge.calls,['start','stop']);
+ const forged=world({sendError:'WRITER_PROOF_INVALID'});forged.phase('RESERVED');forged.ask('ACTIVATE');await assert.rejects(forged.agent.step(),{message:'WRITER_PROOF_INVALID'});
+ assert.match(waitings.WRITER_DEADLINE!,/작업 시작/);
+});
+test('관측은 정한 최대인 120초까지 유효하게 보내 느린 PC도 켤 시간을 갖는다',async()=>{
+ const w=world({due:200_000});w.ask(null);await w.agent.step();for(const {report} of w.sent)assert.equal(Date.parse(report.expiresAt)-Date.parse(report.observedAt),120_000);
 });

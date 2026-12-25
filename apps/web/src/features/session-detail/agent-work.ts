@@ -10,8 +10,8 @@ import {readMissions,requestWork} from './agent-mission-api.ts';
 export type WorkStep='남은 권한 회수 중'|'파일 범위 확인 중'|'쓰기 권한 받는 중'|'작업 맡기는 중';
 /** 확정한 임무가 바꿔도 된다고 적은 파일. */
 export const writeTargets=(definition:{allowedScopes:{targets:{relativePath:string;access:string}[]}[]}):string[]=>[...new Set(definition.allowedScopes.flatMap(s=>s.targets.filter(t=>t.access==='WRITE').map(t=>t.relativePath)))];
-export interface WorkOptions{client:ApiClient;/** 비밀번호를 방금 확인한 로그인 */session:DocumentSession;projectId:string;assignmentRef:PlanRef;understandingRef:PlanRef;targets:string[];onStep:(step:WorkStep)=>void;active?:()=>boolean;sleep?:(ms:number)=>Promise<void>;now?:()=>number}
-const pause=(ms:number)=>new Promise<void>(done=>{setTimeout(done,ms);}),waitMs=90_000,totalMs=240_000;
+export interface WorkOptions{client:ApiClient;/** 비밀번호를 방금 확인한 로그인 */session:DocumentSession;projectId:string;assignmentRef:PlanRef;understandingRef:PlanRef;targets:string[];/** 끝난 뒤 PC가 실행할 확인 명령 */checks:string[];onStep:(step:WorkStep)=>void;active?:()=>boolean;sleep?:(ms:number)=>Promise<void>;now?:()=>number}
+const pause=(ms:number)=>new Promise<void>(done=>{setTimeout(done,ms);}),/** 관측 요청의 기한(120초)보다 조금 길게 기다린다. */waitMs=130_000,totalMs=300_000;
 /** 남은 권한 회수, 파일 범위 확인, 쓰기 예약, 임무 전달을 차례로 한다. 매번 서버의 지금 상태를 보고 다음 일을 정하므로 도중에 끊겨도 다시 누르면 된다. */
 export async function startAgentWork(o:WorkOptions):Promise<PlanRef>{
  const {client,session,projectId,targets}=o,now=o.now??Date.now,sleep=o.sleep??pause,active=o.active??(()=>true),live=()=>{if(!active())throw new ApiError('WORK_CANCELLED');};
@@ -35,7 +35,7 @@ export async function startAgentWork(o:WorkOptions):Promise<PlanRef>{
   }
   await sleep(1000);
  }
- live();o.onStep('작업 맡기는 중');return requestWork({client,session,projectId,control:async()=>generation,command:null},o.assignmentRef,o.understandingRef);
+ live();o.onStep('작업 맡기는 중');return requestWork({client,session,projectId,control:async()=>generation,command:null},o.assignmentRef,o.understandingRef,o.checks);
 }
 /** 지금 등록이 쓰는 작업 폴더. */
 async function folder(client:ApiClient,projectId:string,connectorId:string){

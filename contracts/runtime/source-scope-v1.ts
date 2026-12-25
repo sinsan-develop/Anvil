@@ -1,7 +1,7 @@
 import {arrayV1,recordV1,refV1,cloneV1,type RuntimeRefV1} from './validation-v1.ts';
 export interface SourceScopeV1{sourceRootRef:RuntimeRefV1;mappingRef:RuntimeRefV1|null;observationRef:RuntimeRefV1;baselineRef:RuntimeRefV1;targets:{relativePath:string;kind:'FILE';access:'READ'|'WRITE';recursive:false}[]}
 function relativeFile(v:unknown):v is string{
- if(typeof v!=='string'||!v.isWellFormed()||v!==v.normalize('NFC')||!v.length||Buffer.byteLength(v,'utf8')>1024||/[\x00-\x1f\x7f\\:%?*"<>|]/.test(v))return false;
+ if(typeof v!=='string'||!v.isWellFormed()||v!==v.normalize('NFC')||!v.length||new TextEncoder().encode(v).length>1024||/[\x00-\x1f\x7f\\:%?*"<>|]/.test(v))return false;
  return v.split('/').every(s=>!!s&&s.length<=255&&s!=='.'&&s!=='..'&&!/[. ]$/.test(s)&&!/^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(s));
 }
 // 관측은 같은 경로 문법만 공유하며 READ/WRITE scope나 실행 권한으로 변환하지 않는다.

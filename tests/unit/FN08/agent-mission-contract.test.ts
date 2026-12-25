@@ -49,9 +49,15 @@ test('승인 대기와 중지는 받은 기록과 저장된 요청으로만 보�
  assert.equal(missionProgress([...run,'APPROVAL_REQUESTED'],false,false,true),'중지하는 중');assert.equal(missionProgress([],false,false,true),'중지하는 중');assert.equal(missionProgress([...run,'STOPPED'],true,false,true),'중지됨');assert.equal(missionProgress([...run,'ANSWERED'],false,false,true),'결과 제출됨');
 });
 test('파일 작업 임무는 이해 확인, 쓰기 권한, 바꿀 파일을 함께 적어야 한다',()=>{
- const base={schemaVersion:1,purpose:'AGENT_MISSION',missionId:id(5),projectId:id(2),assignmentRef:ref(6),contextBundleRef:null,previousRef:null,registrationRef:ref(3),prompt:'작업',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z'},work={...base,mode:'WORK',understandingRef:ref(7),leaseId:id(8),targets:['src/a.ts','docs/나.md']} as any;
+ const base={schemaVersion:1,purpose:'AGENT_MISSION',missionId:id(5),projectId:id(2),assignmentRef:ref(6),contextBundleRef:null,previousRef:null,registrationRef:ref(3),prompt:'작업',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z'},work={...base,mode:'WORK',understandingRef:ref(7),leaseId:id(8),targets:['src/a.ts','docs/나.md'],checks:['npm test']} as any;
  assert.deepEqual(readMissionSnapshot(work),work);
- for(const bad of [{...base,mode:'WORK'},{...work,targets:[]},{...work,targets:['../a']},{...work,targets:['a.ts','A.ts']},{...work,leaseId:null},{...base,mode:'READ',leaseId:id(8)}])assert.throws(()=>readMissionSnapshot(bad),/MISSION_INPUT_INVALID/);
+ for(const bad of [{...base,mode:'WORK'},{...work,targets:[]},{...work,targets:['../a']},{...work,targets:['a.ts','A.ts']},{...work,leaseId:null},{...work,checks:[]},{...work,checks:['a\nb']},{...work,checks:[' ']},{...work,checks:['a','a']},{...work,checks:Array.from({length:11},(_,n)=>'c'+n)},{...work,checks:['x'.repeat(1001)]},{...base,mode:'READ',leaseId:id(8)}])assert.throws(()=>readMissionSnapshot(bad),/MISSION_INPUT_INVALID/);
  const runtime={agent:'CODEX',version:'0.172.0',executableSha256:'a'.repeat(64),helperSourceSha256:'b'.repeat(64),isolation:'WINDOWS_MXC'},mission={ref:missionRef(work),snapshot:work,lastSequence:3,stopRequested:true,decisions:[{approvalId:id(50),decision:'ACCEPT'}]},reply={schemaVersion:1,installationId:id(1),projectId:id(2),runtime,mission,observedAt:at};
  assert.deepEqual(readMissionReply(reply),reply);for(const bad of [{...mission,stopRequested:1},{...mission,decisions:[{approvalId:id(50),decision:'X'}]}])assert.throws(()=>readMissionReply({...reply,mission:bad}),/MISSION_INPUT_INVALID/);
+});
+test('증거는 PC가 본 파일·명령·commit만 정한 칸으로 담는다',()=>{
+ const check={command:'npm test',startedAt:at,finishedAt:at,exitCode:0,output:'ok',outputHash:'a'.repeat(64)},file={path:'src/a.ts',before:null,after:'b'.repeat(64)},ok={files:[file],checks:[check,{...check,command:'x',exitCode:null}],commit:{before:'c'.repeat(40),after:null},agent:{version:'0.172.0',model:'m'}};
+ const read=(p:object)=>readMissionBody({missionRef:ref(4),events:[event(1,'EVIDENCE',p)]});assert.deepEqual(read(ok).events[0]!.payload,ok);read({...ok,commit:null});
+ for(const bad of [{...ok,files:[]},{...ok,files:[file,file]},{...ok,files:[{...file,path:'../a'}]},{...ok,files:[{...file,after:'x'}]},{...ok,checks:[{...check,exitCode:'0'}]},{...ok,checks:[{...check,output:'x'.repeat(4001)}]},{...ok,commit:{before:'main',after:null}},{...ok,agent:{version:'1'}},{...ok,note:''}])assert.throws(()=>read(bad),/MISSION_INPUT_INVALID/);
+ assert.equal(missionProgress(['DELIVERED','RECEIVED','EVIDENCE','ANSWERED'],false,false),'결과 제출됨');
 });
