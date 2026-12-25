@@ -21,7 +21,8 @@ export async function openDefinitionQa(auto: string[], approval: string[] = [], 
   const pool = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_DB_CONFIG, 'utf8')), 'app'));
   await requireDisposableDb(pool);
   const origin = 'https://localhost:3830', artifactRoot = await mkdtemp(join(tmpdir(), 'anvil-qa-definition-')), exportRoot = await mkdtemp(join(tmpdir(), 'anvil-qa-exports-'));
-  const access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) }), writer = writerRuntime ? { enabled: true as const, connector: new WriterConnectorService(access, writerRuntime) } : undefined, app = buildApp({}, undefined, { repository: access, origin, artifactRoot, exportRoot }, undefined, { enabled: true, origin, source: createControlHandoffPgSource({ pool, access, enabled: true, protectedEvidence: createControlHandoffEvidenceSource({ ledger: true }) }) }, writer, undefined, null, observation);
+  const access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) }), writer = writerRuntime ? { enabled: true as const, connector: new WriterConnectorService(access, writerRuntime) } : undefined;
+  const start = () => buildApp({}, undefined, { repository: access, origin, artifactRoot, exportRoot }, undefined, { enabled: true, origin, source: createControlHandoffPgSource({ pool, access, enabled: true, protectedEvidence: createControlHandoffEvidenceSource({ ledger: true }) }) }, writer, undefined, null, observation); let app = start();
   const close = async () => { await app.close(); await pool.end(); await rm(artifactRoot, { recursive: true, force: true }); await rm(exportRoot, { recursive: true, force: true }); };
   try {
     const user = randomUUID(), name = 'qa-definition-' + user, password = randomBytes(32).toString('base64url');
@@ -40,6 +41,8 @@ export async function openDefinitionQa(auto: string[], approval: string[] = [], 
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString(), rule = (ruleId: string, operations: string[], disposition: string) => ({ ruleId, subjectRef: { kind: 'HUMAN', userId: user }, operations, targetScopes: [{ kind: 'PROJECT', projectId }], disposition, limitPolicyRef: null, expiresAt });
     const policyRef = (await save('savePermissionPolicy', { rules: [rule('AUTO', auto, 'AUTO'), ...(approval.length ? [rule('APPROVAL', approval, 'REQUIRE_APPROVAL')] : [])], reason: '저장 확인', reviewRefs: [] })).ref;
     const define = () => save('registerConnection', { definition: { label: '도구', toolProduct: 'p', toolVersion: '1', adapterKind: 'cli', connectorId: null, accountRef: null, modelOptions: {}, environmentRef: null, policyRef, capabilityReportRef: null }, reason: '정의' });
-    return { pool, access, app, artifactRoot, exportRoot, headers, user, loginName: name, password, own, control, projectId, command, send, save, read, policyRef, define, close };
+    const qa = { pool, access, app, artifactRoot, exportRoot, headers, user, loginName: name, password, own, control, projectId, command, send, save, read, policyRef, define, close };
+    /** 서버 앱이 꺼졌다 다시 켜진다. 저장된 것만 남는다. */
+    return Object.assign(qa, { restart: async () => { await app.close(); app = qa.app = start(); } });
   } catch (error) { await close(); throw error; }
 }
