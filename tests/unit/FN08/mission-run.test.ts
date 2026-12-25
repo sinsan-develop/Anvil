@@ -40,6 +40,12 @@ test('끝내지 못하거나 중지해도 그때까지의 명령 수를 먼저 �
   assert.deepEqual(s.kinds(0),['DELIVERED','RECEIVED','PROGRESS',stop?'STOPPED':'FAILED']);assert.deepEqual(s.got(0)[2]!.payload,{commands:5,declined:1});
  }
 });
+test('정한 시간이 다 되어 끝나면 시간 때문이라고 남긴다',async()=>{
+ for(const [left,code] of [[1000,'AGENT_TIME_LIMIT'],[1_800_000,'AGENT_FAILED']] as const){
+  const w=runner(),s=server([work(1,false,{expiresAt:new Date(Date.now()+left).toISOString()})]),agent=open(s,w);await agent.step();w.calls[0].received();await agent.step();w.ends[0]!.reject(Error('session closed'));await settle();await agent.step();
+  assert.deepEqual(s.got(0).at(-1)!.payload,{code});
+ }
+});
 function codex(cwd:string,exitCode=0,commands=1){
  const order:string[]=[],asked:string[]=[];const session:any={tokenSeen:false,call:async(method:string)=>{order.push(method);return method==='command/exec'?{exitCode,stdout:'',stderr:''}:{thread:{id:'t'},model:'m'};},turn:async(o:any)=>{order.push('turn');o.onStarted('u');for(let n=0;n<commands;n++)o.onItem({type:'commandExecution'});asked.push((await o.gate.decide('item/fileChange/requestApproval',{},[{path:'a.ts',kind:{type:'update'},diff:'x'}])).reason);if(commands>7)await new Promise(()=>{});return{status:'completed',errorCode:null,approvals:[],items:[{type:'agentMessage',text:'끝'}]};}};
  const process:any={threads:new Map(),session,count:async()=>0,start:async()=>{},stop:async()=>{order.push('stop');}},r=new CodexMissionRunner({process,cwd});
