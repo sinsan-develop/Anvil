@@ -45,3 +45,5 @@ test('UI08 준비해시대기중CSRF·원후보교체는원명령을다른문맥
   finally{(crypto.subtle as any).digest=original;}
  }
 });
+
+test('승인한 뒤 돌아가는 곳은 후보를 만든 화면이다',async()=>{const m:any=await api();assert.equal(m.candidateHref(pid,'activateDesignChange'),`#/projects/${pid}/changes`);assert.equal(m.candidateHref(pid,'saveCandidatePermission'),`#/projects/${pid}/connections`);});

@@ -720,7 +720,7 @@ test('P3 shared app runtime is inert until started, closes its original owner on
   ['fixture-auth',JSON.stringify({kind:'ANVIL_AUTH_KEY_V1',installationId:'00000000-0000-4000-8000-000000000001',
    fingerprintKey:'b'.repeat(64),origin:'https://localhost:3830'})],
  ]);
- t.mock.module('node:fs/promises',{exports:{async readFile(path:string|URL,encoding?:string){
+ t.mock.module('node:fs/promises',{exports:{...await import('node:fs/promises'),async readFile(path:string|URL,encoding?:string){
   effects.push('read');
   const value=files.get(String(path));
   if(value===undefined)throw Error('UNEXPECTED_READ');
