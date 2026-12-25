@@ -86,6 +86,7 @@ function fixture(){
    return Response.json({operationId:f.decisionId,commandId:command.commandId,projectId:pid,status:'APPLIED',targetId:ref.id,version:1,data:receipt,evidenceRefs:[],warnings:[],serverReceivedAt:f.at});
   }
   if(['/permission-policy','/execution-preparation-state','/role-bindings/','/context?','/context/','/connection-candidates/','/capability-reports/','/limit-policies/'].some(part=>path.includes(part)))return protectedTransport.client.transport(url,init);
+  if(path.startsWith('/api/v1/projects/'+pid+'/agent-missions?assignmentId='))return Response.json({projectId:pid,assignmentId:path.split('=')[1],busy:false,items:[],observedAt:new Date().toISOString()});
   q.unexpected.push(path);return Response.json({code:'NOT_FOUND'},{status:404});
  };
  return{...q,pid,draft,f,project,decision,application,applicationRef,holdDraft(){holdDraft=deferred<Response>();return holdDraft;},role(mismatch=false){const fresh=seed(),roles=structuredClone(fresh.state.roles),binding=structuredClone(fresh.state.bindings[0]!);roles[1]!.snapshot.stageRef.applicationRef=applicationRef;roles[1]!.ref.contentHash=H(roles[1]!.snapshot);binding.snapshot.roleRef=roles[1]!.ref;binding.snapshot.assignmentRef=mismatch?{...f.confirmed.ref,contentHash:'f'.repeat(64)}:f.confirmed.ref;binding.snapshot.connectionRef=f.connection.ref;binding.ref.contentHash=H(binding.snapshot);f.state.roles=roles;f.state.bindings=[binding];},sessionRoute:sessionDetailHref(pid,draft.ref),workspace:'#/projects/'+pid+'/workspace',mobile:'#/projects/'+pid+'/mobile',
