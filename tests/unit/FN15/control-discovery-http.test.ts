@@ -12,7 +12,7 @@ const loaded: Record<string, unknown> = await import(
   if (error.code === 'ERR_MODULE_NOT_FOUND') return {};
   throw error;
 });
-const checksum = 'c6bd081fc7a70f8eaa68ac673cce6f8e41549d98f2c3e5bb3c22833874b0e522';
+const checksum = '6d4ff443936004655c6eb4bbc478fce55c87f763074a0570df303526fd5c7ec3';
 const origin = 'https://anvil.test';
 const requesterToken = 'r'.repeat(43);
 const controllerToken = 'o'.repeat(43);

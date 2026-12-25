@@ -4,7 +4,7 @@ import {AuthFailure,type AccessRepository,type AuthenticatedIdentity} from '../a
 import {canonicalJson} from '../../../../contracts/canonical.ts';
 import {isoV1,recordV1,refV1,uuidV1,type RuntimeRefV1} from '../../../../contracts/runtime/validation-v1.ts';
 import {inspectArtifact} from '../../storage/sensitive-inspection.ts';
-import {verifiedBundle,currentAccess} from './control-request-read.ts';
+import {ControlRequestReadFailure,verifiedBundle,currentAccess} from './control-request-read.ts';
 import type {ControlRequestSnapshot} from './control-request-snapshot.ts';
 import {createControlHandoffEvidenceSource,HandoffBudget,handoffCategories,type HandoffClock,type ControlHandoffEvidenceSource,type HandoffEvidenceScope} from './control-handoff-evidence-source.ts';
 import {issueProtectedHandoffSummary,readProtectedHandoffSummary,type ProtectedHandoffSummary} from './control-handoff-protected-summary.ts';
@@ -51,14 +51,17 @@ export class ControlAcceptanceService{
   }catch(error){
    await lease.close();let rollbackConfirmed=!started;if(raw&&started&&!committed){try{await raw.query('ROLLBACK');rollbackConfirmed=true;}catch{rollbackConfirmed=false;}}
    discard=commitStarted&&!committed||!rollbackConfirmed;if(commitStarted||writes&&!rollbackConfirmed)fail('CONTROL_ACCEPTANCE_OUTCOME_UNKNOWN',503,id);
-   if(error instanceof AuthFailure)throw error;return fail('CONTROL_ACCEPTANCE_STORAGE_FAILED',503,id);
+   if(error instanceof AuthFailure)throw error;
+   // 참여자가 아니거나 이 요청과 관계없는 사람은 저장 실패가 아니라 권한 없음이다.
+   if(error instanceof ControlRequestReadFailure&&error.message==='CONTROL_REQUEST_READ_DENIED'||(error as {message?:unknown}|null)?.message==='FN15_TARGET_REQUIRED')return fail('CONTROL_ACCEPTANCE_ACCESS_DENIED',403,id);
+   return fail('CONTROL_ACCEPTANCE_STORAGE_FAILED',503,id);
   }finally{await lease.close();raw?.release(discard?new Error('FN15_TRANSACTION_UNSETTLED'):undefined);}})();
   try{return await lease.boundary(owned,true);}catch(error){if(error instanceof AuthFailure&&error.message==='HANDOFF_TIME_LIMIT')return fail(writes||commitStarted?'CONTROL_ACCEPTANCE_OUTCOME_UNKNOWN':'CONTROL_ACCEPTANCE_TIME_LIMIT',503,id);throw error;}
  }
  async #command(ctx:Context,command:Command){
   if(command.clientId!==ctx.actor.clientId)fail('CONTROL_ACCEPTANCE_ACCESS_DENIED',403,command.commandId);
   await ctx.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[command.projectId+':'+command.commandId]);
-  const rows=(await ctx.db.query('SELECT * FROM anvil.control_handoff_acceptance_commands WHERE project_id=$1 AND command_id=$2 FOR UPDATE',[command.projectId,command.commandId])).rows;
+  const rows=(await ctx.db.query('SELECT * FROM anvil.control_handoff_acceptance_commands WHERE project_id=$1 AND command_id=$2',[command.projectId,command.commandId])).rows;
   if(rows.length>1)fail();if(!rows.length)return null;const r=rows[0];if(r.actor_id!==ctx.actor.actorId||r.client_id!==ctx.actor.clientId||r.command_hash!==controlHash(command)||!sameControl(r.command_json,command)||r.result_hash!==controlHash(r.result_json))fail('CONTROL_ACCEPTANCE_COMMAND_CONFLICT',409,command.commandId);return r.result_json as unknown;
  }
  async #request(ctx:Context,pid:string,ref:RuntimeRefV1){
@@ -83,7 +86,7 @@ export class ControlAcceptanceService{
   return this.#run(token,csrf,pid,command.commandId,async ctx=>{
    const prior=await this.#command(ctx,command),request=await this.#request(ctx,pid,command.payload.requestRef);await this.#controller(ctx,request.snapshot);if(prior)return readProtectedHandoffSummary(prior);
    this.#fresh(ctx,request.snapshot);const scope=this.#scope(ctx,request.snapshot,request.requestRef),evidence=await this.#evidence.collect(ctx.db,scope,ctx.lease);await this.#controller(ctx,request.snapshot);
-   const latest=(await ctx.db.query('SELECT version FROM anvil.control_handoff_protected_summaries WHERE project_id=$1 AND request_id=$2 ORDER BY version DESC LIMIT 1 FOR UPDATE',[pid,request.requestRef.id])).rows,version=latest.length?Number(latest[0].version)+1:1,at=new Date(ctx.lease.at()).toISOString();
+   const latest=(await ctx.db.query('SELECT version FROM anvil.control_handoff_protected_summaries WHERE project_id=$1 AND request_id=$2 ORDER BY version DESC LIMIT 1',[pid,request.requestRef.id])).rows,version=latest.length?Number(latest[0].version)+1:1,at=new Date(ctx.lease.at()).toISOString();
    const summary=issueProtectedHandoffSummary({scope,request:request.snapshot,version,observedAt:at,evidence},ctx.db,ctx.lease),ids=this.#ids(),commandRef={id:command.commandId,version:1,contentHash:controlHash(command)};
    const receipt={schemaVersion:1,purpose:'CONTROL_PROTECTED_SUMMARY_RECEIPT',id:ids.receipt,projectId:pid,commandRef,summaryRef:summary.ref,recordedAt:at},receiptRef={id:ids.receipt,version:1,contentHash:controlHash(receipt)},audit={schemaVersion:1,purpose:'CONTROL_PROTECTED_SUMMARY_AUDIT',id:ids.audit,projectId:pid,commandRef,receiptRef,recordedAt:at};
    await this.#persist(ctx,command,[{table:'control_handoff_protected_summaries',id:summary.ref.id,projection:{project_id:pid,request_id:summary.ref.id,version,content_hash:summary.ref.contentHash,body_json:summary.snapshot,source_command_id:command.commandId,observed_at:at,valid_until:summary.snapshot.validUntil}},{table:'control_handoff_acceptance_commands',id:command.commandId,projection:this.#commandRow(ctx,command,summary,at)},{table:'control_handoff_acceptance_receipts',id:ids.receipt,projection:{project_id:pid,id:ids.receipt,command_id:command.commandId,content_hash:receiptRef.contentHash,body_json:receipt}},{table:'control_handoff_acceptance_audits',id:ids.audit,projection:{project_id:pid,id:ids.audit,command_id:command.commandId,content_hash:controlHash(audit),body_json:audit}}]);await this.#controller(ctx,request.snapshot);return summary;
@@ -106,7 +109,7 @@ export class ControlAcceptanceService{
   });
  }
  async #summary(ctx:Context,pid:string,requestRef:RuntimeRefV1,summaryRef:RuntimeRefV1,exact=true){
-  const rows=(await ctx.db.query(exact?'SELECT version,content_hash,body_json FROM anvil.control_handoff_protected_summaries WHERE project_id=$1 AND request_id=$2 AND version=$3 AND content_hash=$4':'SELECT version,content_hash,body_json FROM anvil.control_handoff_protected_summaries WHERE project_id=$1 AND request_id=$2 ORDER BY version DESC LIMIT 1 FOR UPDATE',exact?[pid,requestRef.id,summaryRef.version,summaryRef.contentHash]:[pid,requestRef.id])).rows;
+  const rows=(await ctx.db.query(exact?'SELECT version,content_hash,body_json FROM anvil.control_handoff_protected_summaries WHERE project_id=$1 AND request_id=$2 AND version=$3 AND content_hash=$4':'SELECT version,content_hash,body_json FROM anvil.control_handoff_protected_summaries WHERE project_id=$1 AND request_id=$2 ORDER BY version DESC LIMIT 1',exact?[pid,requestRef.id,summaryRef.version,summaryRef.contentHash]:[pid,requestRef.id])).rows;
   if(rows.length!==1)fail('CONTROL_ACCEPTANCE_NOT_FOUND',404);if(Number(rows[0].version)!==summaryRef.version)fail('CONTROL_ACCEPTANCE_COMMAND_CONFLICT',409);
   const value=readProtectedHandoffSummary({ref:{id:requestRef.id,version:Number(rows[0].version),contentHash:rows[0].content_hash},snapshot:rows[0].body_json});if(!sameControl(value.snapshot.requestRef,requestRef))fail();return value;
  }

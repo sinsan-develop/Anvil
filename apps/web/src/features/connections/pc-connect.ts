@@ -34,7 +34,8 @@ export function connectPolicyRules(rules:Rule[],userId:string,projectId:string,n
   if(!found.length)needed.push(operation);
  }
  if(own?needed.length>0&&own.disposition==='AUTO'&&Date.parse(own.expiresAt)>now+sessionMs&&[...own.operations].sort().join()===[...needed].sort().join():!needed.length)return null;
- const next=rules.filter(r=>r!==own);if(needed.length)next.push({ruleId,subjectRef:{kind:'HUMAN',userId},operations:needed,targetScopes:[{kind:'PROJECT',projectId}],disposition:'AUTO',limitPolicyRef:null,expiresAt:new Date(now+policyMs).toISOString()});
+ // 서버는 저장하는 사람의 유효한 규칙만 받는다. 이전 담당의 규칙과 끝난 규칙을 함께 보내면 저장 전체가 거절된다.
+ const next=rules.filter(r=>r!==own&&r.subjectRef?.userId===userId&&Date.parse(r.expiresAt)>now);if(needed.length)next.push({ruleId,subjectRef:{kind:'HUMAN',userId},operations:needed,targetScopes:[{kind:'PROJECT',projectId}],disposition:'AUTO',limitPolicyRef:null,expiresAt:new Date(now+policyMs).toISOString()});
  if(next.length>200)throw new ApiError('PC_CONNECT_POLICY_FULL',409);return next;
 }
 export type ConnectStep='프로젝트 만드는 중'|'연결 중'|'이전 권한 회수 중'|'폴더 확인 중'|'연결됨';
@@ -65,7 +66,9 @@ async function writer({client,projectId,session}:Target){const v=await readWrite
 /** 쓰기 기록이 지금 속한 등록. 이 연결의 등록이 아니면 이어받을 대상이다. */
 async function previous(o:Target):Promise<{view:TrustView;head:Head}|null>{
  const {head}=await writer(o);if(!head)return null;let view:TrustView;
- try{view=await readHumanRegistration(o.client,o.projectId,head.snapshot.registrationRef.id);}catch(e){if(e instanceof ApiError&&e.status===404)throw new ApiError('PC_CONNECT_OTHER_OWNER',409);throw e;}
+ try{view=await readHumanRegistration(o.client,o.projectId,head.snapshot.registrationRef.id);}catch(e){
+  // 이전 담당이 권한을 회수하고 연결을 해제한 뒤 넘긴 프로젝트다. 남의 등록은 볼 수 없지만 이어받을 것도 없다. 해제하지 않았다면 서버가 새 경계를 거절한다.
+  if(e instanceof ApiError&&e.status===404){if(!writerHeld(head))return null;throw new ApiError('PC_CONNECT_OTHER_OWNER',409);}throw e;}
  // 이전 PC만 자기 실행자가 끝났는지 셀 수 있다. 해제하고 나면 셀 수 없으므로 무엇이든 바꾸기 전에 멈춘다.
  if(writerHeld(head)&&view.expectedHostFingerprint!==o.request.fingerprint)throw new ApiError('PC_CONNECT_PREVIOUS_PC',409);
  return{view,head};

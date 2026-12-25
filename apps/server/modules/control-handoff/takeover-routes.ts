@@ -20,7 +20,7 @@ function projectId(request: FastifyRequest<{ Params: Params }>): string {
   return request.params.projectId;
 }
 
-/** 소유자의 새 기기 이어받기만 등록한다. 다른 사용자에게 넘기는 정식 인계 주소는 열지 않는다. */
+/** 소유자의 새 기기 이어받기와, 인계 화면에 보일 담당 후보의 이름만 등록한다. 다른 사용자에게 넘기는 정식 인계 주소는 열지 않는다. */
 export function registerControlTakeoverRoutes(app: FastifyInstance, options: AccessRoutesOptions): void {
   const allowed = new URL(options.origin), takeovers = new ControlTakeovers(options.repository), path = '/api/v1/projects/:projectId/control/takeover';
   app.register(async control => {
@@ -33,6 +33,7 @@ export function registerControlTakeoverRoutes(app: FastifyInstance, options: Acc
       if (request.method !== 'GET' && (request.headers.origin !== options.origin || !/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] ?? ''))) throw new AuthFailure('ORIGIN_INVALID', 403);
     });
     control.get<{ Params: Params }>(path, request => takeovers.status(sessionToken(request), projectId(request)));
+    control.get<{ Params: Params }>('/api/v1/projects/:projectId/control/people', request => takeovers.people(sessionToken(request), projectId(request)));
     control.post<{ Params: Params }>(path, request => takeovers.take(sessionToken(request), csrfToken(request), projectId(request), request.body));
   });
 }

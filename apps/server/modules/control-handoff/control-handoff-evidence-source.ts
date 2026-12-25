@@ -63,8 +63,12 @@ function closedManagedAbsence(value:unknown,scope:HandoffEvidenceScope,lease:Han
 }
 const issued=new WeakMap<object,{db:object;scope:string;lease:HandoffBudget}>();
 export function assertHandoffEvidence(value:HandoffEvidence,db:object,scope:HandoffEvidenceScope,lease:HandoffBudget){lease.check();const p=issued.get(value);if(!p||p.db!==db||p.scope!==controlHash(scope)||p.lease!==lease)fail();}
-/** 명시 서버 내부 보호 포트만 소비하고 caller JSON/true를 받지 않는다. */
-export function createControlHandoffEvidenceSource(options:{current?:HandoffCurrentProvider}={}){
+/** 요약을 만든 뒤 상대방이 수락할 수 있는 시간. 수락할 때 상태를 다시 조사해 요약과 대조하므로 그 사이의 변경은 거절된다. */
+export const handoffAcceptMs=600_000;
+/** 서버 기록으로 본, 아직 넘길 수 없는 이유. */
+const ledgerGaps=['WRITER_AUTHORITY_ACTIVE','PC_CONNECTED','AGENT_MISSION_OPEN'];
+/** 명시 서버 내부 보호 포트만 소비하고 caller JSON/true를 받지 않는다. ledger면 쓰기 권한 회수와 하는 임무 없음을 DB 함수가 판정한다. */
+export function createControlHandoffEvidenceSource(options:{current?:HandoffCurrentProvider;ledger?:boolean}={}){
  const provider=options.current,method=provider?.read;
  return Object.freeze({async collect(db:Pick<PoolClient,'query'>,scope:HandoffEvidenceScope,lease:HandoffBudget):Promise<HandoffEvidence>{
   const fixed=freezeControl(copyControlData(scope));if(!isControlBasis(fixed.baseControl)||!refV1(fixed.requestRef))fail();
@@ -76,6 +80,11 @@ export function createControlHandoffEvidenceSource(options:{current?:HandoffCurr
   const gaps:string[]=[];let current=!!closed,until=Math.min(lease.deadlineAt(),closed?Date.parse(closed.expiresAt):Infinity);
   // 과거 chain 검산과 현재 보호 관측은 분리한다. 실제 core 조립 전에는 성공을 만들지 않는다.
   if(closed){/* OS 무실행이 아니라 고정된 서버 관리발급 범위의 폐쇄된 부재다. */}
+  else if(options.ledger===true){
+   const r=await lease.own(()=>db.query('SELECT anvil.fn15_handoff_idle($1,$2,$3,$4,$5::jsonb) AS packet',[fixed.sessionId,fixed.actorId,fixed.clientId,fixed.projectId,JSON.stringify(fixed.requestRef)])),v=copyControlData(r.rows[0]?.packet??null);
+   if(r.rows.length!==1||!recordV1(v,['projectId','requestRef','gaps'])||v.projectId!==fixed.projectId||!sameControl(v.requestRef,fixed.requestRef)||!Array.isArray(v.gaps)||v.gaps.some(x=>!ledgerGaps.includes(x)))return fail();
+   if(v.gaps.length)gaps.push(...v.gaps);else current=true;until=lease.at()+handoffAcceptMs;
+  }
   else if(!provider||typeof method!=='function')gaps.push('CURRENT_PROVIDER_NOT_CONNECTED');
   else if(packet.proofBasis===null)gaps.push('CURRENT_PROOF_BASIS_UNAVAILABLE');
   else{

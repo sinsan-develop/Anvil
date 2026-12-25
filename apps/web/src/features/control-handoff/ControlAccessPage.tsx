@@ -5,6 +5,7 @@ import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {routeHref} from '../../shell/routes.ts';
 import {ControlTakeoverPanel} from './ControlTakeoverPanel.tsx';
+import {UserHandoffPanel} from './UserHandoffPanel.tsx';
 import {ProjectAccessSummary} from '../projects/ProjectAccessSummary.tsx';
 import {ControlApi,ControlAcceptanceNotReady,same,type ControlSession,type ControlStateResult,type ControlRequestListResult,type ControlRequestReadResult,type HandoffSummaryReadResult,type ControlRef} from './api.ts';
 import {ControlScope,emptyControlBuffer,freezeControlCommand,freezeControlAcceptance,rejectControlAcceptance,unresolvedControlPending,selfRequestCommand,type ControlBuffer,type ControlTicket} from './state.ts';
@@ -137,6 +138,8 @@ export function ControlAccessPage({isCurrent,client,projectId,session,buffer=nul
  void ticketRevision;
  return <section aria-label="작업 권한 인계"><h2>작업 권한 인계</h2>
   {session&&onSession?<ControlTakeoverPanel key={projectId+':'+session.user.id+':'+session.clientId} client={client} projectId={projectId} session={session} onSession={onSession} onAuthenticationLost={onAuthenticationLost}/>:null}
+  {session&&onSession?<UserHandoffPanel key={'user:'+projectId+':'+session.user.id+':'+session.clientId} client={client} projectId={projectId} session={session} onSession={onSession} onAuthenticationLost={onAuthenticationLost}/>:null}
+  <details open={!!pending}><summary>단계별로 확인하며 인계</summary>
   <p>실제 보호 근거가 없으면 수락할 수 없습니다. <Help><span>조회는 인수 요청·수락·새 권한 발급이 아닙니다. 미확인 자료로 권한을 부여하지 않습니다.</span><span>내 다른 기기의 인수 요청과 보호요약을 확인하고 명시적으로 수락합니다. 실행 작업은 자동 중단·재시작하지 않습니다.</span></Help></p>
   <ProjectAccessSummary key={projectId} client={client} projectId={projectId} name="선택 프로젝트" disabled={false} onAuthenticationLost={onAuthenticationLost}/>
   <section aria-label="현재 제어와 내 기기"><h3>현재 제어와 내 기기</h3>
@@ -186,6 +189,7 @@ export function ControlAccessPage({isCurrent,client,projectId,session,buffer=nul
       client.transport===historyOwner.context.transport&&session.csrfToken===historyOwner.context.csrf}
      read={active=>new ControlApi(client.transport,session,projectId).acceptanceResult(pending.command,pending.summary,active)}
      onAuthenticationLost={onAuthenticationLost}/>:null}
+  </details>
   <a href={routeHref('workspace',projectId)}>프로젝트 작업으로 돌아가기</a>
  </section>;
 }

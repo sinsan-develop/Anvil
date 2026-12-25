@@ -55,7 +55,7 @@ COMMIT;`);
 /** 순서표 이후에 확인된 결함 보완. 순서표는 고정 기준선이라 바꾸지 않고 여기서 이어 적용한다. */
 const followUps = ['0115_understanding_complete_alias_fix', '0116_storage_complete_alias_fix', '0117_policy_and_source_link_alias_fix'];
 
-const finalFixes = ['0118_alias_conflict_resolution', '0119_shared_trigger_field_fix', '0120_common_setup_charge_changed_rows', '0121_approval_target_lazy_native', '0122_registered_definition_checks', '0123_final_check_once_per_row', '0124_app_role_guard_functions', '0125_approval_check_privileges', '0126_owner_control_takeover', '0127_authorization_error_visibility', '0128_native_boundary_baseline_ref', '0129_writer_authority_access', '0130_writer_connection_lasting', '0131_control_takeover_without_writer', '0132_writer_capacity_fast_check', '0133_agent_missions', '0134_agent_mission_control', '0135_agent_mission_evidence', '0136_agent_runs', '0137_source_files','0138_mission_takeover'];
+const finalFixes = ['0118_alias_conflict_resolution', '0119_shared_trigger_field_fix', '0120_common_setup_charge_changed_rows', '0121_approval_target_lazy_native', '0122_registered_definition_checks', '0123_final_check_once_per_row', '0124_app_role_guard_functions', '0125_approval_check_privileges', '0126_owner_control_takeover', '0127_authorization_error_visibility', '0128_native_boundary_baseline_ref', '0129_writer_authority_access', '0130_writer_connection_lasting', '0131_control_takeover_without_writer', '0132_writer_capacity_fast_check', '0133_agent_missions', '0134_agent_mission_control', '0135_agent_mission_evidence', '0136_agent_runs', '0137_source_files','0138_mission_takeover', '0139_user_handoff'];
 
 /** 순서표의 정식(.sql) 구간을 적용한다. 미승격(.sql.pending)은 includePending일 때만 이어서 적용한다. */
 async function applySchema(includePending: boolean) {

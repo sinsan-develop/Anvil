@@ -1,5 +1,5 @@
 import { AuthFailure, type AccessRepository } from '../access/repository.ts';
-import { recordProjectDenial } from '../access/project-command.ts';
+import { projectMember, recordProjectDenial } from '../access/project-command.ts';
 import { canonicalJson } from '../../../../contracts/canonical.ts';
 import { recordV1, uuidV1 } from '../../../../contracts/runtime/validation-v1.ts';
 import { inspectArtifact } from '../../storage/sensitive-inspection.ts';
@@ -38,6 +38,14 @@ export class ControlTakeovers {
   status(token: string, projectId: string): Promise<ControlTakeoverStatus> {
     return this.#access.authenticated(token, null, async (db, actor) => {
       try { return (await db.query('SELECT anvil.fn15_takeover_status($1,$2,$3,$4) AS value', [actor.authSession!.id, actor.actorId, actor.clientId, projectId])).rows[0].value; } catch (error) { return refused(error); }
+    });
+  }
+  /** 담당이거나 담당이 될 수 있는 참여자에게만 서로의 이름을 알린다. 누가 요청했는지 모르고 넘기지 않게 한다. */
+  people(token: string, projectId: string): Promise<{ projectId: string; people: { userId: string; displayName: string; participation: string }[] }> {
+    return this.#access.authenticated(token, null, async (db, actor) => {
+      if ((await projectMember(db, actor, projectId)).participation === 'VIEWER') throw new AuthFailure('ACCESS_DENIED', 403);
+      const rows = (await db.query("SELECT u.id,u.display_name,m.participation FROM anvil.project_members m JOIN anvil.users u ON u.id=m.user_id WHERE m.project_id=$1 AND m.revoked_at IS NULL AND m.participation IN('OWNER','HANDOFF_ELIGIBLE') ORDER BY m.joined_at,u.id LIMIT 200", [projectId])).rows;
+      return { projectId, people: rows.map(row => ({ userId: row.id, displayName: row.display_name, participation: row.participation })) };
     });
   }
   async take(token: string, csrf: string, projectId: string, value: unknown): Promise<Record<string, unknown>> {

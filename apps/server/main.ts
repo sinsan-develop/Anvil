@@ -8,6 +8,8 @@ import { Pool } from 'pg';
 import { AccessRepository } from './modules/access/repository.ts';
 import { validateAuthConfig } from './modules/access/config.ts';
 import type { AccessRoutesOptions } from './modules/access/routes.ts';
+import { createControlHandoffPgSource } from './modules/control-handoff/control-handoff-pg.ts';
+import { createControlHandoffEvidenceSource } from './modules/control-handoff/control-handoff-evidence-source.ts';
 
 /** The invoking entry owns admission. Constructing this runtime does not read files or start the app. */
 export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env) {
@@ -35,7 +37,7 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
     // 꺼져 있으면 실행 부품 코드를 불러오지도 않는다.
     const writer = parts === 'OFF' ? undefined : { enabled: true as const, connector: new (await import('./modules/executions/writer-authority-source.ts')).WriterConnectorService(access!.repository, parts.runtime),
       setup: { origin: config.origin, ca: await setupCa(config.tlsCert, config.tlsCa), runtime: parts.runtime, bundle: new URL('../connector/dist/bundle.json', import.meta.url) } };
-    app = buildApp({ https: { key, cert } }, new URL('../web/dist/', import.meta.url), access, undefined, undefined, writer);
+    app = buildApp({ https: { key, cert } }, new URL('../web/dist/', import.meta.url), access, undefined, access && { enabled: true, origin: access.origin, source: createControlHandoffPgSource({ pool: pool!, access: access.repository, enabled: true, protectedEvidence: createControlHandoffEvidenceSource({ ledger: true }) }) }, writer);
     app.addHook('onClose', async () => { await pool?.end(); });
     poolOwnedByApp = true;
     await app.listen({ host: config.host, port: config.port });
