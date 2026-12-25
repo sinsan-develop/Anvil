@@ -20,9 +20,9 @@ export async function openDefinitionQa(auto: string[], approval: string[] = [], 
   if (!process.env.ANVIL_DB_CONFIG) throw Error('ACTUAL_PROTECTED_DB_REQUIRED_NOT_SKIP');
   const pool = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_DB_CONFIG, 'utf8')), 'app'));
   await requireDisposableDb(pool);
-  const origin = 'https://localhost:3830', artifactRoot = await mkdtemp(join(tmpdir(), 'anvil-qa-definition-'));
-  const access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) }), writer = writerRuntime ? { enabled: true as const, connector: new WriterConnectorService(access, writerRuntime) } : undefined, app = buildApp({}, undefined, { repository: access, origin, artifactRoot }, undefined, { enabled: true, origin, source: createControlHandoffPgSource({ pool, access, enabled: true, protectedEvidence: createControlHandoffEvidenceSource({ ledger: true }) }) }, writer, undefined, null, observation);
-  const close = async () => { await app.close(); await pool.end(); await rm(artifactRoot, { recursive: true, force: true }); };
+  const origin = 'https://localhost:3830', artifactRoot = await mkdtemp(join(tmpdir(), 'anvil-qa-definition-')), exportRoot = await mkdtemp(join(tmpdir(), 'anvil-qa-exports-'));
+  const access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) }), writer = writerRuntime ? { enabled: true as const, connector: new WriterConnectorService(access, writerRuntime) } : undefined, app = buildApp({}, undefined, { repository: access, origin, artifactRoot, exportRoot }, undefined, { enabled: true, origin, source: createControlHandoffPgSource({ pool, access, enabled: true, protectedEvidence: createControlHandoffEvidenceSource({ ledger: true }) }) }, writer, undefined, null, observation);
+  const close = async () => { await app.close(); await pool.end(); await rm(artifactRoot, { recursive: true, force: true }); await rm(exportRoot, { recursive: true, force: true }); };
   try {
     const user = randomUUID(), name = 'qa-definition-' + user, password = randomBytes(32).toString('base64url');
     await pool.query("INSERT INTO anvil.users(id,login_name,normalized_login_name,display_name,status) VALUES($1,$2,$2,'연결 정의 QA','ACTIVE')", [user, name]);
@@ -40,6 +40,6 @@ export async function openDefinitionQa(auto: string[], approval: string[] = [], 
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString(), rule = (ruleId: string, operations: string[], disposition: string) => ({ ruleId, subjectRef: { kind: 'HUMAN', userId: user }, operations, targetScopes: [{ kind: 'PROJECT', projectId }], disposition, limitPolicyRef: null, expiresAt });
     const policyRef = (await save('savePermissionPolicy', { rules: [rule('AUTO', auto, 'AUTO'), ...(approval.length ? [rule('APPROVAL', approval, 'REQUIRE_APPROVAL')] : [])], reason: '저장 확인', reviewRefs: [] })).ref;
     const define = () => save('registerConnection', { definition: { label: '도구', toolProduct: 'p', toolVersion: '1', adapterKind: 'cli', connectorId: null, accountRef: null, modelOptions: {}, environmentRef: null, policyRef, capabilityReportRef: null }, reason: '정의' });
-    return { pool, access, app, headers, user, loginName: name, password, own, control, projectId, command, send, save, read, policyRef, define, close };
+    return { pool, access, app, artifactRoot, exportRoot, headers, user, loginName: name, password, own, control, projectId, command, send, save, read, policyRef, define, close };
   } catch (error) { await close(); throw error; }
 }

@@ -24,6 +24,7 @@ import {registerNativePreparationRoutes,type NativePreparationRoutesOptions} fro
 import {registerConnectorSetup} from './modules/connections/connector-setup.ts';
 import {registerAgentMissionRoutes} from './modules/executions/agent-mission-routes.ts';
 import {registerSourceFileRoutes} from './modules/documents/source-file-routes.ts';
+import {registerProjectFullBackupRoutes} from './modules/backups/project-full-backup-routes.ts';
 import {sourceFileObservations} from './modules/documents/source-files.ts';
 import {registerWriterAuthorityRoutes,type WriterAuthorityRoutesOptions} from './modules/executions/project-writer-authority-routes.ts';
 import Fastify, { type FastifyServerOptions } from 'fastify';
@@ -134,6 +135,7 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   if(access&&writerAuthority?.setup)registerConnectorSetup(app,access,writerAuthority.setup);
   if(writerAuthority?.connector&&nativePreparation?.enabled!==true)registerNativePreparationRoutes(app,{enabled:true,preparations:writerAuthority.connector.preparations},access);
   if (access) registerControlTakeoverRoutes(app, access);
+  if (access) registerProjectFullBackupRoutes(app, access);
   if (controlHandoff?.enabled === true) registerControlHandoffRoutes(app, controlHandoff);
   if (webRoot) {
     app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(await readFile(new URL('index.html', webRoot))));

@@ -1,0 +1,19 @@
+-- 전체 백업이 앱 역할에 닫힌 기록(임무, 읽은 파일, 이관 준비 등)도 담게 한다. 새 표와 권한은 만들지 않고 읽는 함수 하나만 더한다.
+-- 로그인 중인 이 프로젝트의 소유자에게만 준다. 연결 인증 정보와 쓰기 권한 기록은 여기서도 주지 않는다.
+-- STABLE이라 부르는 문장과 같은 시점의 기록을 읽는다. 로그인 행은 앱이 같은 transaction에서 이미 잠갔으므로 여기서는 확인만 한다.
+-- 되돌리기: DROP FUNCTION anvil.project_backup_closed_rows(uuid,uuid,uuid,uuid);
+DO $check$BEGIN IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'PROJECT_BACKUP_MIGRATOR_REQUIRED';END IF;END;$check$;
+
+CREATE FUNCTION anvil.project_backup_closed_rows(s uuid,a uuid,c uuid,p uuid) RETURNS TABLE(name text,rows bigint,body text) LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE t text;
+BEGIN
+ PERFORM anvil.writer_access_caller();
+ IF NOT EXISTS(SELECT 1 FROM anvil.auth_sessions x JOIN anvil.users u ON u.id=x.user_id JOIN anvil.clients k ON k.id=x.client_id AND k.user_id=u.id WHERE x.id=s AND u.id=a AND k.id=c AND u.status='ACTIVE' AND u.revoked_at IS NULL AND k.revoked_at IS NULL AND x.revoked_at IS NULL AND x.credential_generation=u.credential_generation AND x.absolute_expires_at>clock_timestamp()) THEN RAISE EXCEPTION 'FN01_ACTIVE_SESSION_REQUIRED' USING ERRCODE='42501';END IF;
+ IF NOT EXISTS(SELECT 1 FROM anvil.project_members m WHERE m.project_id=p AND m.user_id=a AND m.participation='OWNER' AND m.revoked_at IS NULL) THEN RAISE EXCEPTION 'WRITER_ACCESS_DENIED' USING ERRCODE='42501';END IF;
+ FOREACH t IN ARRAY ARRAY['agent_missions','agent_mission_events','agent_mission_decisions','agent_mission_stops','agent_mission_reviews','agent_runs','agent_run_ends','source_file_requests','source_file_observations','source_file_uses',
+  'project_setup_copies','transfer_preparation_records','transfer_preparation_record_versions','transfer_manifests','normal_understanding_read_requests','normal_understanding_range_result_bodies'] LOOP
+  RETURN QUERY EXECUTE format('SELECT %L::text,count(*),COALESCE(string_agg(v,E''\n'' ORDER BY v COLLATE "C"),'''') FROM(SELECT to_jsonb(x)::text v FROM anvil.%I x WHERE x.project_id=$1) q',t,t) USING p;
+ END LOOP;
+END;$$;
+REVOKE ALL ON FUNCTION anvil.project_backup_closed_rows(uuid,uuid,uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION anvil.project_backup_closed_rows(uuid,uuid,uuid,uuid) TO anvil_v3_app;
