@@ -7,3 +7,5 @@
 .mobile-content .project-workspace>section{overflow:visible}
 .mobile-content .project-workspace>section[hidden]{display:none!important}
 @media(min-width:651px){.mobile-navigation{left:200px}}
+.mobile-agent-work{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-2)}
+.mobile-agent-work a{display:flex;align-items:center;min-height:44px;overflow-wrap:anywhere}

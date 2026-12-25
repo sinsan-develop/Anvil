@@ -38,6 +38,9 @@ test('Agent의 도구 승인과 중지도 한 번만 저장되고, 휴대폰은 
     await w.ok(m.work(a, u)); const { ref } = (await m.exchange()).mission!, approvalId = randomUUID();
     await m.exchange({ missionRef: ref, events: [m.event(1, 'DELIVERED'), m.event(2, 'RECEIVED'), m.event(3, 'APPROVAL_REQUESTED', { approvalId, type: 'COMMAND', command: 'npm test', files: [] })] });
     const mobile = await phone(qa), list = await qa.app.inject({ method: 'GET', url: `/api/v1/projects/${qa.projectId}/agent-missions?assignmentId=${a.id}`, headers: mobile.headers }); assert.equal(list.statusCode, 200, list.body); assert.equal(list.json().items[0].events.at(-1).kind, 'APPROVAL_REQUESTED');
+    // 휴대폰은 승인을 기다리는 임무를 찾아 정확한 작업 화면으로 간다. 요청문과 명령 원문은 목록에 없다.
+    const recent = await qa.app.inject({ method: 'GET', url: `/api/v1/projects/${qa.projectId}/agent-missions/recent`, headers: mobile.headers }); assert.equal(recent.statusCode, 200, recent.body);
+    assert.deepEqual(recent.json().items.map((i: any) => [i.mode, i.progress, i.draftRef]), [['WORK', '승인 기다리는 중', assignment.snapshot.draftRef]]); assert.doesNotMatch(recent.body, /npm test|prompt/);
     for (const [operation, payload] of [['decideAgentMissionApproval', { missionRef: ref, approvalId, decision: 'ACCEPT' }], ['stopAgentMission', { missionRef: ref }]] as const) {
       const r = await post(qa, 'agent-missions', mobile.headers, qa.command(operation, payload, { clientId: mobile.clientId })); assert.deepEqual([r.statusCode, r.json().code], [403, 'PROJECT_CONTROL_REQUIRED'], operation);
     }

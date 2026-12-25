@@ -126,6 +126,15 @@ export class AgentMissions{
    return{projectId:pid,run:run&&{...run,steps:run.steps.map(({mission,...s}:any)=>({...s,progress:mission&&missionProgress(mission.kinds,mission.expired,mission.reviewed,mission.stopRequested)}))},ready,observedAt:new Date().toISOString()};
   });
  }
+ /** 임무마다 가장 최근에 시킨 일의 상태만 준다. 요청문과 답은 넣지 않는다. */
+ async recent(token:string,pid:string){
+  if(!uuidV1(pid))throw new AuthFailure('INPUT_INVALID',400);
+  return this.access.authenticated(token,null,async(db,actor)=>{
+   const seen=new Set<string>(),rows=(await this.#rows(db,actor,pid,null)).filter(r=>!seen.has(r.snapshot.assignmentRef.id)&&!!seen.add(r.snapshot.assignmentRef.id));
+   const drafts=new Map((await db.query("SELECT assignment_id,version_json->'draftRef' AS draft,version_json->'definition'->>'goal' AS title FROM anvil.assignment_versions v WHERE project_id=$1 AND assignment_id=ANY($2::uuid[]) AND version=(SELECT max(version) FROM anvil.assignment_versions n WHERE n.project_id=v.project_id AND n.assignment_id=v.assignment_id)",[pid,[...seen]])).rows.map(r=>[r.assignment_id,r]));
+   return{projectId:pid,items:rows.flatMap(r=>{const d=drafts.get(r.snapshot.assignmentRef.id);return d?[{title:d.title,draftRef:d.draft,mode:r.snapshot.mode,progress:missionProgress(r.events.map((e:any)=>e.kind),r.expired,r.review!==null,r.stopRequested),requestedAt:r.snapshot.requestedAt}]:[];}),observedAt:new Date().toISOString()};
+  });
+ }
  async list(token:string,pid:string,assignmentId:string){
   if(!uuidV1(pid)||!uuidV1(assignmentId))throw new AuthFailure('INPUT_INVALID',400);
   return this.access.authenticated(token,null,async(db,actor)=>({projectId:pid,assignmentId,busy:(await this.#rows(db,actor,pid,null)).some(r=>r.snapshot.assignmentRef.id!==assignmentId&&open(r)),items:(await this.#rows(db,actor,pid,assignmentId)).map((row,n,all)=>{

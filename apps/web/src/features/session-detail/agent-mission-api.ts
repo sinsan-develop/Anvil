@@ -40,6 +40,11 @@ const validReady=(v:any)=>exact(v,['assignmentRef','draftRef','understandingRef'
 export async function readRuns(client:ApiClient,projectId:string):Promise<{run:RunView|null;ready:ReadyStep[]}>{
  const v=await client.get<any>(`/api/v1/projects/${projectId}/agent-runs`);if(!exact(v,['projectId','run','ready','observedAt'])||v.projectId!==projectId||v.run!==null&&!validRun(v.run)||!Array.isArray(v.ready)||!v.ready.every(validReady))throw new ApiError('RESPONSE_INVALID');return{run:v.run,ready:v.ready};
 }
+/** 임무마다 가장 최근에 시킨 일 하나. 요청문과 답은 오지 않는다. */
+export interface RecentMission{title:string;draftRef:PlanRef;mode:'READ'|'WORK';progress:string;requestedAt:string}
+export async function readRecentMissions(client:ApiClient,projectId:string):Promise<RecentMission[]>{
+ const v=await client.get<any>(`/api/v1/projects/${projectId}/agent-missions/recent`);if(!exact(v,['projectId','items','observedAt'])||v.projectId!==projectId||!Array.isArray(v.items)||!v.items.every((m:any)=>exact(m,['title','draftRef','mode','progress','requestedAt'])&&typeof m.title==='string'&&reference(m.draftRef)&&['READ','WORK'].includes(m.mode)&&typeof m.progress==='string'&&time(m.requestedAt)))throw new ApiError('RESPONSE_INVALID');return v.items;
+}
 /** 아직 이어지는 중인지와 멈춘 이유. PC의 답이 끊기면 서버에 끝난 기록이 없으므로 마지막 임무의 상태로 안다. */
 export function runState(v:RunView):{active:boolean;message:string|null}{
  if(v.end)return{active:false,message:v.end.reason==='DONE'?'모두 끝났습니다. 임무마다 결과를 보고 합격을 정해 주세요.':v.end.reason==='APPROVAL'?'승인 지점이라 멈췄습니다. 앞 임무를 합격으로 정한 뒤 다음 임무를 시작해 주세요.':v.end.reason==='STOPPED'?'중지해서 멈췄습니다.':missionMessage(v.end.reason)};

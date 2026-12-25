@@ -37,6 +37,7 @@ export function registerAgentMissionRoutes(app:FastifyInstance,access:AccessRout
   scope.removeContentTypeParser('application/json');scope.addContentTypeParser('application/json',{parseAs:'string'},(_r,raw,done)=>{try{done(null,parseWireJson(String(raw)));}catch{done(new AuthFailure('INPUT_INVALID',400),undefined);}});
   scope.post<{Params:{projectId:string};Body:any}>('/api/v1/projects/:projectId/agent-missions',{bodyLimit:65536},request=>explained(async()=>{const {token,csrf,command}=readCommand(request,access);return missions.command(token,csrf,command);}));
   scope.get<{Params:{projectId:string};Querystring:Record<string,unknown>}>('/api/v1/projects/:projectId/agent-missions',request=>explained(async()=>missions.list(login(request,access,false),request.params.projectId,String(request.query.assignmentId))));
+  scope.get<{Params:{projectId:string}}>('/api/v1/projects/:projectId/agent-missions/recent',request=>explained(async()=>missions.recent(login(request,access,false),request.params.projectId)));
   scope.get<{Params:{projectId:string}}>('/api/v1/projects/:projectId/agent-runs',request=>explained(async()=>missions.runs(login(request,access,false),request.params.projectId)));
   scope.post('/api/v1/connector/missions',{bodyLimit:1_048_576},request=>explained(async()=>{if(request.headers.host!==new URL(access.origin).host||request.headers.cookie!==undefined||request.headers.authorization!==undefined||request.headers.origin!==undefined)throw new AuthFailure('ORIGIN_INVALID',403);return missions.exchange(request.body);}));
  });

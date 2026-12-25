@@ -54,6 +54,7 @@ import { ApiClient, ApiError } from './api/client.ts';
 import { AppShell } from './shell/AppShell.tsx';
 import { StatusView } from './shell/StatusView.tsx';
 import { parseRoute, routeHref,sessionDetailHref } from './shell/routes.ts';
+import {MobileAgentWork} from './features/mobile/MobileAgentWork.tsx';
 import {MobileNavigation,type MobilePane} from './features/mobile/MobileNavigation.tsx';
 import { AuthForm } from './shell/AuthForm.tsx';
 import { AccountSecurity } from './shell/AccountSecurity.tsx';
@@ -526,6 +527,7 @@ export function App() {
     onAuthenticationLost={()=>{setSession(null);setError(new ApiError('AUTH_REQUIRED',401));}}/>:null;
   return <AppShell route={route} projectAccess={session&&!loading&&!error&&!endingSession?{client,session,onAuthenticationLost:()=>{setSession(null);setError(new ApiError('AUTH_REQUIRED',401));}}:undefined} displayName={session?.user.displayName} onLogout={session ? () => { void logout(); } : undefined} endingSession={endingSession}>
     {session&&route.screen==='mobile'&&route.projectId?<MobileNavigation route={route} pane={mobilePane} onPaneChange={selectMobilePane}/>:null}
+    {session&&route.screen==='mobile'&&route.projectId&&(!route.mobileScreen&&['chat','steps'].includes(mobilePane)||mobileApprovalList)?<MobileAgentWork key={'agent:'+candidateKey} client={client} projectId={route.projectId} onAuthenticationLost={()=>{setSession(null);setError(new ApiError('AUTH_REQUIRED',401));}}/>:null}
     <StatusView loading={loading} error={error} onRetry={() => setRetry(v => v + 1)}>
     {mobileApprovalList&&notificationPanel?<details className="status-card"><summary>보관 승인 알림</summary>{notificationPanel}</details>:null}
 {session&&controlActive&&route.projectId?<ControlAccessPage isCurrent={controlCurrent} key={candidateKey+':'+route.screen+':'+controlPageGeneration.current} client={client} projectId={route.projectId} session={session} buffer={controlBuffers[controlKey]??null} onChange={changeControl} scope={controlScope.current} onSession={value=>{setSession(readSession(value));sessionChannel.current?.announce();}} onAuthenticationLost={()=>{if(!controlCurrent())return;setSession(null);setError(new ApiError('AUTH_REQUIRED',401));}}/>:session&&route.screen==='transfers'&&route.projectId?<TransferPreparationPage selectedTarget={selectedTransferTarget} session={session} preparation={{buffers:preparationRecords.current,onChange:changePreparation}} manifestStorage={{buffers:transferManifests.current,onChange:changeTransferManifest}} manifestRouteGeneration={manifestRouteGeneration} key={candidateKey+':'+JSON.stringify(route.assignmentRef??null)+':'+session.csrfToken} client={client} projectId={route.projectId} assignmentRef={route.assignmentRef} onAuthenticationLost={()=>{setSession(null);setError(new ApiError('AUTH_REQUIRED',401));}}/>:<>
