@@ -12,7 +12,7 @@ export const writerRuntimeHash=(v:unknown)=>contentHash(canonicalJson(readWriter
 
 /** PC가 직접 센 사실. 판정은 서버가 한다. trackedProcesses는 실행 도우미가 띄운 뒤 지금 살아 있는 프로세스 수다. */
 export interface WriterFactsV1{schemaVersion:1;runtime:WriterRuntimeV1;trackedProcesses:number;writeGate:'OPEN'|'CLOSED'}
-export type WriterAssertion='BOUNDARY_CLOSED'|'PROCESS_CURRENT'|'PROCESS_TERMINATED'|'SOURCE_WRITE_CLOSED';
+export type WriterAssertion='BOUNDARY_CLOSED'|'PROCESS_CURRENT'|'PROCESS_TERMINATED'|'SOURCE_WRITE_CLOSED'|'SOURCE_WRITE_HELD';
 export function readWriterFactsV1(v:unknown):WriterFactsV1{
  if(!recordV1(v,['schemaVersion','runtime','trackedProcesses','writeGate'])||v.schemaVersion!==1||!Number.isSafeInteger(v.trackedProcesses)||v.trackedProcesses<0||v.trackedProcesses>1000||!['OPEN','CLOSED'].includes(v.writeGate))return writerFail('WRITER_FACTS_INVALID');
  readWriterRuntimeV1(v.runtime);return cloneV1(v) as unknown as WriterFactsV1;
@@ -22,6 +22,8 @@ export const writerFactsHash=(v:unknown)=>contentHash(canonicalJson(readWriterFa
 export function writerAssertionOf(purpose:WriterPurpose,stage:'ACTIVATE'|'EXTEND'|'RECLAIM'|null,value:unknown):WriterAssertion|null{
  const f=readWriterFactsV1(value),stopped=f.trackedProcesses===0&&f.writeGate==='CLOSED';
  if(purpose==='WRITER_BOUNDARY'||purpose==='SOURCE_WRITE_BOUNDARY')return stage===null&&stopped?'BOUNDARY_CLOSED':null;
+ // 연장은 이미 이 실행자가 쓰고 있을 때도 받는다. 시작과 회수는 쓰기 문이 닫혀 있어야 한다.
+ if(purpose==='SOURCE_WRITE_FENCE'&&stage==='EXTEND'&&f.writeGate==='OPEN')return f.trackedProcesses>0?'SOURCE_WRITE_HELD':null;
  if(purpose==='SOURCE_WRITE_FENCE')return f.writeGate==='CLOSED'&&(stage!=='RECLAIM'||f.trackedProcesses===0)?'SOURCE_WRITE_CLOSED':null;
  if(stage==='RECLAIM')return stopped?'PROCESS_TERMINATED':null;
  return stage!==null&&f.trackedProcesses>0?'PROCESS_CURRENT':null;

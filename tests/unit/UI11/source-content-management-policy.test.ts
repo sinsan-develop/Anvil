@@ -19,8 +19,8 @@ const additions=[['defineSourceContentPolicy','소스 내용 정책 관리 저�
 const laterPreparationAdditions=[['08c299657',['readNormalUnderstandingResponse','createTransferManifest','readTransferManifest']]] as const;
 // 2026-12-24 승인: 화면만으로 쓰기 권한 전 과정을 진행할 수 있게 더한 목적.
 const writerAdditions=[['establishProjectWriterBoundary','쓰기 경계 확인 요청'],['revokeProjectWriterAuthority','쓰기 권한 회수 요청'],['readProjectWriterAuthority','쓰기 권한 상태 조회']] as const;
-// C3 읽기 전용 임무(2026-12-25)가 더한 목적 두 개.
-const missionAdditions=[['requestAgentMission','읽기 전용 임무 요청'],['reviewAgentMission','임무 답변 확인']] as const;
+// C3 읽기 전용 임무와 C4 중지·승인·파일 작업(2026-12-25)이 더한 목적.
+const missionAdditions=[['requestAgentMission','읽기 전용 임무 요청'],['reviewAgentMission','임무 답변 확인'],['requestAgentWork','파일 작업 요청'],['stopAgentMission','임무 중지'],['decideAgentMissionApproval','명령·파일 변경 승인']] as const;
 const ops=additions.map(([op])=>op),hash=(v:unknown)=>contentHash(canonicalJson(v));
 const preserved={ruleId:'KEEP',subjectRef:{kind:'HUMAN',userId:uid},operations:['registerConnection'],targetScopes:[{kind:'PROJECT',projectId:pid}],disposition:'DENY',limitPolicyRef:null,expiresAt:expiry};
 function policy(rules:Record<string,any>[]){const body={rules,reason:'기존 정책 보존',reviewRefs:[]};return {...body,ref:{id,version:1,contentHash:hash(body)},createdAt:'2026-11-20T00:00:00.000Z'};}

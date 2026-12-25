@@ -6,7 +6,7 @@ import type {TrialHost,TrialHostFinal} from './codex-trial-host.ts';
 /** C1 확인용 대화 처리. 승인 응답은 여기서만 만든다. 제품의 승인 연결은 C4에서 따로 만든다. */
 export type ApprovalAnswer='accept'|'decline';
 export type ApprovalRule={command:string;answer:ApprovalAnswer}|{file:string;answer:ApprovalAnswer};
-export interface ApprovalDecision{answer:ApprovalAnswer;reason:'RULE'|'READ_ONLY'|'ALREADY_USED'|'NOT_EXPECTED'}
+export interface ApprovalDecision{answer:ApprovalAnswer;reason:'RULE'|'READ_ONLY'|'HUMAN'|'ALREADY_USED'|'NOT_EXPECTED'}
 const shell=/^(?:"[A-Za-z]:\\[^"]*\\(?:powershell|pwsh|cmd)\.exe"|[A-Za-z]:\\[^\s"]*\\(?:powershell|pwsh|cmd)\.exe)(?: -NoProfile)? (?:-Command|-c|\/c) (?:'([^']*)'|"([^"]*)"|([^'"]*))$/i;
 // 한글 Windows에서는 pwsh 출력이 깨져 Codex가 UTF-8 출력으로 바꿔 다시 읽는다(2026-12-23 확인).
 const readOnly=/^(?:\[Console\]::OutputEncoding = \[System\.Text\.Encoding\]::UTF8(?:\r?\n|; ))?(?:(?:Get-Content|gc|type|cat)(?: -Raw| -Encoding utf8)*(?: -(?:Literal)?Path)? ('?)(?:\.\\{1,2})?(?:notes\.md|value\.txt)\1(?: -Raw| -Encoding utf8)*|(?:Get-ChildItem|ls|dir))$/i;
@@ -31,10 +31,12 @@ export class ApprovalGate{
  }
 }
 
+/** 사람에게 물어야 하면 나중에 답할 수 있다. */
+export interface TurnGate{decide(method:string,params:any,changes:readonly any[]):ApprovalDecision|Promise<ApprovalDecision>}
 export interface TrialRecord{n:number;at:string;direction:'IN'|'OUT'|'ERR'|'NOTE';line:string;codec?:string}
-export interface TurnOptions{threadId:string;text:string;gate:Pick<ApprovalGate,'decide'>;timeoutMs:number;sandboxPolicy?:unknown;/** 제품 지시가 쓰는 이름 붙은 권한. sandboxPolicy를 함께 넘기면 이 권한이 풀리므로 둘 중 하나만 보낸다 */permissions?:string;/** 답의 형식(JSON Schema) */outputSchema?:unknown;/** Codex가 지시를 받았을 때 */onStarted?:(turnId:string)=>void;/** 명령 같은 항목이 시작될 때 */onItem?:(item:any)=>void;/** 끝나면 중지를 보낸다 */interruptWhen?:()=>Promise<void>}
+export interface TurnOptions{threadId:string;text:string;gate:TurnGate;timeoutMs:number;sandboxPolicy?:unknown;/** 제품 지시가 쓰는 이름 붙은 권한. sandboxPolicy를 함께 넘기면 이 권한이 풀리므로 둘 중 하나만 보낸다 */permissions?:string;/** 답의 형식(JSON Schema) */outputSchema?:unknown;/** Codex가 지시를 받았을 때 */onStarted?:(turnId:string)=>void;/** 명령 같은 항목이 시작될 때 */onItem?:(item:any)=>void;/** 끝나면 중지를 보낸다 */interruptWhen?:()=>Promise<void>}
 export interface TurnResult{turnId:string;status:string;errorCode:string|null;approvals:{method:string;itemId:string|null;command:string|null;answer:ApprovalAnswer;reason:string}[];items:any[];unfinished:string[];message:string;interruptedAt:number|null}
-interface Active{started:Map<string,any>;completed:Map<string,any>;approvals:TurnResult['approvals'];gate:Pick<ApprovalGate,'decide'>;onItem?:(item:any)=>void;done:PromiseWithResolvers<any>}
+interface Active{started:Map<string,any>;completed:Map<string,any>;approvals:TurnResult['approvals'];gate:TurnGate;onItem?:(item:any)=>void;done:PromiseWithResolvers<any>}
 
 export class TrialSession{
  readonly #host:TrialHost;readonly #record:(value:TrialRecord)=>void;readonly #token:string|undefined;
@@ -66,8 +68,10 @@ export class TrialSession{
   const a=this.#active,p=m.params??{};
   if(m.id!==undefined){
    if(!/^item\/(commandExecution|fileChange)\/requestApproval$/.test(m.method)){this.#send({id:m.id,error:{code:-32601,message:'not supported'}});return;}
-   const decision=a?a.gate.decide(m.method,p,a.started.get(p.itemId)?.changes??[]):{answer:'decline' as const,reason:'NOT_EXPECTED'};
-   a?.approvals.push({method:m.method,itemId:p.itemId??null,command:p.command??null,...decision});this.#send({id:m.id,result:{decision:decision.answer}});return;
+   const decision:ApprovalDecision|Promise<ApprovalDecision>=a?a.gate.decide(m.method,p,a.started.get(p.itemId)?.changes??[]):{answer:'decline',reason:'NOT_EXPECTED'};
+   const answer=(d:ApprovalDecision)=>{a?.approvals.push({method:m.method,itemId:p.itemId??null,command:p.command??null,...d});this.#send({id:m.id,result:{decision:d.answer}});};
+   // 기다리는 사이에 지시가 끝났거나 연결이 닫혔으면 답하지 않는다.
+   if(decision instanceof Promise)void decision.catch(():ApprovalDecision=>({answer:'decline',reason:'NOT_EXPECTED'})).then(d=>{if(this.#active===a)answer(d);}).catch(()=>{});else answer(decision);return;
   }
   if(!a)return;
   if(m.method==='item/started'){a.started.set(p.item?.id,p.item);a.onItem?.(p.item);}

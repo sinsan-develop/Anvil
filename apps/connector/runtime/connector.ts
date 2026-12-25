@@ -115,14 +115,15 @@ async function watch(home:ConnectorHome,codex:FindCodex,folder:string|undefined,
    if(waited)say('Codex를 찾았습니다. 브라우저에 "연결" 단추가 켜져 있으면 다시 눌러 주세요.');
    agentProcess=new CodexAgentProcess({...runOptions(home),executable:v.path,executableHash:v.runtime.executableSha256,cwd,codexRoot:home.codexRoot,token:()=>savedAccessToken({store:home.tokens,fetch:fetcher,now:Date.now})});
    const token=()=>savedAccessToken({store:home.tokens,fetch:fetcher,now:Date.now}),reader=new CodexAgentProcess({...missionOptions(home),executable:v.path,executableHash:v.runtime.executableSha256,cwd,codexRoot:home.missionCodexRoot,token,readOnly:true});
-   mission=new MissionAgent({identity:config.connection!.identity,directory:home.missionDirectory,server,notify:say,runner:new CodexMissionRunner({process:reader,cwd,ready:async()=>{if(!await home.tokens.load())await signIn(home,v);}})});
-   return new WriterAgent({identity:config.connection!.identity,runtime:v.runtime,process:agentProcess,server,notify:once});
+   mission=new MissionAgent({identity:config.connection!.identity,directory:home.missionDirectory,server,notify:say,runner:new CodexMissionRunner({process:reader,cwd,ready:async()=>{if(!await home.tokens.load())await signIn(home,v);}}),writer:new CodexMissionRunner({process:agentProcess,cwd})});
+   return new WriterAgent({identity:config.connection!.identity,runtime:v.runtime,process:agentProcess,server,writing:()=>(mission as MissionAgent|null)?.writing??false,notify:once});
   };
   const stop=new AbortController();for(const signal of ['SIGINT','SIGHUP'] as const)process.once(signal,()=>{stop.abort();});say('요청을 기다립니다. 끝내려면 Ctrl+C를 누르세요.');
   while(!stop.signal.aborted){
    try{agent??=await prepared();if(agent){const v=await agent.step();once(`쓰기 권한 ${v.phase??'기록 없음'}, 프로세스 ${v.processes??'확인 안 됨'}`);await (mission as MissionAgent|null)?.step();}}
    catch(error){const code=(error as Error).message;once(endings[code]??waitings[code]??'확인하지 못했습니다: '+code);if(fatal.has(code)){revoked=code==='WRITER_REGISTRATION_REVOKED';if(!revoked)process.exitCode=1;break;}}
-   await sleep(5000,undefined,{signal:stop.signal}).catch(()=>{});
+   // 임무를 하는 동안은 중지와 승인을 빨리 받는다.
+   await sleep((mission as MissionAgent|null)?.running?2000:5000,undefined,{signal:stop.signal}).catch(()=>{});
   }
   if((mission as MissionAgent|null)?.running)say('하던 임무를 멈춥니다. 최대 60초 걸립니다.');await (mission as MissionAgent|null)?.stop();
   if(await count()!==0){say('실행자를 멈춥니다. 최대 60초 걸립니다.');await ((agentProcess as CodexAgentProcess|null)?.stop()??stopCodex({session:null,threads:new Map(),end:()=>{},count,sleep:wait,now:Date.now}));}

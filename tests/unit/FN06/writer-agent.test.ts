@@ -10,12 +10,12 @@ const runtime:WriterRuntimeV1={agent:'CODEX',version:'0.172.0',executableSha256:
 const identity={installationId:randomUUID(),projectId:randomUUID(),registrationRef:ref(),connectorId:randomUUID(),fingerprint:hash()};
 type Stage='ACTIVATE'|'EXTEND'|'RECLAIM'|null;
 /** 서버 한 대와 프로세스 묶음 하나를 흉내 낸다. */
-function world(o:{count?:number|null;stopLeaves?:number;sendError?:string;serverRuntime?:WriterRuntimeV1;readError?:string}={}){
+function world(o:{count?:number|null;stopLeaves?:number;writing?:boolean;startMs?:number;onSent?:()=>void;sendError?:string;serverRuntime?:WriterRuntimeV1;readError?:string}={}){
  const calls:string[]=[],sent:any[]=[],messages:string[]=[];let count:number|null=o.count??0,phase:string|null=null,requests:any[]=[],slow:Promise<void>|undefined,left=600_000,shift=0;if(o.count===null)count=null;
- const process:AgentProcess={count:async()=>count,start:async()=>{calls.push('start');count=2;},stop:async()=>{calls.push('stop');if(count!==null)count=o.stopLeaves??0;}};
+ const process:AgentProcess={count:async()=>count,start:async()=>{calls.push('start');if(o.startMs)await new Promise(done=>setTimeout(done,o.startMs));count=2;},stop:async()=>{calls.push('stop');if(count!==null)count=o.stopLeaves??0;}};
  const ask=(stage:Stage)=>{const lease=stage===null?null:randomUUID();requests=(stage===null?['WRITER_BOUNDARY','SOURCE_WRITE_BOUNDARY']:['WRITER_AUTHORITY','SOURCE_WRITE_FENCE']).map(purpose=>({ref:ref(),snapshot:{projectId:identity.projectId,authorityEpoch:1,leaseId:lease,executionId:lease&&randomUUID(),executionGeneration:lease&&1,registrationRef:identity.registrationRef,nonceDigest:hash(),scopeHash:hash(),expiresAt:new Date(Date.now()+120_000).toISOString(),payload:{purpose,expectedHeadRef:stage===null?null:ref(),...(stage?{stage}:{})}}}));};
- const agent=new WriterAgent({identity,runtime,process,notify:m=>messages.push(m),now:()=>Date.now()+shift,
-  server:{requests:async()=>{await slow;if(o.readError)throw Error(o.readError);const at=Date.now()-3_600_000;return {installationId:identity.installationId,projectId:identity.projectId,runtime:o.serverRuntime??runtime,head:phase&&{snapshot:{phase,expiresAt:new Date(at+left).toISOString()}} as any,requests,observedAt:new Date(at).toISOString()};},observe:async(report,facts)=>{if(o.sendError)throw Error(o.sendError);sent.push({report:readWriterReport(report),facts});requests=requests.filter(r=>r.ref.id!==report.requestRef.id);}}});
+ const agent=new WriterAgent({identity,runtime,process,writing:()=>!!o.writing,notify:m=>messages.push(m),now:()=>Date.now()+shift,
+  server:{requests:async()=>{await slow;if(o.readError)throw Error(o.readError);const at=Date.now()-3_600_000;return {installationId:identity.installationId,projectId:identity.projectId,runtime:o.serverRuntime??runtime,head:phase&&{snapshot:{phase,expiresAt:new Date(at+left).toISOString()}} as any,requests,observedAt:new Date(at).toISOString()};},observe:async(report,facts)=>{if(o.sendError)throw Error(o.sendError);sent.push({report:readWriterReport(report),facts});o.onSent?.();requests=requests.filter(r=>r.ref.id!==report.requestRef.id);}}});
  return {agent,o,slow:(p:Promise<void>)=>{slow=p;},left:(ms:number)=>{left=ms;},pass:(ms:number)=>{shift+=ms;},calls,sent,messages,ask,phase:(v:string|null)=>{phase=v;},set:(v:number|null)=>{count=v;}};
 }
 test('경계 확인은 프로세스가 0개일 때만 두 관측을 보낸다',async()=>{
@@ -27,6 +27,10 @@ test('활성 요청이 오면 한 번만 띄우고 살아 있음을 보고한다
  const w=world();w.phase('RESERVED');w.ask('ACTIVATE');await w.agent.step();assert.deepEqual(w.calls,['start']);assert.equal(w.sent.length,2);assert.equal(w.sent[0].facts.trackedProcesses,2);assert.equal(w.sent[0].report.phase,'LEASE_CURRENT');
  w.phase('ACTIVE');w.ask('EXTEND');await w.agent.step();assert.deepEqual(w.calls,['start']);assert.equal(w.sent.length,4);
  w.set(0);w.ask('EXTEND');await w.agent.step();assert.deepEqual(w.calls,['start']);assert.ok(!w.sent.slice(4).some(v=>v.report.purpose==='WRITER_AUTHORITY'));assert.match(w.messages.at(-1)!,/끝나 있어/);
+});
+test('파일 작업 중에는 쓰기 문이 열렸다고 알리며 연장하고, 회수할 때는 끝난 뒤에만 닫혔다고 알린다',async()=>{
+ const w=world({count:2,writing:true});w.phase('ACTIVE');w.ask('EXTEND');await w.agent.step();assert.deepEqual(w.sent.map(v=>v.facts.writeGate),['OPEN','OPEN']);
+ w.phase('RECLAIM_PENDING');w.ask('RECLAIM');await w.agent.step();assert.deepEqual(w.calls,['stop']);assert.deepEqual(w.sent.slice(2).map(v=>[v.facts.trackedProcesses,v.facts.writeGate]),[[0,'CLOSED'],[0,'CLOSED']]);
 });
 test('회수는 중지한 뒤 0이 확인될 때만 보고하고, 남으면 확인 안 됨으로 둔다',async()=>{
  const w=world({count:3});w.phase('RECLAIM_PENDING');w.ask('RECLAIM');await w.agent.step();assert.deepEqual(w.calls,['stop']);assert.equal(w.sent.length,2);assert.equal(w.sent[0].facts.trackedProcesses,0);
@@ -65,6 +69,15 @@ test('쓰기 기한이 지나면 서버에 닿지 않아도 실행자를 한 번
 test('서버의 답을 기다리는 동안 기한이 지나도 바로 멈춘다',async()=>{
  const w=world({count:1});w.phase('ACTIVE');w.left(300);await w.agent.step();
  let release!:()=>void;const slow=new Promise<void>(r=>{release=r;});w.slow(slow);const step=w.agent.step();await new Promise(r=>setTimeout(r,600));assert.deepEqual(w.calls,['stop']);w.left(-1);release();await step;assert.deepEqual(w.calls,['stop']);
+});
+test('활성 보고가 받아들여지면 바로 새 기한을 읽어, 다음 조회가 늦어도 예약 기한으로 멈추지 않는다',async()=>{
+ const w=world();w.phase('RESERVED');w.left(300);w.ask('ACTIVATE');w.o.onSent=()=>{w.phase('ACTIVE');w.left(600_000);};assert.equal((await w.agent.step()).phase,'ACTIVE');
+ w.slow(new Promise(done=>setTimeout(done,500)));await w.agent.step();assert.deepEqual(w.calls,['start']);
+});
+test('서버 시계가 PC보다 느리게 가도 실행자를 켠 뒤의 보고가 서버의 지금보다 늦지 않다',async()=>{
+ const w=world({startMs:400});w.phase('RESERVED');w.ask('ACTIVATE');const from=Date.now();await w.agent.step();const passed=Date.now()-from;assert.ok(passed>=390);
+ // 이 서버의 시계는 PC보다 10% 느리게 간다.
+ for(const {report} of w.sent)assert.ok(Date.parse(report.observedAt)<=from-3_600_000+passed*0.9,'서버에서는 아직 오지 않은 시각');assert.equal(w.sent.length,2);
 });
 test('PC 시계가 서버와 달라도 관측 시각은 서버 시각을 넘지 않고 요청보다 이르지 않다',async()=>{
  // world의 서버 시계는 PC보다 한 시간 느리다.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
-import {missionExchangeBytes,missionProgress,missionRef,readMissionBody,readMissionExchange,readMissionReply,understandingOf,type MissionEvent} from '../../../contracts/runtime/agent-mission-v1.ts';
+import {missionExchangeBytes,missionProgress,missionRef,readMissionBody,readMissionExchange,readMissionReply,readMissionSnapshot,understandingOf,type MissionEvent} from '../../../contracts/runtime/agent-mission-v1.ts';
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,ref=(n:number)=>({id:id(n),version:1,contentHash:String(n).repeat(64).slice(0,64)}),at='2026-12-25T00:00:00.000Z';
 const event=(sequence:number,kind:MissionEvent['kind'],payload:object={}):any=>({sequence,eventId:id(100+sequence),kind,at,payload});
@@ -31,8 +31,27 @@ test('답이 정한 여섯 칸이 아니면 꾸며 내지 않고 null이다',()=
 });
 test('PC는 서버가 준 임무의 해시와 프로젝트가 맞을 때만 받는다',()=>{
  const snapshot={schemaVersion:1,purpose:'AGENT_MISSION',missionId:id(5),projectId:id(2),mode:'READ',assignmentRef:ref(6),contextBundleRef:null,previousRef:null,registrationRef:ref(3),prompt:'임무를 설명해 주세요.',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z'} as const;
- const runtime={agent:'CODEX',version:'0.172.0',executableSha256:'a'.repeat(64),helperSourceSha256:'b'.repeat(64),isolation:'WINDOWS_MXC'},reply={schemaVersion:1,installationId:id(1),projectId:id(2),runtime,mission:{ref:missionRef(snapshot),snapshot,lastSequence:0},observedAt:at};
+ const runtime={agent:'CODEX',version:'0.172.0',executableSha256:'a'.repeat(64),helperSourceSha256:'b'.repeat(64),isolation:'WINDOWS_MXC'},reply={schemaVersion:1,installationId:id(1),projectId:id(2),runtime,mission:{ref:missionRef(snapshot),snapshot,lastSequence:0,stopRequested:false,decisions:[]},observedAt:at};
  assert.equal(missionRef(snapshot).contentHash,contentHash(canonicalJson(snapshot)));assert.deepEqual(readMissionReply(reply),reply);assert.equal(readMissionReply({...reply,mission:null}).mission,null);
  for(const mission of [{...reply.mission,snapshot:{...snapshot,prompt:'바뀜'}},{...reply.mission,lastSequence:-1}])assert.throws(()=>readMissionReply({...reply,mission}),/MISSION_INPUT_INVALID/);
  assert.throws(()=>readMissionReply({...reply,projectId:id(9)}),/MISSION_INPUT_INVALID/);
+});
+const approval=(more={})=>({approvalId:id(50),type:'COMMAND',command:'npm test',files:[],...more}),change=(more={})=>({path:'src/a.ts',change:'UPDATE',diff:'-a\n+b',...more});
+test('승인 요청은 사람이 볼 내용을 다 담고, 담지 못하면 만들지 않는다',()=>{
+ const ok=[event(1,'APPROVAL_REQUESTED',approval()),event(2,'APPROVAL_REQUESTED',approval({type:'FILE_CHANGE',command:null,files:[change()]})),event(3,'APPROVAL_APPLIED',{approvalId:id(50),decision:'ACCEPT'}),event(4,'STOPPED',{processes:0}),event(5,'STOPPED',{processes:null})];
+ assert.deepEqual(readMissionBody({missionRef:ref(4),events:ok}).events,ok);
+ for(const bad of [approval({command:null}),approval({command:' '}),approval({files:[change()]}),approval({type:'FILE_CHANGE'}),approval({type:'FILE_CHANGE',command:null}),approval({type:'FILE_CHANGE',command:null,files:[change({change:'MOVE'})]}),approval({command:'x'.repeat(100_001)}),approval({approvalId:'x'})])assert.throws(()=>readMissionBody({missionRef:ref(4),events:[event(1,'APPROVAL_REQUESTED',bad)]}),/MISSION_INPUT_INVALID/);
+ for(const [kind,payload] of [['APPROVAL_APPLIED',{approvalId:id(50),decision:'MAYBE'}],['STOPPED',{processes:-1}],['STOPPED',{}]] as const)assert.throws(()=>readMissionBody({missionRef:ref(4),events:[event(1,kind,payload)]}),/MISSION_INPUT_INVALID/);
+});
+test('승인 대기와 중지는 받은 기록과 저장된 요청으로만 보여 준다',()=>{
+ const run:MissionEvent['kind'][]=['DELIVERED','RECEIVED'];
+ assert.equal(missionProgress([...run,'APPROVAL_REQUESTED','PROGRESS'],false,false),'승인 기다리는 중');assert.equal(missionProgress([...run,'APPROVAL_REQUESTED','APPROVAL_APPLIED'],false,false),'실행 중');
+ assert.equal(missionProgress([...run,'APPROVAL_REQUESTED'],false,false,true),'중지하는 중');assert.equal(missionProgress([],false,false,true),'중지하는 중');assert.equal(missionProgress([...run,'STOPPED'],true,false,true),'중지됨');assert.equal(missionProgress([...run,'ANSWERED'],false,false,true),'결과 제출됨');
+});
+test('파일 작업 임무는 이해 확인, 쓰기 권한, 바꿀 파일을 함께 적어야 한다',()=>{
+ const base={schemaVersion:1,purpose:'AGENT_MISSION',missionId:id(5),projectId:id(2),assignmentRef:ref(6),contextBundleRef:null,previousRef:null,registrationRef:ref(3),prompt:'작업',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z'},work={...base,mode:'WORK',understandingRef:ref(7),leaseId:id(8),targets:['src/a.ts','docs/나.md']} as any;
+ assert.deepEqual(readMissionSnapshot(work),work);
+ for(const bad of [{...base,mode:'WORK'},{...work,targets:[]},{...work,targets:['../a']},{...work,targets:['a.ts','A.ts']},{...work,leaseId:null},{...base,mode:'READ',leaseId:id(8)}])assert.throws(()=>readMissionSnapshot(bad),/MISSION_INPUT_INVALID/);
+ const runtime={agent:'CODEX',version:'0.172.0',executableSha256:'a'.repeat(64),helperSourceSha256:'b'.repeat(64),isolation:'WINDOWS_MXC'},mission={ref:missionRef(work),snapshot:work,lastSequence:3,stopRequested:true,decisions:[{approvalId:id(50),decision:'ACCEPT'}]},reply={schemaVersion:1,installationId:id(1),projectId:id(2),runtime,mission,observedAt:at};
+ assert.deepEqual(readMissionReply(reply),reply);for(const bad of [{...mission,stopRequested:1},{...mission,decisions:[{approvalId:id(50),decision:'X'}]}])assert.throws(()=>readMissionReply({...reply,mission:bad}),/MISSION_INPUT_INVALID/);
 });

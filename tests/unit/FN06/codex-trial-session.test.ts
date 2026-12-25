@@ -70,6 +70,15 @@ test('지시 한 번의 승인·항목·완료를 원문 순서대로 남기고,
  assert.equal((await f.session.close()).ok,true);assert.ok(f.wasEnded());
  assert.deepEqual(f.records.map(v=>v.n),f.records.map((_,n)=>n+1));assert.ok(f.records.some(v=>v.direction==='IN'&&v.line.includes('turn/completed')));assert.ok(f.records.some(v=>v.direction==='OUT'&&v.line.includes('turn/start')));
 });
+test('사람의 결정을 기다리는 동안 다른 메시지를 처리하고, 지시가 끝난 뒤의 결정은 보내지 않는다',async()=>{
+ for(const late of [false,true]){
+  const wait=Promise.withResolvers<any>(),seen:string[]=[];let push!:(v:any)=>void;
+  const f=fake((m,send)=>{push=send;if(m.method==='turn/start'){send({id:m.id,result:{turn:turn('inProgress')}});send({id:90,method:command,params:ask()});send({method:'item/started',params:{item:{id:'x',type:'commandExecution'}}});}else if(m.id===90)send({method:'turn/completed',params:{threadId:'t',turn:turn('completed')}});});
+  const running=f.session.turn({threadId:'t',text:'x',timeoutMs:1000,onItem:i=>seen.push(i.id),gate:{decide:()=>wait.promise}});await new Promise(r=>setTimeout(r,20));assert.deepEqual(seen,['x']);assert.ok(!f.sent.some(m=>m.id===90));
+  if(late)push({method:'turn/completed',params:{threadId:'t',turn:turn('interrupted')}});else wait.resolve({answer:'accept',reason:'HUMAN'});
+  const v=await running;wait.resolve({answer:'accept',reason:'HUMAN'});await new Promise(r=>setTimeout(r,5));assert.deepEqual(f.sent.filter(m=>m.id===90).map(m=>m.result),late?[]:[{decision:'accept'}]);assert.equal(v.approvals.length,late?0:1);
+ }
+});
 test('모르는 서버 요청에는 오류로 답하고 허용하지 않는다',async()=>{
  const f=fake((m,send)=>{if(m.method==='turn/start'){send({id:m.id,result:{turn:turn('inProgress')}});send({id:'s2',method:'item/tool/call',params:{}});}if(m.id==='s2'){assert.equal(m.error.code,-32601);send({method:'turn/completed',params:{threadId:'t',turn:turn('completed')}});}});
  await f.session.open();assert.equal((await f.session.turn({threadId:'t',text:'x',gate:gate(null),timeoutMs:1000})).status,'completed');

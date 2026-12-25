@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {ApiClient} from '../../../apps/web/src/api/client.ts';
-import {missionMessage,readMissions,requestMission,reviewMission,usableContext} from '../../../apps/web/src/features/session-detail/agent-mission-api.ts';
+import {decideApproval,missionMessage,readMissions,requestMission,requestWork,reviewMission,stopMission,usableContext,waitingApproval} from '../../../apps/web/src/features/session-detail/agent-mission-api.ts';
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,h='a'.repeat(64),ref=(n:number)=>({id:id(n),version:1,contentHash:h}),pid=id(1),session={user:{id:id(2)},clientId:id(3),csrfToken:'x'.repeat(43)} as any,at='2026-12-25T00:00:00.000Z';
 const understanding={purpose:'가',baseline:'나',decisions:'다',currentPosition:'라',gaps:'마',nextAction:'바'};
-const item=(more={})=>({ref:ref(5),assignmentRef:ref(4),contextBundleRef:null,previousRef:null,prompt:'임무',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z',progress:'결과 제출됨',open:false,events:[{sequence:1,eventId:id(9),kind:'ANSWERED',at,payload:{text:JSON.stringify(understanding),commands:2,declined:0,fileChanges:0}}],answer:JSON.stringify(understanding),understanding,review:null,...more});
-const page=(items:any[]=[item()])=>({projectId:pid,assignmentId:id(4),items,observedAt:at});
+const item=(more={})=>({mode:'READ',stopRequested:false,decisions:[],ref:ref(5),assignmentRef:ref(4),contextBundleRef:null,previousRef:null,prompt:'임무',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z',progress:'결과 제출됨',open:false,events:[{sequence:1,eventId:id(9),kind:'ANSWERED',at,payload:{text:JSON.stringify(understanding),commands:2,declined:0,fileChanges:0}}],answer:JSON.stringify(understanding),understanding,review:null,...more});
+const page=(items:any[]=[item()])=>({projectId:pid,assignmentId:id(4),busy:false,items,observedAt:at});
 test('목록은 이 임무의 것만 읽고, 다른 임무나 깨진 답은 쓰지 않는다',async()=>{
  const urls:string[]=[],read=(v:unknown)=>readMissions(new ApiClient(async url=>{urls.push(String(url));return Response.json(v);}),pid,ref(4));
- assert.equal((await read(page()))[0]!.progress,'결과 제출됨');assert.deepEqual(urls,[`/api/v1/projects/${pid}/agent-missions?assignmentId=${id(4)}`]);
- for(const bad of [{...page(),projectId:id(8)},page([item({assignmentRef:ref(8)})]),page([item({understanding:{purpose:'가'}})]),page([item({progress:1})]),page([item({review:{decision:'OTHER',reason:'',reviewedAt:at}})]),{...page(),extra:1}])await assert.rejects(read(bad),{code:'RESPONSE_INVALID'});
+ assert.equal((await read(page())).items[0]!.progress,'결과 제출됨');assert.deepEqual(urls,[`/api/v1/projects/${pid}/agent-missions?assignmentId=${id(4)}`]);
+ for(const bad of [{...page(),projectId:id(8)},page([item({assignmentRef:ref(8)})]),page([item({understanding:{purpose:'가'}})]),page([item({progress:1})]),page([item({review:{decision:'OTHER',reason:'',reviewedAt:at}})]),{...page(),extra:1},{...page(),busy:'예'},page([item({mode:'OTHER'})]),page([item({stopRequested:1})]),page([item({decisions:[{approvalId:id(7),decision:'MAYBE'}]})])])await assert.rejects(read(bad),{code:'RESPONSE_INVALID'});
 });
 test('응답을 잃고 다시 누르면 같은 요청을 보내 임무가 두 개 생기지 않는다',async()=>{
  const sent:any[]=[];let lose=true;const client=new ApiClient(async(url,o)=>{
@@ -27,4 +27,18 @@ test('맥락 자료는 빠진 것이 없고 지금 원본과 맞는 것만 붙�
 });
 test('막힌 이유를 코드가 아니라 할 일로 알린다',()=>{
  assert.match(missionMessage('MISSION_PC_REQUIRED'),/PC/);assert.match(missionMessage('PROJECT_OPERATION_DENIED'),/다시 연결/);assert.match(missionMessage('CHATGPT_SIGN_IN_REQUIRED'),/로그인/);assert.match(missionMessage('NEW_CODE'),/NEW_CODE/);
+ for(const code of ['MISSION_WRITER_REQUIRED','MISSION_UNDERSTANDING_REQUIRED','MISSION_SCOPE_CONFLICT','MISSION_NOT_OPEN','MISSION_ALREADY_STOPPING','MISSION_APPROVAL_DECIDED','MISSION_WRITER_BUSY','AGENT_NOT_STARTED','WORK_PC_NO_ANSWER','WORK_BOUNDARY_UNKNOWN','WORK_FOLDER_MISSING','WORK_POLICY_APPROVAL','WORK_WRITER_OFF','PASSWORD_WRONG','REAUTHENTICATION_REQUIRED','WRITER_AUTH_REQUIRED'])assert.doesNotMatch(missionMessage(code),new RegExp(code),code);
+});
+
+test('승인은 아직 정하지 않은 마지막 요청 하나만 묻고, 정했거나 적용했거나 중지했으면 묻지 않는다',()=>{
+ const asked=(n:number,sequence:number)=>({sequence,eventId:id(sequence+30),kind:'APPROVAL_REQUESTED',at,payload:{approvalId:id(n),type:'COMMAND',command:'npm test',files:[]}}),work=(more:object)=>item({mode:'WORK',open:true,progress:'승인 기다리는 중',answer:null,understanding:null,...more}) as any;
+ assert.equal(waitingApproval(work({events:[asked(7,1)]}))!.approvalId,id(7));
+ assert.equal(waitingApproval(work({events:[asked(7,1)],decisions:[{approvalId:id(7),decision:'ACCEPT'}]})),null);
+ assert.equal(waitingApproval(work({events:[asked(7,1),{sequence:2,eventId:id(40),kind:'APPROVAL_APPLIED',at,payload:{approvalId:id(7),decision:'DECLINE'}}]})),null);
+ assert.equal(waitingApproval(work({events:[asked(7,1)],stopRequested:true})),null);assert.equal(waitingApproval(work({events:[asked(7,1)],open:false})),null);
+});
+test('작업 시작·중지·승인은 정한 내용만 보낸다',async()=>{
+ const sent:any[]=[],client=new ApiClient(async(_url,o)=>{const body=JSON.parse(String(o!.body));sent.push([body.operation,body.payload]);return Response.json({operationId:id(20),commandId:body.commandId,projectId:pid,status:'APPLIED',targetId:id(5),version:1,data:{ref:ref(5)},evidenceRefs:[],warnings:[],serverReceivedAt:at});}),o={client,session,projectId:pid,control:async()=>3,command:null as any};
+ await requestWork(o,ref(4),ref(5));await stopMission(o,ref(5));await decideApproval(o,ref(5),id(7),'DECLINE');
+ assert.deepEqual(sent,[['requestAgentWork',{assignmentRef:ref(4),understandingRef:ref(5)}],['stopAgentMission',{missionRef:ref(5)}],['decideAgentMissionApproval',{missionRef:ref(5),approvalId:id(7),decision:'DECLINE'}]]);
 });

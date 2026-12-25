@@ -7,7 +7,9 @@ const facts=(trackedProcesses:number,writeGate='CLOSED')=>({schemaVersion:1,runt
 
 test('판정은 센 사실이 요청의 물음에 맞을 때만 나온다. 남은 프로세스가 있으면 회수·경계가 아니고, 없으면 활성·연장이 아니다',()=>{
  for(const purpose of ['WRITER_BOUNDARY','SOURCE_WRITE_BOUNDARY'] as const){assert.equal(writerAssertionOf(purpose,null,facts(0)),'BOUNDARY_CLOSED');for(const v of [facts(1),facts(0,'OPEN')])assert.equal(writerAssertionOf(purpose,null,v),null);assert.equal(writerAssertionOf(purpose,'ACTIVATE',facts(0)),null);}
- for(const stage of ['ACTIVATE','EXTEND'] as const){assert.equal(writerAssertionOf('WRITER_AUTHORITY',stage,facts(1)),'PROCESS_CURRENT');assert.equal(writerAssertionOf('WRITER_AUTHORITY',stage,facts(0)),null);assert.equal(writerAssertionOf('SOURCE_WRITE_FENCE',stage,facts(1)),'SOURCE_WRITE_CLOSED');assert.equal(writerAssertionOf('SOURCE_WRITE_FENCE',stage,facts(1,'OPEN')),null);}
+ for(const stage of ['ACTIVATE','EXTEND'] as const){assert.equal(writerAssertionOf('WRITER_AUTHORITY',stage,facts(1)),'PROCESS_CURRENT');assert.equal(writerAssertionOf('WRITER_AUTHORITY',stage,facts(0)),null);assert.equal(writerAssertionOf('SOURCE_WRITE_FENCE',stage,facts(1)),'SOURCE_WRITE_CLOSED');}
+ // C4: 쓰는 중에는 연장만 받는다. 시작할 때는 여전히 닫혀 있어야 한다.
+ assert.equal(writerAssertionOf('SOURCE_WRITE_FENCE','ACTIVATE',facts(1,'OPEN')),null);assert.equal(writerAssertionOf('SOURCE_WRITE_FENCE','EXTEND',facts(1,'OPEN')),'SOURCE_WRITE_HELD');assert.equal(writerAssertionOf('SOURCE_WRITE_FENCE','EXTEND',facts(0,'OPEN')),null);assert.equal(writerAssertionOf('SOURCE_WRITE_FENCE','RECLAIM',facts(0,'OPEN')),null);
  assert.equal(writerAssertionOf('WRITER_AUTHORITY','RECLAIM',facts(0)),'PROCESS_TERMINATED');assert.equal(writerAssertionOf('SOURCE_WRITE_FENCE','RECLAIM',facts(0)),'SOURCE_WRITE_CLOSED');
  for(const purpose of ['WRITER_AUTHORITY','SOURCE_WRITE_FENCE'] as const)assert.equal(writerAssertionOf(purpose,'RECLAIM',facts(1)),null);
  for(const v of [facts(-1),facts(1.5),{...facts(0),trackedProcesses:null},{...facts(0),extra:1},facts(0,'MAYBE')])assert.throws(()=>writerAssertionOf('WRITER_BOUNDARY',null,v),{message:'WRITER_FACTS_INVALID'});

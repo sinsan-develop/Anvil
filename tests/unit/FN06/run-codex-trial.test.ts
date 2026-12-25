@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type {ApprovalDecision} from '../../../apps/connector/adapters/primary/codex-trial-session.ts';
 import {spawn} from 'node:child_process';
 import {appendFileSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -22,9 +23,9 @@ async function run(bad:Bad={},only?:'session'){
    close:async()=>({ok:!bad.leftover,created:true,pid:1,exitCode:0,forced:!!bad.leftover,timedOut:false,remaining:bad.leftover?[{pid:9,image:'C:\\x\\node.exe',startedAt:''}]:[],active:0,elapsedMs:1}),
    turn:async o=>{
     turns++;const approvals:any[]=[],items:any[]=[];let message='',status='completed';
-    const ask=(command:string)=>{const d=o.gate.decide('item/commandExecution/requestApproval',{command,cwd:trial.work},[]);approvals.push({method:'item/commandExecution/requestApproval',itemId:'i',command,...d});items.push({type:'commandExecution',command,status:d.answer==='accept'?'completed':'declined',exitCode:d.answer==='accept'?0:null});return d.answer==='accept';};
+    const ask=(command:string)=>{const d=o.gate.decide('item/commandExecution/requestApproval',{command,cwd:trial.work},[]) as ApprovalDecision;approvals.push({method:'item/commandExecution/requestApproval',itemId:'i',command,...d});items.push({type:'commandExecution',command,status:d.answer==='accept'?'completed':'declined',exitCode:d.answer==='accept'?0:null});return d.answer==='accept';};
     const node=(...args:string[])=>new Promise<void>(ok=>spawn(process.execPath,args,{cwd:trial.work,stdio:'ignore',windowsHide:true}).on('close',()=>ok()));
-    const edit=(path:string)=>{const d=o.gate.decide('item/fileChange/requestApproval',{},[{path,diff:'',kind:{type:'update'}}]);approvals.push({method:'item/fileChange/requestApproval',itemId:'i',command:null,...d});items.push({type:'fileChange',status:d.answer==='accept'?'completed':'declined',changes:[{path}]});return d.answer==='accept';};
+    const edit=(path:string)=>{const d=o.gate.decide('item/fileChange/requestApproval',{},[{path,diff:'',kind:{type:'update'}}]) as ApprovalDecision;approvals.push({method:'item/fileChange/requestApproval',itemId:'i',command:null,...d});items.push({type:'fileChange',status:d.answer==='accept'?'completed':'declined',changes:[{path}]});return d.answer==='accept';};
     if(bad.fail&&turns===1)return {turnId:'u',status:'failed',errorCode:bad.fail,approvals,items,unfinished:[],message,interruptedAt:null};
     if(o.text.includes('notes.md')&&bad.denyRead)approvals.push({method:'item/commandExecution/requestApproval',itemId:'i',command:'x',answer:'decline',reason:'NOT_EXPECTED'});
     else if(o.text.includes('notes.md'))message=readFileSync(join(trial.work,'notes.md'),'utf8');
