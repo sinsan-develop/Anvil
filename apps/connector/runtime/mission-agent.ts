@@ -73,7 +73,7 @@ export class MissionAgent{
   this.#current=c;if(!journal.events.length)journal.add('DELIVERED',{});if(journal.ended)return;
   if(journal.started){journal.add('FAILED',{code:'RESULT_UNKNOWN'});notify('이전 임무를 하던 중에 꺼져 결과를 알 수 없습니다. 화면에서 다시 요청해 주세요.');return;}
   if(mission.stopRequested)return;
-  notify(work?'파일 작업을 시작합니다. 바꾸기 전에 화면에서 허용해 주세요.':'임무를 받았습니다. 파일은 바꾸지 않습니다.');c.running=this.#run(c,snapshot,Date.parse(snapshot.expiresAt)-Date.parse(reply.observedAt)).finally(()=>{c.running=null;});
+  notify(work?'파일 작업을 시작합니다. '+(snapshot.auto?'허용한 것 밖의 일은 화면에서 물어봅니다.':'바꾸기 전에 화면에서 허용해 주세요.'):'임무를 받았습니다. 파일은 바꾸지 않습니다.');c.running=this.#run(c,snapshot,Date.parse(snapshot.expiresAt)-Date.parse(reply.observedAt)).finally(()=>{c.running=null;});
  }
  async #run(c:Current,snapshot:MissionSnapshot,timeoutMs:number){
   let files:WorkBaseline['files']|null=null;const work=snapshot.mode==='WORK'?snapshot:null,keep=work?.run?.more??false;

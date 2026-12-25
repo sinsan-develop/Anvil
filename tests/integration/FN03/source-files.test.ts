@@ -42,6 +42,11 @@ test('PC가 읽은 파일만 문서에 연결되고, 같은 관측으로 두 번
     const saved = await link(a); assert.equal(saved.statusCode, 200, saved.body); assert.equal(saved.json().data.status, 'DOCUMENT_SOURCE_LINKED'); assert.equal(await count(), 1);
     assert.deepEqual((await options()).items.map((i: any) => i.relativePath), ['docs/b.md'], '쓴 관측은 다시 고를 수 없다'); assert.notEqual((await link(a)).statusCode, 200); assert.equal(await count(), 1);
 
+    const get = (path: string) => qa.app.inject({ method: 'GET', url: `/api/v1/projects/${qa.projectId}/documents/${documentRef.id}/source-links${path}?version=${documentRef.version}&contentHash=${documentRef.contentHash}`, headers: qa.headers });
+    const list = await get(''); assert.equal(list.statusCode, 200, list.body); assert.deepEqual(list.json().items.map((i: any) => [i.state, i.history[0].snapshot.relativePath]), [['ACTIVE', 'docs/a.md']]);
+    const history = await get(`/${saved.json().data.ref.id}/observations`); assert.equal(history.statusCode, 200, history.body); assert.equal(history.json().items.length, 1); const seen = history.json().items[0].ref;
+    const one = await get(`/${saved.json().data.ref.id}/observations/${seen.id}/versions/${seen.version}`); assert.equal(one.statusCode, 200, one.body);
+
     // 다시 로그인해도 PC 연결이 살아 있으면 연결할 수 있다.
     await w.relogin(); const later = await link(b); assert.equal(later.statusCode, 200, later.body); assert.equal(await count(), 2);
 

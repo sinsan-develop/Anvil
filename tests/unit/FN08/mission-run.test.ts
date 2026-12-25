@@ -21,11 +21,14 @@ function server(missions:ReturnType<typeof work>[]){
 }
 const evidence=(exitCode:number|null)=>{const at=new Date().toISOString();return{files:[{path:'a.ts',before:null,after:hash}],checks:[{command:'npm test',startedAt:at,finishedAt:at,exitCode,output:'',outputHash:hash}],commit:null,agent:{version:'1',model:'m'}};};
 function runner(){const calls:any[]=[],ends:PromiseWithResolvers<any>[]=[];let stops=0;const v:MissionRunner={run:async o=>{const d=Promise.withResolvers<any>();calls.push(o);ends.push(d);return d.promise;},stop:async()=>{stops++;ends.at(-1)?.reject(Error('AGENT_STOPPED'));},count:async()=>0};return{...v,calls,ends,stops:()=>stops};}
-const open=(s:ReturnType<typeof server>,w:MissionRunner)=>new MissionAgent({identity,directory:folder(),server:s,runner:runner(),writer:w,notify:()=>{}}),done=(exitCode:number|null=0)=>({text:'끝',commands:1,declined:0,fileChanges:1,evidence:evidence(exitCode)});
+const open=(s:ReturnType<typeof server>,w:MissionRunner,notify:(text:string)=>void=()=>{})=>new MissionAgent({identity,directory:folder(),server:s,runner:runner(),writer:w,notify}),done=(exitCode:number|null=0)=>({text:'끝',commands:1,declined:0,fileChanges:1,evidence:evidence(exitCode)});
 
 test('다음 임무가 이어지면 실행자를 끄지 않고 바로 받고, 이어지지 않으면 끈다',async()=>{
  const w=runner(),s=server([work(1,true),work(2,true)]),agent=open(s,w);await agent.step();assert.deepEqual([w.calls[0].calls,w.calls[0].auto,w.calls[0].keep],[7,true,true]);w.calls[0].received();w.ends[0]!.resolve(done());await settle();
  await agent.step();assert.equal(w.calls.length,2);assert.equal(w.calls[1].prompt,'작업 2');assert.equal(w.stops(),0);w.calls[1].received();w.ends[1]!.resolve(done());await settle();await agent.step();assert.equal(w.stops(),1);
+});
+test('PC 창은 묻지 않기로 맡긴 작업에 허용해 달라고 하지 않는다',async()=>{
+ for(const auto of[true,false]){const said:string[]=[],agent=open(server([work(1,false,{auto})]),runner(),t=>said.push(t));await agent.step();assert.equal(said.some(t=>t.includes('바꾸기 전에 화면에서 허용해 주세요')),!auto,said.join());assert(said[0]!.startsWith('파일 작업을 시작합니다.'));}
 });
 test('시작할 때의 파일은 받았다는 기록 바로 뒤에 한 번 알린다',async()=>{
  const w=runner(),s=server([work(1,false)]),agent=open(s,w),files=[{path:'a.ts',hash:null}];await agent.step();w.calls[0].baseline(files);await agent.step();assert.deepEqual(s.kinds(0),['DELIVERED']);w.calls[0].received();w.calls[0].received();await agent.step();

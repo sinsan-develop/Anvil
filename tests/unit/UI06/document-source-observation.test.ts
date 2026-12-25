@@ -105,8 +105,8 @@ after(()=>{for(const c of ownedChannels){c.port1.close();c.port2.close();}for(co
 async function mountSourceUI(extra?: (url:string,init?:RequestInit)=>Response|Promise<Response>|undefined,withSession=true){
  const calls:{url:string;method:string}[]=[],session={user:{id:actor.actorId},clientId:actor.clientId,csrfToken:'C'.repeat(43)};
  const transport=async(input:string|URL|Request,init?:RequestInit)=>{const url=String(input);calls.push({url,method:init?.method??'GET'});const fixed=await extra?.(url,init);if(fixed)return fixed;if(url===`/api/v1/projects/${pid}/documents/${doc.id}/source-links?version=1&contentHash=${doc.contentHash}`)return Response.json({projectId:pid,documentRef:doc,items:[],hasMore:false,observedAt:'2026-11-03T00:00:00.000Z'});throw Error('UNALLOWED_SOURCE_UI_ENDPOINT');};
- const client=new ui.ApiClient(transport),container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container),state:{buffer:any}={buffer:null};let lost=0;
- function Harness(){const[buffer,setBuffer]=ui.React.useState(state.buffer);state.buffer=buffer;return ui.React.createElement(ui.DocumentSourceLinks,{client,projectId:pid,documentRef:doc,session:withSession?session:undefined,commandBuffer:buffer,onCommandChange:(change:Function)=>setBuffer((previous:any)=>change(previous)),onAuthenticationLost:()=>lost++});}
+ const client=new ui.ApiClient(transport),container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container),state:{buffer:any;set?:Function}={buffer:null};let lost=0;
+ function Harness(){const[buffer,setBuffer]=ui.React.useState(state.buffer);state.buffer=buffer;state.set=setBuffer;return ui.React.createElement(ui.DocumentSourceLinks,{client,projectId:pid,documentRef:doc,session:withSession?session:undefined,commandBuffer:buffer,onCommandChange:(change:Function)=>setBuffer((previous:any)=>change(previous)),onAuthenticationLost:()=>lost++});}
  const render=()=>ui.React.act(async()=>{root.render(ui.React.createElement(Harness));});await render();
  const nodes=():MemoryNode[]=>{const visit=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(visit)];return visit(container);};
  const flush=()=>ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});await flush();
@@ -120,6 +120,18 @@ test('메모리 React 실제 소스 화면: 명시 새연결 준비는 원문 �
 });
 
 
+test('소스 명령을 보낸 뒤 서버의 답을 화면 상태에 남긴다',async()=>{
+ const f=await mountSourceUI((url,init)=>url===`/api/v1/projects/${pid}`?Response.json({id:pid,participation:'OWNER',controlState:{actorId:actor.actorId,clientId:actor.clientId,generation:1,status:'HELD'}}):init?.method==='POST'?Response.json({code:'DOCUMENT_SOURCE_OBSERVATION_EXPIRED'},{status:409}):undefined);
+ try{
+  const draft=ui.sourceApi.changeSourceLinkDraft(ui.sourceApi.newSourceLinkCommand(f.client,f.session,pid,doc),{documentRef:doc,sourceRootId:id(8),relativePath:'a.md',sourceSnapshotRef:{...doc,id:id(70)},blobHash:'c'.repeat(64),reason:'연결'},true),prepared=await ui.sourceApi.prepareSourceLinkCommand(f.client,draft,f.session,()=>true);
+  await ui.React.act(async()=>f.state.set!(prepared));await f.click('소스 명령 명시 전송');await f.until(()=>f.nodes().some(n=>n.tagName==='BUTTON'&&n.textContent==='소스 준비 닫기'&&!n.disabled),'서버가 거절하면 닫고 다시 할 수 있다');
+  assert.equal(f.state.buffer.pending.state,'REJECTED');assert.equal(f.state.buffer.failure.code,'DOCUMENT_SOURCE_OBSERVATION_EXPIRED');
+ }finally{await f.close();}
+});
+test('보관 연결 목록·관측 이력 GET은 실제 서버의 query를 입력 오류로 거절하지 않는다',async()=>{
+ const repository=new SourceAppMemoryAccess(),app=buildApp({},undefined,{repository,origin:'https://anvil.invalid'}),base=`/api/v1/projects/${pid}/documents/${doc.id}/source-links`,query=`?version=1&contentHash=${doc.contentHash}`;
+ try{for(const url of[base+query,`${base}/${id(9)}/observations${query}`,`${base}/${id(9)}/observations${query}&limit=5`]){const r=await app.inject({method:'GET',url,headers:{host:'anvil.invalid'}});assert.notEqual(r.json().code,'DOCUMENT_SOURCE_LINK_INPUT_INVALID',url+' '+r.body);assert.notEqual(r.statusCode,400,r.body);}}finally{await app.close();}
+});
 test('보호 선택 준비 GET은 기본 공급자 부재412이며 기존 목록 GET과 구분한다',async()=>{
  const repository=new SourceAppMemoryAccess(),app=buildApp({},undefined,{repository,origin:'https://anvil.invalid'});
  try{const response=await app.inject({method:'GET',url:`/api/v1/projects/${pid}/documents/${doc.id}/source-links?view=options&version=1&contentHash=${doc.contentHash}&mode=LINK&rootId=${id(8)}`,headers:{host:'anvil.invalid'}});assert.equal(response.statusCode,412,response.body);assert.equal(response.json().code,'DOCUMENT_SOURCE_OBSERVATION_UNAVAILABLE');assert.equal(repository.writes,0);}finally{await app.close();}

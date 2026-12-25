@@ -45,6 +45,16 @@ export function runState(v:RunView):{active:boolean;message:string|null}{
  if(v.end)return{active:false,message:v.end.reason==='DONE'?'모두 끝났습니다. 임무마다 결과를 보고 합격을 정해 주세요.':v.end.reason==='APPROVAL'?'승인 지점이라 멈췄습니다. 앞 임무를 합격으로 정한 뒤 다음 임무를 시작해 주세요.':v.end.reason==='STOPPED'?'중지해서 멈췄습니다.':missionMessage(v.end.reason)};
  const last=v.steps.findLast(s=>s.progress!==null)?.progress;return last==='전달되지 않음'||last==='결과 확인 안 됨'?{active:false,message:'PC의 답을 받지 못해 멈췄습니다. PC 창을 확인한 뒤 다시 시작해 주세요.'}:{active:true,message:null};
 }
+/** 파일 작업을 시작할 근거가 되는 이해 확인. 하는 중이거나, 그 이해로 한 작업이 이미 합격했으면 없다. */
+export function workUnderstanding(items:MissionItem[]):MissionItem|null{
+ const n=items.findIndex(v=>v.mode==='READ'),read=items[n];
+ return !read||read.review?.decision!=='ACCEPTED'||items.some(v=>v.open)||items.slice(0,n).some(v=>v.mode==='WORK'&&v.review?.decision==='ACCEPTED')?null:read;
+}
+/** 이 임무의 화면에 보일 이어서 하기. 끝난 뒤에 이 임무를 따로 다시 했으면 옛 안내를 남기지 않는다. */
+export function runToShow(run:RunView|null,assignment:PlanRef,latest:MissionItem|null):RunView|null{
+ if(!run||runState(run).active)return run;
+ return run.steps.some(s=>s.assignmentRef.id===assignment.id)&&!(latest&&latest.run?.id!==run.ref.id&&Date.parse(latest.requestedAt)>Date.parse(run.requestedAt))?run:null;
+}
 /** 사람이 정해야 하는 승인. 이미 정했거나 PC가 적용했거나 중지를 요청했으면 없다. */
 export function waitingApproval(v:MissionItem):MissionApproval|null{
  if(!v.open||v.stopRequested)return null;const done=new Set([...v.decisions.map(d=>d.approvalId),...v.events.filter(e=>e.kind==='APPROVAL_APPLIED').map(e=>e.payload.approvalId)]);

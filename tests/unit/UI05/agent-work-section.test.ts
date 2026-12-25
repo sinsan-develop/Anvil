@@ -40,3 +40,11 @@ test('이어받은 답은 여섯 항목을 모두 고르기 전에는 통과도 
  const html=renderToStaticMarkup(createElement(TakeoverReview,{busy:false,onReview:()=>{}}));
  for(const name of ['목적과 이유','기준과 범위','결정과 이유','지금 상태','부족한 점','다음 할 일'])assert.ok(html.includes(name),name);assert.equal(html.match(/<select/g)!.length,6);assert.match(html,/맞음.*다름.*부족/);assert.equal(html.match(/<button[^>]*disabled=""/g)!.length,1);
 });
+test('합격한 임무에는 작업 시작을 다시 보이지 않고, 끝난 이어서 하기 안내는 그 뒤의 임무에 남기지 않는다',async()=>{
+ const {workUnderstanding,runToShow}=await compiler.ssrLoadModule('/src/features/session-detail/agent-mission-api.ts');
+ const at=(n:number)=>`2026-12-25T00:0${n}:00.000Z`,item=(n:number,mode:string,decision:string|null,run:string|null=null)=>({ref:ref(n),mode,open:false,requestedAt:at(n),run:run?{id:run}:null,review:decision?{decision}:null});
+ const read=item(1,'READ','ACCEPTED');assert.equal(workUnderstanding([read])?.ref.id,read.ref.id);assert.equal(workUnderstanding([item(2,'WORK','REVISE'),read])?.ref.id,read.ref.id);assert.equal(workUnderstanding([item(2,'WORK','ACCEPTED'),read]),null);
+ const again=item(3,'READ','ACCEPTED');assert.equal(workUnderstanding([again,item(2,'WORK','ACCEPTED'),read])?.ref.id,again.ref.id,'이해를 다시 확인하면 새로 시작할 수 있다');assert.equal(workUnderstanding([{...item(2,'WORK',null),open:true},read]),null);
+ const run=(end:any)=>({ref:ref(7),requestedAt:at(2),end,steps:[{assignmentRef:ref(20),progress:'결과 제출됨'}]}),done={step:1,reason:'MISSION_CHECK_FAILED'},own=item(2,'WORK','REVISE',ref(7).id);
+ assert(runToShow(run(done),ref(20),own));assert.equal(runToShow(run(done),ref(20),item(3,'WORK','ACCEPTED')),null);assert.equal(runToShow(run(done),ref(21),null),null);assert(runToShow(run(null),ref(21),item(3,'WORK',null)),'진행 중이면 어디서나 보인다');
+});
