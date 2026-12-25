@@ -55,12 +55,14 @@ export class ProjectAssignmentDrafts {
   async #basis(db: PoolClient, actor: AuthenticatedIdentity, projectId: string, input: AssignmentDraftInput) {
     return this.#basisFor(db, humanRead(actor), projectId, input);
   }
-  async #basisFor(db: PoolClient, access: ReadAccess, projectId: string, input: AssignmentDraftInput) {
+  async #basisFor(db: PoolClient, access: ReadAccess, projectId: string, input: AssignmentDraftInput, stored = false) {
     const task = input.definition.taskRef;
     const plan = await (access.kind === 'HUMAN' ? this.plans.read(db, access.actor, projectId, task.planRef.id, task.planRef.version) : grantCore(this.plans, 'readCore')(db, access, projectId, task.planRef.id, task.planRef.version));
     if (!same(plan.ref, task.planRef)) throw new AuthFailure('VERSION_CONFLICT', 409);
     const decision = await (access.kind === 'HUMAN' ? this.plans.decision(db, access.actor, projectId, task.planRef.id, task.planRef.version) : grantCore(this.plans, 'decisionCore')(db, access, projectId, task.planRef.id, task.planRef.version));
-    if (!decision.currentConfirmationValid || plan.relationalProjection !== 'STORED') throw new AuthFailure('ASSIGNMENT_PLAN_NOT_CURRENT', 412);
+    // 이미 확정한 임무만, 그 뒤의 설계 변경에서 사람이 영향 없음으로 정한 업무면 옛 계획으로 이어 간다. 새 초안은 언제나 지금 계획으로 만든다.
+    const valid = decision.currentConfirmationValid || stored && decision.confirmation && (await db.query('SELECT anvil.plan_task_current($1,$2::jsonb,$3) valid', [projectId, canonicalJson(task.planRef), task.taskCode])).rows[0]?.valid === true;
+    if (!valid || plan.relationalProjection !== 'STORED') throw new AuthFailure('ASSIGNMENT_PLAN_NOT_CURRENT', 412);
     const card = plan.tasks.find((item: any) => item.taskCode === task.taskCode);
     if (!card) throw new AuthFailure('NOT_FOUND', 404);
     const application = await (access.kind === 'HUMAN' ? this.methods.readApplication(db, access.actor, projectId) : grantCore(this.methods, 'readApplicationCore')(db, access, projectId));
@@ -155,7 +157,7 @@ export class ProjectAssignmentDrafts {
     const draft = await (access.kind === 'HUMAN' ? this.read(db, access.actor, projectId, ref.id, ref.version) : this.readCore(db, access, projectId, ref.id, ref.version));
     if (!same(draft.ref, ref)) throw new AuthFailure('VERSION_CONFLICT', 409);
     assertAssignmentRoot(draft.snapshot.definition);
-    const basis = await this.#basisFor(db, access, projectId, { baseRef: draft.snapshot.previousRef, definition: draft.snapshot.definition, reason: draft.snapshot.reason });
+    const basis = await this.#basisFor(db, access, projectId, { baseRef: draft.snapshot.previousRef, definition: draft.snapshot.definition, reason: draft.snapshot.reason }, true);
     if (!same(draft.snapshot.basis, basis)) throw new AuthFailure('ASSIGNMENT_BASIS_CHANGED', 409);
     return draft;
   }

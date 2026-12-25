@@ -4,7 +4,7 @@ import {ApiClient,ApiError} from '../../api/client.ts';
 import {documentControl,type DocumentSession} from '../design-trace/editor-api.ts';
 import {readDocument} from '../design-trace/api.ts';
 import {readDesignChange,type DesignChangePage} from './api.ts';
-import {ActivationScope,activationOwned,activationSame,newDesignActivation,prepareDesignActivation,readActivationInput,readCurrentActivation,readFixedActivation,sendDesignActivation,type ActivationBuffer,type CurrentActivation,type FixedActivation} from './activation-api.ts';
+import {ActivationScope,activationOwned,activationRefusal,activationSame,newDesignActivation,prepareDesignActivation,readActivationInput,readCurrentActivation,readFixedActivation,sendDesignActivation,type ActivationBuffer,type CurrentActivation,type FixedActivation} from './activation-api.ts';
 import {documentVersionHref} from '../../shell/routes.ts';
 import {readWorkPlan,type PlanRef} from '../design-trace/work-plan-api.ts';
 import {readWorkPlanDecision} from '../design-trace/work-plan-decision-api.ts';
@@ -141,6 +141,6 @@ export function DesignActivationPanel({client,projectId,session,page,selectionId
    <label><input type="checkbox" disabled={busy||!!b.pending||!shownCurrent||!selected} checked={ack} onChange={e=>setAck(e.target.checked)}/>정확한 적용 후보와 현재 기준을 확인했습니다</label><button type="button" disabled={busy||!ack||!shownCurrent||!!b.pending||!selected} onClick={()=>void freezeCandidate()}>적용 후보 고정</button>
    {b.pending?<><details><summary>보존한 정확 적용 명령</summary><pre>{JSON.stringify(b.pending,null,2)}</pre></details><button type="button" disabled={busy||!selected||!!b.pending.approvalRef||b.uncertain||!!b.receipt} onClick={()=>{try{if(!onRequest(b))throw new ApiError('APPROVAL_REQUEST_IN_PROGRESS');}catch(e){setError(e instanceof ApiError?e:new ApiError('RESPONSE_INVALID'));}}}>이 설계 변경 승인 요청 작성</button><label>적용 승인 요청 ID<input autoComplete="off" maxLength={36} value={requestId} onChange={e=>setRequestId(e.target.value)}/></label><button type="button" disabled={busy||!selected||!requestId.trim()||!!b.pending.approvalRef||b.uncertain||!!b.receipt} onClick={()=>void perform(bind)}>승인 원문 결박</button><button type="button" disabled={busy||!selected||blocked||!b.pending.approvalRef||!!b.receipt} onClick={()=>void perform(apply)}>{attempted||b.failure||b.uncertain?'같은 적용 명령 결과 확인':'설계 변경 별도 적용'}</button></>:null}
    {b.receipt?<p role="status">기준 적용 저장 확인 · {b.receipt.data.ref.id} · v{b.receipt.data.ref.version}. 실제 업무 재개·Agent 실행과는 별개입니다.</p>:null}{b.uncertain?<p role="status">처리 결과 미확인 · 원 입력과 같은 명령을 보존했습니다.</p>:null}
-  </>:null}{busy?<p role="status">정확 후보·기준 확인 중</p>:null}{error?<p role="alert">{error.code} · 원 입력·명령은 보존했습니다.</p>:null}
+  </>:null}{busy?<p role="status">정확 후보·기준 확인 중</p>:null}{error?<p role="alert">{activationRefusal(error.code)} · 원 입력·명령은 보존했습니다.</p>:null}
  </section>;
 }

@@ -18,7 +18,7 @@ export class CodexMissionRunner implements MissionRunner{
   let kept=false;
   try{
    if(!targets)await process.start();const session=process.session;if(!session)throw Error('AGENT_NOT_STARTED');
-   const before=targets?await this.#seen(targets):null;if(before)o.baseline(targets!.map((path,n)=>({path,hash:before.files[n]!})));
+   const before=targets?await this.#seen(targets):null,watched=targets??o.watch??[],now=before?.files??(watched.length?await targetHashes(cwd,watched):[]);if(watched.length)o.baseline(watched.map((path,n)=>({path,hash:now[n]!})));
    const {thread,model}=await session.call('thread/start',{cwd,approvalPolicy:'untrusted',approvalsReviewer:'user',permissions,ephemeral:true,developerInstructions:targets?workPolicy:policy},60_000);process.threads.set(thread.id,null);
    let commands=0;const left=until-Date.now();if(left<=0)throw Error('MISSION_EXPIRED');const gate=targets?new WorkGate(cwd,targets,o.approve,o.auto?o.checks:null):new ReadOnlyGate(cwd);let declined=0;const seen=(d:ApprovalDecision)=>{if(d.answer==='decline'){declined++;o.progress(commands,declined);}return d;};
    const over=Promise.withResolvers<never>();over.promise.catch(()=>{});

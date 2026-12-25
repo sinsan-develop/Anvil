@@ -36,4 +36,5 @@ export function screen(qa:Qa,lose:string[]=[],own:Qa['own']=qa.own){
  const client=new ApiClient(async(url:any,options:any)=>{urls.push(String(url));const operation=options?.body?JSON.parse(options.body).operation??String(url):'';if(operation)operations.push(operation);const r=await qa.app.inject({method:options?.method??'GET',url:String(url),headers:{...Object.fromEntries(new Headers(options?.headers)),...headers},...(options?.body?{payload:options.body}:{})}),at=lose.indexOf(operation);if(at>=0){lose.splice(at,1);throw Error('lost');}return new Response(r.body,{status:r.statusCode,headers:{'content-type':'application/json'}});});
  return {client,session,operations,urls};
 }
-export const poll=async(agent:WriterAgent,stop:AbortSignal)=>{while(!stop.aborted){await agent.step();await wait(100);}};
+/** 실제 연결 프로그램처럼 서버가 바빠 답을 모르면 기다렸다 다시 한다. 그 밖의 오류에는 멈춘다. */
+export const poll=async(agent:WriterAgent,stop:AbortSignal)=>{while(!stop.aborted){await agent.step().catch(e=>{if(!['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT'].includes(e?.message))throw e;});await wait(100);}};

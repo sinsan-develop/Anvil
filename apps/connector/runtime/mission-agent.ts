@@ -8,7 +8,7 @@ import type {WriterIdentity} from './writer-agent.ts';
 
 export interface MissionResult{text:string;commands:number;declined:number;fileChanges:number;/** 파일 작업에서 PC가 직접 모은 것. 읽기 임무거나 모으지 못했으면 null */evidence:WorkEvidence|null}
 /** Agent를 켜서 임무 하나를 시키고 끈다. received는 Agent가 지시를 받았을 때, progress는 명령 수가 바뀔 때 부른다. approve는 사람이 정할 때까지 기다린다. */
-export interface MissionRunner{run(o:{prompt:string;/** 바꿔도 되는 파일. 읽기 임무면 null */targets:readonly string[]|null;/** 끝난 뒤 실행할 확인 명령 */checks:readonly string[];/** 더 실행할 수 있는 명령 수. 읽기 임무면 null */calls:number|null;/** 적힌 파일의 변경과 확인 명령을 묻지 않는다 */auto:boolean;/** 확인까지 통과하면 다음 임무를 위해 켜 둔다 */keep:boolean;/** 시작할 때의 파일 */baseline:(files:WorkBaseline['files'])=>void;approve:(request:ApprovalRequest)=>Promise<ApprovalVerdict>;timeoutMs:number;received:()=>void;progress:(commands:number,declined:number)=>void}):Promise<MissionResult>;stop():Promise<void>;/** 남은 프로세스 수. 셀 수 없으면 null */count():Promise<number|null>}
+export interface MissionRunner{run(o:{prompt:string;/** 바꿔도 되는 파일. 읽기 임무면 null */targets:readonly string[]|null;/** 바꾸지는 않고 지금 해시만 볼 파일 */watch?:readonly string[];/** 끝난 뒤 실행할 확인 명령 */checks:readonly string[];/** 더 실행할 수 있는 명령 수. 읽기 임무면 null */calls:number|null;/** 적힌 파일의 변경과 확인 명령을 묻지 않는다 */auto:boolean;/** 확인까지 통과하면 다음 임무를 위해 켜 둔다 */keep:boolean;/** 시작할 때의 파일 */baseline:(files:WorkBaseline['files'])=>void;approve:(request:ApprovalRequest)=>Promise<ApprovalVerdict>;timeoutMs:number;received:()=>void;progress:(commands:number,declined:number)=>void}):Promise<MissionResult>;stop():Promise<void>;/** 남은 프로세스 수. 셀 수 없으면 null */count():Promise<number|null>}
 /** 확인 명령이 모두 0으로 끝났다. 서버가 다음 임무로 넘어가는 기준과 같다. */
 export const checksPassed=(evidence:WorkEvidence|null)=>!!evidence?.checks.length&&evidence.checks.every(c=>c.exitCode===0);
 export interface MissionServer{exchange(body:MissionBody):Promise<MissionReply>}
@@ -84,7 +84,7 @@ export class MissionAgent{
    add('APPROVAL_REQUESTED',{approvalId,...readApprovalRequest(request)});c.waiting.set(approvalId,answer.resolve);this.#o.notify(request.type==='COMMAND'?'Agent가 명령을 실행하려 합니다. 화면에서 허용하거나 거절해 주세요.':'Agent가 파일을 바꾸려 합니다. 화면에서 허용하거나 거절해 주세요.');return answer.promise;
   };
   try{
-   journal.start();const v=await c.runner.run({prompt:snapshot.prompt,targets:work?.targets??null,checks:work?.checks??[],calls:work?.limits.calls??null,auto:work?.auto??false,keep,baseline:v=>{files=v;},approve,timeoutMs,received,progress:(commands,declined)=>{c.counts=[commands,declined];}});
+   journal.start();const v=await c.runner.run({prompt:snapshot.prompt,targets:work?.targets??null,watch:snapshot.mode==='READ'?snapshot.takeover?.targets??[]:[],checks:work?.checks??[],calls:work?.limits.calls??null,auto:work?.auto??false,keep,baseline:v=>{files=v;},approve,timeoutMs,received,progress:(commands,declined)=>{c.counts=[commands,declined];}});
    c.kept=keep&&checksPassed(v.evidence);if(v.evidence)add('EVIDENCE',v.evidence);add('ANSWERED',{text:v.text,commands:v.commands,declined:v.declined,fileChanges:v.fileChanges});if(!c.stopping)this.#o.notify('임무의 답을 보냈습니다. 화면에서 확인해 주세요.');
   }catch(error){
    const message=(error as Error).message,code=this.#stopping?'CONNECTOR_STOPPED':/^[A-Z][A-Z0-9_]{2,80}$/.test(message)?message:'AGENT_FAILED';if(c.dropped||c.stopping)return;this.#progress(c);add('FAILED',{code});this.#o.notify('임무를 끝내지 못했습니다: '+code);

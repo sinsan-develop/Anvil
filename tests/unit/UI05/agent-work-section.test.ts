@@ -6,7 +6,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {createServer} from 'vite';
 
 const compiler=await createServer({configFile:fileURLToPath(new URL('../../../apps/web/vite.config.ts',import.meta.url)),configLoader:'runner',server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true},logLevel:'silent'});after(async()=>{await compiler.close();});
-const {AgentWorkSection}=await compiler.ssrLoadModule('/src/features/session-detail/AgentWorkSection.tsx'),{Approval,Evidence,RunStatus,Changed}=await compiler.ssrLoadModule('/src/features/session-detail/AgentMissionPanel.tsx');
+const {AgentWorkSection}=await compiler.ssrLoadModule('/src/features/session-detail/AgentWorkSection.tsx'),{Approval,Evidence,RunStatus,Changed,TakeoverReview}=await compiler.ssrLoadModule('/src/features/session-detail/AgentMissionPanel.tsx');
 const ref=(n:number)=>({id:`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,version:1,contentHash:'a'.repeat(64)}),ready=(n:number,more={})=>({assignmentRef:ref(n),draftRef:ref(n+50),understandingRef:ref(n+100),title:'임무 '+n,taskCode:'T'+n,targets:['b.ts'],checks:['npm test'],usedCalls:0,...more});
 const section=(more={},access={})=>renderToStaticMarkup(createElement(AgentWorkSection,{client:null,projectId:'p',assignmentRef:ref(1),understandingRef:ref(2),session:null,blocked:false,pcBusy:false,checks:[],ready:[],access:{targets:['문서/a.md'],failure:null,onFailure:()=>{},onSession:()=>{},...access},...more}));
 test('파일 작업은 바꿀 파일을 보여 주고, 바꿀 파일이 없으면 시작 단추가 없다',()=>{
@@ -35,4 +35,8 @@ test('이어서 하기는 어디까지 했고 왜 멈췄는지, 어디서 사람
 });
 test('이전 작업 뒤에 바뀐 파일을 이름으로 알린다',()=>{
  const show=(value:any)=>renderToStaticMarkup(createElement(Changed,{value}));assert.match(show({since:'FINISHED',paths:['a.ts']}),/role="alert".*끝난 뒤.*a\.ts/);assert.match(show({since:'STARTED',paths:['a.ts']}),/시작한 뒤/);assert.match(show({since:'FINISHED',paths:[]}),/바뀐 파일이 없습니다/);assert.equal(show(null),'');
+});
+test('이어받은 답은 여섯 항목을 모두 고르기 전에는 통과도 고쳐 달라고도 할 수 없다',()=>{
+ const html=renderToStaticMarkup(createElement(TakeoverReview,{busy:false,onReview:()=>{}}));
+ for(const name of ['목적과 이유','기준과 범위','결정과 이유','지금 상태','부족한 점','다음 할 일'])assert.ok(html.includes(name),name);assert.equal(html.match(/<select/g)!.length,6);assert.match(html,/맞음.*다름.*부족/);assert.equal(html.match(/<button[^>]*disabled=""/g)!.length,1);
 });

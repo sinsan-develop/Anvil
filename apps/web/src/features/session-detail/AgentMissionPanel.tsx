@@ -7,7 +7,7 @@ import type {PlanRef} from '../design-trace/work-plan-api.ts';
 import {sessionDetailHref} from '../../shell/routes.ts';
 import {listContextPreparations} from '../workspace/context-api.ts';
 import {AgentWorkSection,type WorkAccess} from './AgentWorkSection.tsx';
-import {decideApproval,evidenceOf,evidenceProblem,missionMessage,readMissions,readRuns,runState,requestMission,reviewMission,stopMission,understandingRows,usableContext,waitingApproval,type ApprovalChoice,type MissionApproval,type MissionCommand,type MissionItem,type MissionWrite,type ReadyStep,type RunView} from './agent-mission-api.ts';
+import {decideApproval,evidenceOf,evidenceProblem,judgements,missionMessage,readMissions,readRuns,runState,requestMission,reviewMission,stopMission,understandingRows,usableContext,waitingApproval,type ApprovalChoice,type Judgement,type MissionApproval,type MissionCheck,type MissionCommand,type MissionItem,type MissionWrite,type ReadyStep,type RunView} from './agent-mission-api.ts';
 
 const when=(v:string)=>new Date(v).toLocaleString('ko-KR',{hour12:false});
 const changes={ADD:'새 파일',UPDATE:'고침',DELETE:'지움'};
@@ -28,6 +28,15 @@ export function Evidence({value}:{value:WorkEvidence}){
 export function Changed({value}:{value:MissionItem['changed']}){
  if(!value)return null;return value.paths.length?<p role="alert">이전 작업{value.since==='FINISHED'?'이 끝난 뒤':'을 시작한 뒤'} 바뀐 파일이 있는 채로 시작했습니다: {value.paths.join(', ')}</p>:<p>이전 작업 뒤에 바뀐 파일이 없습니다.</p>;
 }
+/** 이어받은 답을 항목마다 판정한다. 하나라도 맞음이 아니면 이유를 적어 고쳐 달라고만 할 수 있다. */
+export function TakeoverReview({busy,onReview}:{busy:boolean;onReview:(decision:'ACCEPTED'|'REVISE',checks:MissionCheck[])=>void}){
+ const [value,setValue]=useState<Partial<Record<MissionCheck['code'],{judgement:Judgement;reason:string}>>>({}),checks=understandingRows.flatMap(([code])=>{const v=value[code];return v?[{code,judgement:v.judgement,reason:v.judgement==='MATCH'?'':v.reason.trim()}]:[];});
+ const ready=checks.length===understandingRows.length&&checks.every(c=>c.judgement==='MATCH'||c.reason),passed=ready&&checks.every(c=>c.judgement==='MATCH');
+ return <form aria-label="이어받은 이해 판정" onSubmit={e=>{e.preventDefault();if(ready)onReview(passed?'ACCEPTED':'REVISE',checks);}}><div className="title-row"><h4>항목별 판정</h4><Help><span>위의 답이 이전 기록과 맞는지 항목마다 고릅니다. 모두 맞아야 작업을 이어서 맡길 수 있습니다.</span></Help></div>
+  {understandingRows.map(([code,label])=>{const v=value[code];return <div key={code}><label>{label} <select required value={v?.judgement??''} disabled={busy} onChange={e=>setValue(old=>({...old,[code]:{judgement:e.target.value as Judgement,reason:old[code]?.reason??''}}))}><option value="" disabled>고르기</option>{Object.entries(judgements).map(([k,name])=><option key={k} value={k}>{name}</option>)}</select></label>
+   {v&&v.judgement!=='MATCH'?<label>이유<textarea required maxLength={5000} rows={2} disabled={busy} value={v.reason} onChange={e=>setValue(old=>({...old,[code]:{judgement:v.judgement,reason:e.target.value}}))}/></label>:null}</div>;})}
+  <button type="submit" className="primary" disabled={busy||!ready}>{ready&&!passed?'고쳐 달라고 하기':'모두 맞음으로 확인'}</button></form>;
+}
 /** 차례로 하는 임무들이 어디까지 갔는지. 승인이 필요한 임무는 이름을 눌러 연다. */
 export function RunStatus({projectId,run}:{projectId:string;run:RunView}){
  const {active,message}=runState(run);
@@ -41,7 +50,8 @@ function Answer({item}:{item:MissionItem}){
   {last?.kind==='FAILED'?<p role="alert">{missionMessage(last.payload.code)}</p>:null}
   {last?.kind==='STOPPED'?<p role={last.payload.processes===0?undefined:'alert'}>{last.payload.processes===0?'남은 프로세스 0개를 확인했습니다.':last.payload.processes===null?'남은 프로세스를 셀 수 없습니다. PC에서 확인해 주세요.':`프로세스 ${last.payload.processes}개가 남아 있습니다. PC에서 확인해 주세요.`}</p>:null}
   {counts?<p>실행한 명령 {counts.commands}개 · 거절한 명령 {counts.declined}개{last?.kind==='ANSWERED'?` · 바꾼 파일 ${counts.fileChanges}개`:''}</p>:null}
-  {item.review?<p>{item.review.decision==='ACCEPTED'?item.mode==='WORK'?'합격':'이해한 내용이 맞다고 확인함':'고쳐 달라고 함'} · {when(item.review.reviewedAt)}{item.review.reason?<> · {item.review.reason}</>:null}</p>:null}</>;
+  {item.review?<p>{item.review.decision==='ACCEPTED'?item.mode==='WORK'?'합격':'이해한 내용이 맞다고 확인함':'고쳐 달라고 함'} · {when(item.review.reviewedAt)}{item.review.reason?<> · {item.review.reason}</>:null}</p>:null}
+  {item.review?.checks?.some(c=>c.judgement!=='MATCH')?<ul>{item.review.checks.filter(c=>c.judgement!=='MATCH').map(c=><li key={c.code}>{understandingRows.find(r=>r[0]===c.code)![1]}: {judgements[c.judgement]} · {c.reason}</li>)}</ul>:null}</>;
 }
 /** 확정한 임무를 연결된 PC의 Agent에게 읽기로만 맡겨 이해한 내용을 확인하고, 맞으면 같은 임무의 파일 작업을 맡긴다. */
 export function AgentMissionPanel({client,projectId,assignmentRef,session,onUnavailable,work}:{client:ApiClient;projectId:string;assignmentRef:PlanRef;session:DocumentSession;onUnavailable:(code:string)=>void;work?:WorkAccess}){
@@ -58,19 +68,21 @@ export function AgentMissionPanel({client,projectId,assignmentRef,session,onUnav
   catch(cause){pending.current=cause instanceof ApiError&&'command'in cause?{name,command:cause.command as MissionCommand}:null;failed(cause);}
   finally{working.current=false;if(live.current){setBusy(false);setTurn(n=>n+1);}}
  }
- const start=()=>run('request',async o=>{const context=o.command?null:usableContext((await listContextPreparations(client,projectId,assignmentRef).catch(()=>({items:[]}))).items);await requestMission(o,assignmentRef,context);});
- const latest=items?.[0],read=items?.find(v=>v.mode==='READ'),approval=latest?waitingApproval(latest):null,review=(decision:'ACCEPTED'|'REVISE')=>run(decision+latest!.ref.id+reason,o=>reviewMission(o,latest!.ref,decision,decision==='REVISE'?reason.trim():'')),shownRun=runs.run&&(runState(runs.run).active||runs.run.steps.some(s=>s.assignmentRef.id===assignmentRef.id))?runs.run:null,asking=latest?.progress==='결과 제출됨'&&!latest.review,problem=asking&&latest?.mode==='WORK'?evidenceProblem(latest):null,accepted=!open&&read?.review?.decision==='ACCEPTED'?read:null;
+ const start=(takeover=false)=>run(takeover?'takeover':'request',async o=>{const context=o.command?null:usableContext((await listContextPreparations(client,projectId,assignmentRef).catch(()=>({items:[]}))).items);await requestMission(o,assignmentRef,context,takeover);});
+ const latest=items?.[0],judge=(decision:'ACCEPTED'|'REVISE',checks:MissionCheck[])=>void run('judge'+latest!.ref.id+JSON.stringify(checks),o=>reviewMission(o,latest!.ref,decision,decision==='REVISE'?'항목별 이유를 보고 고쳐 주세요.':'',checks)),read=items?.find(v=>v.mode==='READ'),approval=latest?waitingApproval(latest):null,review=(decision:'ACCEPTED'|'REVISE')=>run(decision+latest!.ref.id+reason,o=>reviewMission(o,latest!.ref,decision,decision==='REVISE'?reason.trim():'')),shownRun=runs.run&&(runState(runs.run).active||runs.run.steps.some(s=>s.assignmentRef.id===assignmentRef.id))?runs.run:null,asking=latest?.progress==='결과 제출됨'&&!latest.review,problem=asking&&latest?.mode==='WORK'?evidenceProblem(latest):null,accepted=!open&&read?.review?.decision==='ACCEPTED'?read:null;
  return <section className="status-card" aria-label="Agent 이해 확인"><div className="title-row"><h3>Agent 이해 확인</h3><Help><span>연결된 PC의 Agent가 확정한 임무와 작업 폴더를 읽고, 무엇을 어떻게 이해했는지 답합니다. 파일은 바꾸지 않습니다.</span><span>빠진 것이 없는 맥락 자료가 있으면 함께 보냅니다. 맞게 이해했다고 확인하면 파일 작업을 맡길 수 있습니다.</span></Help></div>
   {failure?<p role="alert">{missionMessage(failure)}</p>:null}{!items&&!failure?<p role="status">불러오는 중</p>:null}
   {items&&!open&&!asking?<button type="button" className={accepted?undefined:'primary'} disabled={busy} onClick={()=>void start()}>{busy?'보내는 중…':read?.review?.decision==='REVISE'?'고친 답 받기':accepted?'이해했는지 다시 확인하기':latest?'다시 시키기':'이해했는지 확인하기'}</button>:null}
+  {items&&!open&&!asking&&items.some(v=>v.mode==='WORK')?<><button type="button" disabled={busy} onClick={()=>void start(true)}>새 세션으로 이어받기</button><Help><span>저장된 기록만으로 새 세션이 어디까지 했는지 이해하게 합니다. 이전 세션이 답하지 않아도 됩니다.</span><span>여섯 항목을 확인한 뒤에 작업을 이어서 맡길 수 있습니다.</span></Help></>:null}
   {accepted&&work&&!asking?<AgentWorkSection client={client} projectId={projectId} assignmentRef={assignmentRef} understandingRef={accepted.ref} session={session} blocked={busy||pcBusy} pcBusy={pcBusy} checks={items!.find(v=>v.mode==='WORK')?.checks??[]} ready={runs.ready} access={work}/>:null}
   {shownRun?<RunStatus projectId={projectId} run={shownRun}/>:null}
-  {latest?<article aria-label="최근 답변"><p role="status">{latest.mode==='WORK'?'파일 작업 · ':''}{latest.progress}{latest.open?' · PC 창을 닫지 마세요':''} <small>{when(latest.requestedAt)} 요청{latest.contextBundleRef?' · 맥락 자료 포함':''}</small></p>{approval?<Approval key={approval.approvalId} value={approval} busy={busy} onDecide={decision=>void run('decide'+approval.approvalId+decision,o=>decideApproval(o,latest.ref,approval.approvalId,decision))}/>:null}<Answer item={latest}/>
+  {latest?<article aria-label="최근 답변"><p role="status">{latest.mode==='WORK'?'파일 작업 · ':latest.takeover!==null?'이어받기 · ':''}{latest.progress}{latest.open?' · PC 창을 닫지 마세요':''} <small>{when(latest.requestedAt)} 요청{latest.contextBundleRef?' · 맥락 자료 포함':''}</small></p>{approval?<Approval key={approval.approvalId} value={approval} busy={busy} onDecide={decision=>void run('decide'+approval.approvalId+decision,o=>decideApproval(o,latest.ref,approval.approvalId,decision))}/>:null}<Answer item={latest}/>
    {latest.open?<div className="action-row"><button type="button" disabled={busy||latest.stopRequested} onClick={()=>void run('stop'+latest.ref.id,o=>stopMission(o,latest.ref))}>{latest.stopRequested?'중지하는 중…':'중지'}</button></div>:null}
    {problem?<p role="alert">{missionMessage(problem)}</p>:null}
-   {asking?<div className="action-row"><button type="button" className="primary" disabled={busy||revising||!!problem} onClick={()=>void review('ACCEPTED')}>{latest.mode==='WORK'?'합격':'맞게 이해함'}</button><button type="button" disabled={busy} onClick={()=>setRevising(v=>!v)}>{revising?'취소':'고쳐 달라고 하기'}</button></div>:null}
-   {asking&&revising?<form onSubmit={e=>{e.preventDefault();void review('REVISE');}}><label>고칠 점<textarea value={reason} onChange={e=>setReason(e.target.value)} required maxLength={5000} rows={3} disabled={busy}/></label><button type="submit" disabled={busy||!reason.trim()}>보내기</button></form>:null}
+   {asking&&latest.takeover!==null?<TakeoverReview key={latest.ref.id} busy={busy} onReview={judge}/>:null}
+   {asking&&latest.takeover===null?<div className="action-row"><button type="button" className="primary" disabled={busy||revising||!!problem} onClick={()=>void review('ACCEPTED')}>{latest.mode==='WORK'?'합격':'맞게 이해함'}</button><button type="button" disabled={busy} onClick={()=>setRevising(v=>!v)}>{revising?'취소':'고쳐 달라고 하기'}</button></div>:null}
+   {asking&&latest.takeover===null&&revising?<form onSubmit={e=>{e.preventDefault();void review('REVISE');}}><label>고칠 점<textarea value={reason} onChange={e=>setReason(e.target.value)} required maxLength={5000} rows={3} disabled={busy}/></label><button type="submit" disabled={busy||!reason.trim()}>보내기</button></form>:null}
    {latest.prompt?<details><summary>Agent에게 보낸 내용</summary><pre style={{whiteSpace:'pre-wrap'}}>{latest.prompt}</pre></details>:null}</article>:null}
-  {items&&items.length>1?<details><summary>이전 답변 {items.length-1}개</summary>{items.slice(1).map(v=><article key={v.ref.id}><p>{v.mode==='WORK'?'파일 작업 · ':''}{v.progress} <small>{when(v.requestedAt)} 요청</small></p><Answer item={v}/></article>)}</details>:null}
+  {items&&items.length>1?<details><summary>이전 답변 {items.length-1}개</summary>{items.slice(1).map(v=><article key={v.ref.id}><p>{v.mode==='WORK'?'파일 작업 · ':v.takeover!==null?'이어받기 · ':''}{v.progress} <small>{when(v.requestedAt)} 요청</small></p><Answer item={v}/></article>)}</details>:null}
  </section>;
 }

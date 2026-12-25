@@ -9,18 +9,19 @@ const bytes=(v:string)=>new TextEncoder().encode(v).length,count=(v:unknown,max=
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.isWellFormed()&&!!v.trim()&&bytes(v)<=max&&!v.includes('\0');
 
 /** 서버가 저장하고 PC가 그대로 Agent에게 전하는 임무. READ는 파일을 바꾸지 않는 임무다. WORK는 이해 확인을 통과한 임무를 쓰기 권한 안에서 하는 것이다. */
-export type MissionSnapshot={schemaVersion:1;purpose:'AGENT_MISSION';missionId:string;projectId:string;assignmentRef:RuntimeRefV1;contextBundleRef:RuntimeRefV1|null;/** 고쳐 달라고 한 이전 임무 */previousRef:RuntimeRefV1|null;registrationRef:RuntimeRefV1;prompt:string;requestedAt:string;expiresAt:string}&({mode:'READ'}|{mode:'WORK';/** 통과한 이해 확인 */understandingRef:RuntimeRefV1;leaseId:string;/** 바꿔도 되는 파일 */targets:string[];/** 끝난 뒤 PC가 직접 실행할 확인 명령. 사람이 적은 글자 그대로다 */checks:string[];/** 적힌 파일의 변경과 적어 둔 확인 명령은 묻지 않는다 */auto:boolean;/** calls는 이번에 더 실행할 수 있는 명령 수 */limits:{calls:number};/** 이어서 하는 실행의 몇 번째인지. more면 잘 끝난 뒤 다음 임무가 이어진다 */run:{id:string;step:number;total:number;more:boolean}|null});
+export type MissionSnapshot={schemaVersion:1;purpose:'AGENT_MISSION';missionId:string;projectId:string;assignmentRef:RuntimeRefV1;contextBundleRef:RuntimeRefV1|null;/** 고쳐 달라고 한 이전 임무 */previousRef:RuntimeRefV1|null;registrationRef:RuntimeRefV1;prompt:string;requestedAt:string;expiresAt:string}&({mode:'READ';/** 이전 세션의 기록을 이어받는 임무에만 있다 */takeover?:{/** 나중에 바꿀 파일. PC가 지금 해시를 보낸다 */targets:string[];/** 서버가 저장된 기록으로 만든 글 */record:string}}|{mode:'WORK';/** 통과한 이해 확인 */understandingRef:RuntimeRefV1;leaseId:string;/** 바꿔도 되는 파일 */targets:string[];/** 끝난 뒤 PC가 직접 실행할 확인 명령. 사람이 적은 글자 그대로다 */checks:string[];/** 적힌 파일의 변경과 적어 둔 확인 명령은 묻지 않는다 */auto:boolean;/** calls는 이번에 더 실행할 수 있는 명령 수 */limits:{calls:number};/** 이어서 하는 실행의 몇 번째인지. more면 잘 끝난 뒤 다음 임무가 이어진다 */run:{id:string;step:number;total:number;more:boolean}|null});
 export type WorkMission=Extract<MissionSnapshot,{mode:'WORK'}>;
 const targets=(v:unknown)=>Array.isArray(v)&&v.length>0&&v.length<=200&&v.every(isRelativeSourceFileV1)&&new Set(v.map(p=>p.toUpperCase())).size===v.length;
 const command=(v:unknown):v is string=>text(v,missionLimits.checkBytes)&&!/[\r\n]/.test(v);
 export const checkCommands=(v:unknown):v is string[]=>Array.isArray(v)&&v.length>0&&v.length<=missionLimits.checks&&v.every(command)&&new Set(v).size===v.length;
 const between=(v:unknown,min:number,max:number)=>Number.isSafeInteger(v)&&(v as number)>=min&&(v as number)<=max;
 export const missionMinutes=(v:unknown):v is number=>between(v,missionLimits.minutes,missionLimits.maxMinutes),missionCalls=(v:unknown):v is number=>between(v,1,missionLimits.calls);
+const takeover=(v:unknown)=>recordV1(v,['targets','record'])&&(Array.isArray(v.targets)&&!v.targets.length||targets(v.targets))&&text(v.record,missionLimits.promptBytes);
 const runStep=(v:unknown)=>v===null||recordV1(v,['id','step','total','more'])&&uuidV1(v.id)&&between(v.total,1,missionLimits.steps)&&between(v.step,1,v.total as number)&&typeof v.more==='boolean'&&(!v.more||(v.step as number)<(v.total as number));
 export const missionRef=(v:MissionSnapshot):RuntimeRefV1=>({id:v.missionId,version:1,contentHash:contentHash(canonicalJson(v))});
 export function readMissionSnapshot(v:unknown):MissionSnapshot{
- const work=(v as any)?.mode==='WORK';
- if(!recordV1(v,[...(work?['understandingRef','leaseId','targets','checks','auto','limits','run']:[]),'schemaVersion','purpose','missionId','projectId','mode','assignmentRef','contextBundleRef','previousRef','registrationRef','prompt','requestedAt','expiresAt'])||v.schemaVersion!==1||v.purpose!=='AGENT_MISSION'||!uuidV1(v.missionId)||!uuidV1(v.projectId)||(work?!refV1(v.understandingRef)||!uuidV1(v.leaseId)||!targets(v.targets)||!checkCommands(v.checks)||typeof v.auto!=='boolean'||!recordV1(v.limits,['calls'])||!missionCalls(v.limits.calls)||!runStep(v.run):v.mode!=='READ')
+ const work=(v as any)?.mode==='WORK',from=!work&&!!v&&typeof v==='object'&&Object.hasOwn(v,'takeover');
+ if(!recordV1(v,[...(work?['understandingRef','leaseId','targets','checks','auto','limits','run']:from?['takeover']:[]),'schemaVersion','purpose','missionId','projectId','mode','assignmentRef','contextBundleRef','previousRef','registrationRef','prompt','requestedAt','expiresAt'])||v.schemaVersion!==1||v.purpose!=='AGENT_MISSION'||!uuidV1(v.missionId)||!uuidV1(v.projectId)||(work?!refV1(v.understandingRef)||!uuidV1(v.leaseId)||!targets(v.targets)||!checkCommands(v.checks)||typeof v.auto!=='boolean'||!recordV1(v.limits,['calls'])||!missionCalls(v.limits.calls)||!runStep(v.run):v.mode!=='READ'||from&&!takeover(v.takeover))
   ||!refV1(v.assignmentRef)||v.contextBundleRef!==null&&!refV1(v.contextBundleRef)||v.previousRef!==null&&!refV1(v.previousRef)||!refV1(v.registrationRef)||!text(v.prompt,missionLimits.promptBytes)||!isoV1(v.requestedAt)||!isoV1(v.expiresAt)||Date.parse(v.expiresAt)<=Date.parse(v.requestedAt))return fail();
  return cloneV1(v) as unknown as MissionSnapshot;
 }
@@ -86,6 +87,9 @@ export function missionProgress(kinds:readonly string[],expired:boolean,reviewed
 }
 export const understandingItems=[['purpose','목적과 이유'],['baseline','기준과 범위'],['decisions','결정과 이유'],['currentPosition','지금 상태'],['gaps','부족한 점'],['nextAction','다음 할 일']] as const;
 export type Understanding=Record<typeof understandingItems[number][0],string>;
+/** 이어받은 세션의 이해를 항목마다 사람이 판정한 것. 맞음이 아니면 이유가 있어야 한다. */
+export interface UnderstandingCheck{code:keyof Understanding;judgement:'MATCH'|'MISMATCH'|'INSUFFICIENT';reason:string}
+export const understandingChecks=(v:unknown):v is UnderstandingCheck[]=>Array.isArray(v)&&v.length===understandingItems.length&&new Set(v.map(c=>c?.code)).size===v.length&&v.every(c=>recordV1(c,['code','judgement','reason'])&&understandingItems.some(([code])=>code===c.code)&&['MATCH','MISMATCH','INSUFFICIENT'].includes(c.judgement)&&(c.reason===''&&c.judgement==='MATCH'||text(c.reason,20_000)));
 /** Agent에게 요구하는 답의 형식. */
 export const understandingSchema={type:'object',additionalProperties:false,required:understandingItems.map(v=>v[0]),properties:Object.fromEntries(understandingItems.map(([key,label])=>[key,{type:'string',description:label}]))};
 export function understandingOf(answer:string):Understanding|null{try{const v:unknown=JSON.parse(answer);return recordV1(v,understandingItems.map(i=>i[0]))&&Object.values(v).every(x=>typeof x==='string')?v as Understanding:null;}catch{return null;}}

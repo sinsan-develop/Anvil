@@ -2,16 +2,16 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {workEvidence} from '../../../contracts/runtime/agent-mission-v1.ts';
 import {ApiClient} from '../../../apps/web/src/api/client.ts';
-import {decideApproval,evidenceOf,evidenceProblem,missionMessage,readMissions,readRuns,runState,startRun,requestMission,requestWork,reviewMission,stopMission,usableContext,waitingApproval} from '../../../apps/web/src/features/session-detail/agent-mission-api.ts';
+import {decideApproval,evidenceOf,evidenceProblem,missionMessage,readMissions,readRuns,runState,startRun,requestMission,requestWork,reviewMission,stopMission,understandingRows,usableContext,waitingApproval} from '../../../apps/web/src/features/session-detail/agent-mission-api.ts';
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,h='a'.repeat(64),ref=(n:number)=>({id:id(n),version:1,contentHash:h}),pid=id(1),session={user:{id:id(2)},clientId:id(3),csrfToken:'x'.repeat(43)} as any,at='2026-12-25T00:00:00.000Z';
 const understanding={purpose:'가',baseline:'나',decisions:'다',currentPosition:'라',gaps:'마',nextAction:'바'};
-const item=(more={})=>({mode:'READ',targets:[],checks:[],stopRequested:false,decisions:[],ref:ref(5),assignmentRef:ref(4),contextBundleRef:null,previousRef:null,prompt:'임무',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z',progress:'결과 제출됨',open:false,events:[{sequence:1,eventId:id(9),kind:'ANSWERED',at,payload:{text:JSON.stringify(understanding),commands:2,declined:0,fileChanges:0}}],answer:JSON.stringify(understanding),understanding,review:null,auto:false,calls:null,run:null,changed:null,...more});
+const item=(more={})=>({mode:'READ',targets:[],checks:[],stopRequested:false,decisions:[],ref:ref(5),assignmentRef:ref(4),contextBundleRef:null,previousRef:null,prompt:'임무',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z',progress:'결과 제출됨',open:false,events:[{sequence:1,eventId:id(9),kind:'ANSWERED',at,payload:{text:JSON.stringify(understanding),commands:2,declined:0,fileChanges:0}}],answer:JSON.stringify(understanding),understanding,review:null,auto:false,calls:null,run:null,changed:null,takeover:null,...more});
 const page=(items:any[]=[item()])=>({projectId:pid,assignmentId:id(4),busy:false,items,observedAt:at});
 test('목록은 이 임무의 것만 읽고, 다른 임무나 깨진 답은 쓰지 않는다',async()=>{
  const urls:string[]=[],read=(v:unknown)=>readMissions(new ApiClient(async url=>{urls.push(String(url));return Response.json(v);}),pid,ref(4));
  assert.equal((await read(page())).items[0]!.progress,'결과 제출됨');assert.deepEqual(urls,[`/api/v1/projects/${pid}/agent-missions?assignmentId=${id(4)}`]);
- for(const bad of [{...page(),projectId:id(8)},page([item({assignmentRef:ref(8)})]),page([item({understanding:{purpose:'가'}})]),page([item({progress:1})]),page([item({review:{decision:'OTHER',reason:'',reviewedAt:at}})]),{...page(),extra:1},{...page(),busy:'예'},page([item({auto:1})]),page([item({calls:'1'})]),page([item({run:{id:id(6),step:1}})]),page([item({changed:{since:'어제',paths:[]}})]),page([item({mode:'OTHER'})]),page([item({stopRequested:1})]),page([item({decisions:[{approvalId:id(7),decision:'MAYBE'}]})])])await assert.rejects(read(bad),{code:'RESPONSE_INVALID'});
+ for(const bad of [{...page(),projectId:id(8)},page([item({assignmentRef:ref(8)})]),page([item({understanding:{purpose:'가'}})]),page([item({progress:1})]),page([item({review:{decision:'OTHER',reason:'',checks:null,reviewedAt:at}})]),{...page(),extra:1},{...page(),busy:'예'},page([item({auto:1})]),page([item({calls:'1'})]),page([item({run:{id:id(6),step:1}})]),page([item({changed:{since:'어제',paths:[]}})]),page([item({mode:'OTHER'})]),page([item({takeover:1})]),page([item({review:{decision:'REVISE',reason:'',checks:[{code:'gaps'}],reviewedAt:at}})]),page([item({stopRequested:1})]),page([item({decisions:[{approvalId:id(7),decision:'MAYBE'}]})])])await assert.rejects(read(bad),{code:'RESPONSE_INVALID'});
 });
 test('응답을 잃고 다시 누르면 같은 요청을 보내 임무가 두 개 생기지 않는다',async()=>{
  const sent:any[]=[];let lose=true;const client=new ApiClient(async(url,o)=>{
@@ -21,6 +21,10 @@ test('응답을 잃고 다시 누르면 같은 요청을 보내 임무가 두 �
  const first=await requestMission(o,ref(4),null).catch(e=>e);assert.equal(first.code,'CONNECTION_LOST');assert.ok(first.command);
  assert.deepEqual(await requestMission({...o,command:first.command},ref(4),null),ref(5));assert.deepEqual(sent[0],sent[1]);assert.equal(sent[0][0],`/api/v1/projects/${pid}/agent-missions`);assert.deepEqual(sent[0][1].payload,{assignmentRef:ref(4),contextBundleRef:null});assert.equal(sent[0][2],sent[0][1].commandId);
  await reviewMission(o,ref(5),'REVISE','이유');assert.deepEqual(sent[2][1].payload,{missionRef:ref(5),decision:'REVISE',reason:'이유'});assert.equal(sent[2][1].operation,'reviewAgentMission');
+});
+test('이어받기 요청과 여섯 항목의 판정을 그대로 보낸다',async()=>{
+ const sent:any[]=[],client=new ApiClient(async(_url,o)=>{const body=JSON.parse(String(o!.body));sent.push(body);return Response.json({commandId:body.commandId,projectId:pid,status:'APPLIED',data:{ref:ref(5)}});}),o={client,session,projectId:pid,control:async()=>3,command:null as any},checks=understandingRows.map(([code])=>({code,judgement:'MATCH' as const,reason:''}));
+ await requestMission(o,ref(4),null,true);await reviewMission(o,ref(5),'ACCEPTED','',checks);assert.deepEqual(sent.map(v=>v.payload),[{assignmentRef:ref(4),contextBundleRef:null,takeover:true},{missionRef:ref(5),decision:'ACCEPTED',reason:'',checks}]);
 });
 test('맥락 자료는 빠진 것이 없고 지금 원본과 맞는 것만 붙인다',()=>{
  const row=(n:number,more={})=>({ref:ref(n),missingRequired:[],excluded:[],currentCheck:{state:'MATCHED_METADATA',issues:[]},...more}) as any;

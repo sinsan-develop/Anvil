@@ -3,7 +3,7 @@ import type {PoolClient} from 'pg';
 import {canonicalJson} from '../../../../contracts/canonical.ts';
 import {isVersionRef} from '../../../../contracts/references.ts';
 import type {VersionRef} from '../../../../contracts/generated-types.ts';
-import {checkCommands,missionBodyHash,missionCalls,missionEnds,missionExchangeBytes,missionLimits,missionMinutes,missionProgress,missionRef,readMissionBody,readMissionEvent,readMissionExchange,readMissionReply,readMissionSnapshot,understandingOf,type MissionSnapshot} from '../../../../contracts/runtime/agent-mission-v1.ts';
+import {checkCommands,missionBodyHash,missionCalls,missionEnds,missionExchangeBytes,missionLimits,missionMinutes,missionProgress,missionRef,readMissionBody,readMissionEvent,readMissionExchange,readMissionReply,readMissionSnapshot,understandingChecks,understandingItems,understandingOf,type MissionSnapshot,type UnderstandingCheck} from '../../../../contracts/runtime/agent-mission-v1.ts';
 import {readRunSnapshot,runRef,type RunStep} from '../../../../contracts/runtime/agent-run-v1.ts';
 import {recordV1,uuidV1} from '../../../../contracts/runtime/validation-v1.ts';
 import {readWriterHead} from '../../../../contracts/runtime/project-writer-authority-v1.ts';
@@ -17,6 +17,7 @@ import type {ProjectMethodologies} from '../methodologies/project-methodologies.
 import type {ProjectContexts} from '../context/project-contexts.ts';
 import {startContextBody} from './normal-start-context-body.ts';
 import {missionPrompt,workPrompt} from './mission-prompt.ts';
+import {takeoverRecord} from './mission-takeover.ts';
 import {registrationRow} from './writer-authority-source.ts';
 
 export const agentMissionOperations=['requestAgentMission','reviewAgentMission','requestAgentWork','stopAgentMission','decideAgentMissionApproval','startAgentRun'] as const;
@@ -33,6 +34,9 @@ export function changedSince(now:readonly {kind:string;payload:any}[],before:rea
  const old=end?.map(f=>[f.path,f.after] as const)??start?.map(f=>[f.path,f.hash] as const);if(!files||!old)return null;const known=new Map(old);
  return{since:end?'FINISHED':'STARTED',paths:files.filter(f=>known.has(f.path)&&known.get(f.path)!==f.hash).map(f=>f.path)};
 }
+const writeTargets=(d:{allowedScopes:{targets:{relativePath:string;access:string}[]}[]})=>d.allowedScopes.flatMap(s=>s.targets.filter(t=>t.access==='WRITE').map(t=>t.relativePath)),readOf=(s:StoredSnapshot)=>s.mode==='READ'?s.takeover:undefined;
+/** 고칠 점에 항목별 판정을 함께 적는다. */
+const reasonOf=(r:{reason:string;checks:UnderstandingCheck[]|null})=>[r.reason,...(r.checks??[]).filter(c=>c.judgement!=='MATCH').map(c=>`- ${understandingItems.find(([code])=>code===c.code)![1]}: ${c.judgement==='MISMATCH'?'다름':'부족'} · ${c.reason}`)].join('\n');
 /** 이해 확인(READ)과 파일 작업(WORK) 임무. 실제 실행은 등록된 PC가 한다. 서버는 PC가 보낸 기록만 상태로 보여 준다. */
 export class AgentMissions{
  readonly access:AccessRepository;readonly runtime:WriterRuntimeV1;readonly confirmations:ProjectAssignmentConfirmations;readonly contexts:ProjectContexts;readonly methods:Pick<ProjectMethodologies,'readApplication'>;
@@ -66,11 +70,14 @@ export class AgentMissions{
   await db.query('SELECT anvil.agent_mission_request($1,$2,$3,$4,$5,$6::jsonb)',[actor.authSession!.id,actor.actorId,actor.clientId,request.projectId,receipt.id,canonicalJson({ref,snapshot})]);return receipt.result;
  }
  async #request(db:PoolClient,actor:AuthenticatedIdentity,request:ProjectCommand,policyRef:VersionRef){
-  const p=request.payload,pid=request.projectId;if(!recordV1(p,['assignmentRef','contextBundleRef'])||!isVersionRef(p.assignmentRef)||p.contextBundleRef!==null&&!isVersionRef(p.contextBundleRef))throw new AuthFailure('MISSION_INPUT_INVALID',422);
+  const p=request.payload,pid=request.projectId;if(!recordV1(p,['assignmentRef','contextBundleRef',...(p?.takeover===true?['takeover']:[])])||!isVersionRef(p.assignmentRef)||p.contextBundleRef!==null&&!isVersionRef(p.contextBundleRef))throw new AuthFailure('MISSION_INPUT_INVALID',422);
   const {assignment,registration}=await this.#basis(db,actor,pid,p.assignmentRef),context=await this.#context(db,actor,pid,assignment.ref,p.contextBundleRef);
-  const last=(await this.#rows(db,actor,pid,assignment.ref.id)).find(m=>m.snapshot.mode==='READ'),revise=last?.review?.decision==='REVISE'?last:null;
-  const prompt=missionPrompt({definition:assignment.snapshot.definition,context,previous:revise?{answer:revise.events.find(e=>e.kind==='ANSWERED')!.payload.text,reason:revise.review!.reason}:null});
-  return this.#save(db,actor,request,policyRef,{mode:'READ',assignmentRef:assignment.ref,contextBundleRef:p.contextBundleRef,previousRef:revise?.ref??null,registrationRef:registration.ref,prompt},'AGENT_MISSION_REQUESTED','READ_ONLY_AGENT_MISSION');
+  const rows=await this.#rows(db,actor,pid,assignment.ref.id),last=rows.find(m=>m.snapshot.mode==='READ'),revise=last?.review?.decision==='REVISE'?last:null,{definition}=assignment.snapshot;
+  // 이어받기를 고쳐 달라고 했으면 고친 답도 이어받기다.
+  const from=p.takeover===true||revise!==null&&readOf(revise.snapshot)!==undefined;if(from&&!rows.length)throw new AuthFailure('MISSION_TAKEOVER_EMPTY',409);
+  const takeover=from?{targets:writeTargets(definition),record:takeoverRecord(rows,definition)}:null;
+  const prompt=missionPrompt({definition,context,...(takeover?{record:takeover.record}:{}),previous:revise?{answer:revise.events.find(e=>e.kind==='ANSWERED')!.payload.text,reason:reasonOf(revise.review!)}:null});
+  return this.#save(db,actor,request,policyRef,{mode:'READ',assignmentRef:assignment.ref,contextBundleRef:p.contextBundleRef,previousRef:revise?.ref??(takeover?rows[0]!.ref:null),registrationRef:registration.ref,prompt,...(takeover?{takeover}:{})},'AGENT_MISSION_REQUESTED','READ_ONLY_AGENT_MISSION');
  }
  /** 파일 작업. 사람이 통과시킨 이해 확인 그대로, 지금 활성인 쓰기 권한 안에서만 시킨다. 범위와 권한의 최종 대조는 DB가 한다. */
  async #work(db:PoolClient,actor:AuthenticatedIdentity,request:ProjectCommand,policyRef:VersionRef){
@@ -91,8 +98,8 @@ export class AgentMissions{
  async step(db:PoolClient,actor:AuthenticatedIdentity,pid:string,p:{assignmentRef:VersionRef;understandingRef:VersionRef;checks:string[]}){
   const {assignment,head,registration}=await this.#basis(db,actor,pid,p.assignmentRef),rows=await this.#rows(db,actor,pid,assignment.ref.id),last=rows.find(m=>m.snapshot.mode==='READ'),work=rows.find(m=>m.snapshot.mode==='WORK'),revise=work?.review?.decision==='REVISE'?work:null,broken=work&&!work.events.some(e=>e.kind==='ANSWERED')?work:null;
   if(!last||!same(last.ref,p.understandingRef)||last.review?.decision!=='ACCEPTED')throw new AuthFailure('MISSION_UNDERSTANDING_REQUIRED',409);if(head.snapshot.leaseId===null)throw new AuthFailure('MISSION_WRITER_REQUIRED',409);
-  const targets=assignment.snapshot.definition.allowedScopes.flatMap((s:{targets:{relativePath:string;access:string}[]})=>s.targets.filter(t=>t.access==='WRITE').map(t=>t.relativePath));if(!targets.length)throw new AuthFailure('MISSION_SCOPE_CONFLICT',409);
-  const {contextBundleRef}=last.snapshot,prompt=workPrompt({definition:assignment.snapshot.definition,context:await this.#context(db,actor,pid,assignment.ref,contextBundleRef),understanding:last.events.find(e=>e.kind==='ANSWERED')!.payload.text,targets,checks:p.checks,interrupted:broken!==null,previous:revise?{answer:revise.events.find(e=>e.kind==='ANSWERED')!.payload.text,reason:revise.review!.reason}:null});
+  const targets=writeTargets(assignment.snapshot.definition);if(!targets.length)throw new AuthFailure('MISSION_SCOPE_CONFLICT',409);
+  const {contextBundleRef}=last.snapshot,prompt=workPrompt({definition:assignment.snapshot.definition,context:await this.#context(db,actor,pid,assignment.ref,contextBundleRef),understanding:last.events.find(e=>e.kind==='ANSWERED')!.payload.text,targets,checks:p.checks,interrupted:broken!==null,...(readOf(last.snapshot)?{record:readOf(last.snapshot)!.record}:{}),previous:revise?{answer:revise.events.find(e=>e.kind==='ANSWERED')!.payload.text,reason:revise.review!.reason}:null});
   return{step:{assignmentRef:assignment.ref,contextBundleRef,previousRef:(revise??broken)?.ref??null,prompt,understandingRef:last.ref,targets,checks:p.checks},title:assignment.snapshot.definition.goal as string,nodeId:assignment.snapshot.definition.taskRef.nodeId as string,registration,leaseId:head.snapshot.leaseId};
  }
  /** 중지와 도구 승인. 여기서는 사람의 결정만 저장하고, 실제로 적용됐는지는 PC가 보낸 기록으로만 안다. */
@@ -104,12 +111,12 @@ export class AgentMissions{
   return receipt.result;
  }
  async #review(db:PoolClient,actor:AuthenticatedIdentity,request:ProjectCommand,policyRef:VersionRef){
-  const p=request.payload;if(!recordV1(p,['missionRef','decision','reason'])||!isVersionRef(p.missionRef)||p.decision!=='ACCEPTED'&&p.decision!=='REVISE'||typeof p.reason!=='string'||!p.reason.isWellFormed()||p.reason.includes('\0')||Buffer.byteLength(p.reason)>20_000||p.decision==='REVISE'&&!p.reason.trim())throw new AuthFailure('MISSION_INPUT_INVALID',422);
+  const p=request.payload;const checks=p?.checks??null;if(!recordV1(p,['missionRef','decision','reason',...(checks===null?[]:['checks'])])||checks!==null&&!understandingChecks(checks)||!isVersionRef(p.missionRef)||p.decision!=='ACCEPTED'&&p.decision!=='REVISE'||typeof p.reason!=='string'||!p.reason.isWellFormed()||p.reason.includes('\0')||Buffer.byteLength(p.reason)>20_000||p.decision==='REVISE'&&!p.reason.trim())throw new AuthFailure('MISSION_INPUT_INVALID',422);
   const work=(await this.#rows(db,actor,request.projectId,null)).find(m=>same(m.ref,p.missionRef))?.snapshot.mode==='WORK',receipt=await persistProjectReceipt(db,actor,request,p.missionRef,{status:'AGENT_MISSION_REVIEWED',decision:p.decision},policyRef,work?'HUMAN_WORK_REVIEW':'HUMAN_UNDERSTANDING_REVIEW');
-  await db.query('SELECT anvil.agent_mission_review($1,$2,$3,$4,$5,$6::jsonb,$7,$8)',[actor.authSession!.id,actor.actorId,actor.clientId,request.projectId,receipt.id,canonicalJson(p.missionRef),p.decision,p.reason]);return receipt.result;
+  await db.query('SELECT anvil.agent_mission_review($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb)',[actor.authSession!.id,actor.actorId,actor.clientId,request.projectId,receipt.id,canonicalJson(p.missionRef),p.decision,p.reason,checks&&canonicalJson(checks)]);return receipt.result;
  }
  async #rows(db:PoolClient,actor:AuthenticatedIdentity,pid:string,/** null이면 프로젝트 전체 */assignmentId:string|null){
-  return(await db.query('SELECT anvil.agent_mission_read($1,$2,$3,$4,$5) AS rows',[actor.authSession!.id,actor.actorId,actor.clientId,pid,assignmentId])).rows[0].rows as {ref:VersionRef;snapshot:StoredSnapshot;expired:boolean;stopRequested:boolean;decisions:{approvalId:string;decision:'ACCEPT'|'DECLINE'}[];events:any[];review:{decision:'ACCEPTED'|'REVISE';reason:string;reviewedAt:string}|null}[];
+  return(await db.query('SELECT anvil.agent_mission_read($1,$2,$3,$4,$5) AS rows',[actor.authSession!.id,actor.actorId,actor.clientId,pid,assignmentId])).rows[0].rows as {ref:VersionRef;snapshot:StoredSnapshot;expired:boolean;stopRequested:boolean;decisions:{approvalId:string;decision:'ACCEPT'|'DECLINE'}[];events:any[];review:{decision:'ACCEPTED'|'REVISE';reason:string;checks:UnderstandingCheck[]|null;reviewedAt:string}|null}[];
  }
  /** 마지막으로 시작한 실행과, 지금 파일 작업을 시작할 수 있는 임무. */
  async runs(token:string,pid:string){
@@ -123,7 +130,7 @@ export class AgentMissions{
   if(!uuidV1(pid)||!uuidV1(assignmentId))throw new AuthFailure('INPUT_INVALID',400);
   return this.access.authenticated(token,null,async(db,actor)=>({projectId:pid,assignmentId,busy:(await this.#rows(db,actor,pid,null)).some(r=>r.snapshot.assignmentRef.id!==assignmentId&&open(r)),items:(await this.#rows(db,actor,pid,assignmentId)).map((row,n,all)=>{
    const events=row.events.map(readMissionEvent),answer=events.find(e=>e.kind==='ANSWERED');
-   return{ref:row.ref,mode:row.snapshot.mode,targets:row.snapshot.mode==='WORK'?row.snapshot.targets:[],/* C4 때 만든 기록에는 없다. */checks:row.snapshot.mode==='WORK'?row.snapshot.checks??[]:[],assignmentRef:row.snapshot.assignmentRef,contextBundleRef:row.snapshot.contextBundleRef,previousRef:row.snapshot.previousRef,prompt:row.snapshot.prompt??null,auto:row.snapshot.mode==='WORK'?row.snapshot.auto??false:false,calls:row.snapshot.mode==='WORK'?row.snapshot.limits?.calls??null:null,run:row.snapshot.mode==='WORK'?row.snapshot.run??null:null,changed:row.snapshot.mode==='WORK'?changedSince(events,all.slice(n+1).find(r=>r.snapshot.mode==='WORK')?.events):null,requestedAt:row.snapshot.requestedAt,expiresAt:row.snapshot.expiresAt,progress:missionProgress(events.map(e=>e.kind),row.expired,row.review!==null,row.stopRequested),open:open(row),stopRequested:row.stopRequested,decisions:row.decisions,events,answer:answer?.kind==='ANSWERED'?answer.payload.text:null,understanding:answer?.kind==='ANSWERED'&&row.snapshot.mode==='READ'?understandingOf(answer.payload.text):null,review:row.review};
+   return{ref:row.ref,mode:row.snapshot.mode,targets:row.snapshot.mode==='WORK'?row.snapshot.targets:[],/* C4 때 만든 기록에는 없다. */checks:row.snapshot.mode==='WORK'?row.snapshot.checks??[]:[],assignmentRef:row.snapshot.assignmentRef,contextBundleRef:row.snapshot.contextBundleRef,previousRef:row.snapshot.previousRef,prompt:row.snapshot.prompt??null,auto:row.snapshot.mode==='WORK'?row.snapshot.auto??false:false,calls:row.snapshot.mode==='WORK'?row.snapshot.limits?.calls??null:null,run:row.snapshot.mode==='WORK'?row.snapshot.run??null:null,takeover:readOf(row.snapshot)?.record??null,changed:changedSince(events,all.slice(n+1).find(r=>r.snapshot.mode==='WORK'||r.events.some(e=>e.kind==='BASELINE'))?.events),requestedAt:row.snapshot.requestedAt,expiresAt:row.snapshot.expiresAt,progress:missionProgress(events.map(e=>e.kind),row.expired,row.review!==null,row.stopRequested),open:open(row),stopRequested:row.stopRequested,decisions:row.decisions,events,answer:answer?.kind==='ANSWERED'?answer.payload.text:null,understanding:answer?.kind==='ANSWERED'&&row.snapshot.mode==='READ'?understandingOf(answer.payload.text):null,review:row.review};
   }),observedAt:new Date().toISOString()}));
  }
  /** 등록된 PC의 왕복. 서명과 본문 해시가 맞을 때만 기록을 붙인다. */

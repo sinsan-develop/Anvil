@@ -40,9 +40,13 @@ async function readSnapshot(db:PoolClient,pid:string,id:string|null=null,generat
  const fixed=row.fixed_row===null?null:stored(row.fixed_row);if(fixed&&(fixed.snapshot.projectId!==pid||fixed.ref.id!==id||fixed.ref.version!==generation))throw Error();return{current,fixed,observedAt:row.observed_at.toISOString()};
  }catch{throw activationUnavailable();}
 }
-export function assertProductionDesignActivationReady(_relations:ActivationRelations):never{
- // §6의 실제 영향 완전성/OS writer 회수 공급자는 아직 없다. 빈 gap/합성 row/무이력도 통과시킬 수 없다.
- throw new AuthFailure('DESIGN_ACTIVATION_NOT_READY',412);
+/** 보관된 관계만으로는 통과시키지 않는다. blocked는 DB가 영향 검토와 실행 중인 임무를 직접 확인한 답이고, null일 때만 적용한다. */
+export function assertProductionDesignActivationReady(_relations:ActivationRelations,blocked?:string|null):void{
+ if(blocked!==null)throw new AuthFailure(blocked??'DESIGN_ACTIVATION_NOT_READY',412);
+}
+/** 영향 검토가 끝났는지와 영향받는 임무가 실행 중인지. 확인하지 못하면 준비되지 않은 것으로 본다. */
+async function activationBlocked(db:PoolClient,pid:string,impactRef:VersionRef):Promise<string|null|undefined>{
+ try{return(await db.query('SELECT anvil.design_change_blocked($1,$2::jsonb) blocked',[pid,JSON.stringify(impactRef)])).rows[0]?.blocked;}catch{return undefined;}
 }
 interface ReservedIds{serverCommandId:string;consumptionId:string}
 interface ReceiptPort{reserve:()=>ReservedIds;persist:(value:{record:BaselineActivationRecord;serverCommandId:string;consumptionId:string;reservation:ReservedIds})=>Promise<{result:any;id:string;consumptionId?:string}>}
@@ -77,8 +81,7 @@ export class ProjectBaselineActivations{
  }
  async activate(db:PoolClient,actor:AuthenticatedIdentity,c:ProjectCommand,policyRef:VersionRef){
   const input=readDesignActivationInput(c.payload),relations=await this.assertCandidateCurrent(db,actor,c.projectId,{targetRef:input.changeRef,expectedVersion:c.expectedVersion,baselineRefs:c.baselineRefs},input);
-  assertProductionDesignActivationReady(relations);
-  // 미래의 별도 실제 안전 선행이 채워져도 같은 내부 routine/한 transaction을 소비한다. 현재는 위에서 항상412다.
+  assertProductionDesignActivationReady(relations,await activationBlocked(db,c.projectId,input.impactRef));
   return applyBaselineActivationInTransaction({db,actor,command:c,policyRef,relations,receiptPort:{reserve:()=>reserveActivationReceiptIds(this.#documents),persist:async({record,reservation})=>persistProjectReceipt(db,actor,c,record.ref,{status:'DESIGN_BASELINE_ACTIVATED',snapshot:record.snapshot,executionAuthorized:false,dispatchPerformed:false},policyRef,'DESIGN_BASELINE_ACTIVATED',reservation)}});
  }
 }
