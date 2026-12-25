@@ -86,6 +86,7 @@ function fixture(){
    return Response.json({operationId:f.decisionId,commandId:command.commandId,projectId:pid,status:'APPLIED',targetId:ref.id,version:1,data:receipt,evidenceRefs:[],warnings:[],serverReceivedAt:f.at});
   }
   if(['/permission-policy','/execution-preparation-state','/role-bindings/','/context?','/context/','/connection-candidates/','/capability-reports/','/limit-policies/'].some(part=>path.includes(part)))return protectedTransport.client.transport(url,init);
+  if(path==='/api/v1/projects/'+pid+'/agent-runs')return Response.json({projectId:pid,run:null,ready:[],observedAt:new Date().toISOString()});
   if(path.startsWith('/api/v1/projects/'+pid+'/agent-missions?assignmentId='))return Response.json({projectId:pid,assignmentId:path.split('=')[1],busy:false,items:[],observedAt:new Date().toISOString()});
   q.unexpected.push(path);return Response.json({code:'NOT_FOUND'},{status:404});
  };

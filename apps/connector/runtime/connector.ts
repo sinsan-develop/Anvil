@@ -18,6 +18,7 @@ import {desktopFolder,onEnter,openBrowser,pickFolder,shortcutText} from './deskt
 import {findRegistration,registerHost} from './register-host.ts';
 import {CodexMissionRunner} from './codex-mission-runner.ts';
 import {MissionAgent} from './mission-agent.ts';
+import {SourceFileAgent} from './source-file-agent.ts';
 import {TrustHttpsClient} from './trust-https.ts';
 import {WriterAgent} from './writer-agent.ts';
 import {writerHttpsPost,writerServer} from './writer-https.ts';
@@ -104,7 +105,7 @@ const fatal=new Set([...Object.keys(endings),'WRITER_PROOF_INVALID','CONNECTOR_T
 const unreachable=new Set(['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT','CONNECTOR_TLS_FAILED']);
 /** held는 부른 쪽이 이미 이 PC의 단독 실행을 잡고 있다는 뜻이다. */
 async function watch(home:ConnectorHome,codex:FindCodex,folder:string|undefined,held=false){
- const cwd=workFolder(home,folder),{config,server}=connected(home),release=held?()=>{}:await single(config.keyId);
+ const cwd=workFolder(home,folder),{config,server}=connected(home),files=new SourceFileAgent({identity:config.connection!.identity,cwd,server,notify:say}),release=held?()=>{}:await single(config.keyId);
  try{
   let last='',revoked=false,agent:WriterAgent|null=null,mission:MissionAgent|null=null,agentProcess:CodexAgentProcess|null=null;const once=(text:string)=>{if(text!==last){last=text;say(text);}},count=async()=>(await remainingProcesses(runOptions(home)).catch(()=>null))?.length??null;
   // 서버가 확인한 Codex를 첫 답에서 알고 고른다. 없으면 설치될 때까지 기다린다.
@@ -120,7 +121,7 @@ async function watch(home:ConnectorHome,codex:FindCodex,folder:string|undefined,
   };
   const stop=new AbortController();for(const signal of ['SIGINT','SIGHUP'] as const)process.once(signal,()=>{stop.abort();});say('요청을 기다립니다. 끝내려면 Ctrl+C를 누르세요.');
   while(!stop.signal.aborted){
-   try{agent??=await prepared();if(agent){const v=await agent.step();once(`쓰기 권한 ${v.phase??'기록 없음'}, 프로세스 ${v.processes??'확인 안 됨'}`);await (mission as MissionAgent|null)?.step();}}
+   try{agent??=await prepared();if(agent){const v=await agent.step();once(`쓰기 권한 ${v.phase??'기록 없음'}, 프로세스 ${v.processes??'확인 안 됨'}`);await (mission as MissionAgent|null)?.step();}await files.step();}
    catch(error){const code=(error as Error).message;once(endings[code]??waitings[code]??'확인하지 못했습니다: '+code);if(fatal.has(code)){revoked=code==='WRITER_REGISTRATION_REVOKED';if(!revoked)process.exitCode=1;break;}}
    // 임무를 하는 동안은 중지와 승인을 빨리 받는다.
    await sleep((mission as MissionAgent|null)?.running?2000:5000,undefined,{signal:stop.signal}).catch(()=>{});

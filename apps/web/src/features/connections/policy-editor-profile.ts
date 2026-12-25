@@ -19,7 +19,7 @@ export const policyEditorOperations={
   ['prepareAssignment','임무 초안 저장'],['reviewAssignmentContent','임무 내용 검토'],['confirmAssignment','임무 별도 확정'],['buildTaskContext','임무 맥락 구성'],
   ['readNormalUnderstandingResponse','최초 이해 자료 탐색 요청 (AUTO 허용 시)'],
   ['createTransferManifest','불변 인계본 저장'],['readTransferManifest','불변 인계본 고정 조회'],
-  ['defineProjectRole','프로젝트 책임 역할 정의'],['bindResponsibleSession','책임 세션 예약'],['prepareExecution','실행 준비 기록'],['reviewUnderstanding','임무 이해 검토'],['requestAgentMission','읽기 전용 임무 요청'],['reviewAgentMission','임무 답변 확인'],['requestAgentWork','파일 작업 요청'],['stopAgentMission','임무 중지'],['decideAgentMissionApproval','명령·파일 변경 승인'],['createTransferPreparationRecord','인계 준비기록 저장'],['readTransferPreparationRecord','인계 준비기록 고정 조회'],['prepareNativeBoundary','실행 경계 준비 원명령 저장'],['readNativePreparationAuthority','실행 경계 준비 고정 조회'],
+  ['defineProjectRole','프로젝트 책임 역할 정의'],['bindResponsibleSession','책임 세션 예약'],['prepareExecution','실행 준비 기록'],['reviewUnderstanding','임무 이해 검토'],['requestAgentMission','읽기 전용 임무 요청'],['reviewAgentMission','임무 답변 확인'],['requestAgentWork','파일 작업 요청'],['requestSourceFile','작업 폴더의 파일 확인'],['startAgentRun','여러 임무 이어서 요청'],['stopAgentMission','임무 중지'],['decideAgentMissionApproval','명령·파일 변경 승인'],['createTransferPreparationRecord','인계 준비기록 저장'],['readTransferPreparationRecord','인계 준비기록 고정 조회'],['prepareNativeBoundary','실행 경계 준비 원명령 저장'],['readNativePreparationAuthority','실행 경계 준비 고정 조회'],
   ['establishProjectWriterBoundary','쓰기 경계 확인 요청'],['revokeProjectWriterAuthority','쓰기 권한 회수 요청'],['readProjectWriterAuthority','쓰기 권한 상태 조회']
  ],
  PROJECT_LIMITS:[['applyLimitPolicy','한도 정책 작성·개정'],['revokeLimitPolicy','한도 정책 회수']],

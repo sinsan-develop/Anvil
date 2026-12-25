@@ -68,7 +68,7 @@ test('프로그램을 끝내면 실행을 멈추고 그 사실을 마지막으�
  const s=server(mission()),r=runner(),agent=open(s,r,folder());await agent.step();r.calls[0].received();await agent.stop();assert.equal(r.stops(),1);assert.deepEqual(s.got.at(-1)!.payload,{code:'CONNECTOR_STOPPED'});
 });
 
-const settle=async()=>{for(let i=0;i<5;i++)await tick();},writing=()=>mission({mode:'WORK',understandingRef:{id:randomUUID(),version:1,contentHash:hash},leaseId:randomUUID(),targets:['src/a.ts'],checks:['npm test']});
+const settle=async()=>{for(let i=0;i<5;i++)await tick();},workRest={auto:false,limits:{calls:50},run:null},writing=(more:object={})=>mission({mode:'WORK',understandingRef:{id:randomUUID(),version:1,contentHash:hash},leaseId:randomUUID(),targets:['src/a.ts'],checks:['npm test'],...workRest,...more});
 test('중지를 요청하면 멈춘 뒤 남은 프로세스를 세어 한 번만 알린다',async()=>{
  const s=server(mission()),r=runner(),agent=open(s,r,folder());await agent.step();r.calls[0].received();s.state.stop=true;await agent.step();await settle();await agent.step();await settle();await agent.step();
  assert.equal(r.stops(),1);assert.deepEqual(s.got.map(e=>e.kind),['DELIVERED','RECEIVED','STOPPED']);assert.deepEqual(s.got[2]!.payload,{processes:0});
@@ -110,7 +110,7 @@ test('Codex에는 읽기 권한과 답의 형식을 넘기고, 마지막 답과 
  const calls:any[]=[],order:string[]=[];let started=false;
  const session:any={tokenSeen:false,call:async(method:string,p:any)=>{calls.push([method,p]);return{thread:{id:'t'}};},turn:async(o:any)=>{calls.push(['turn',o]);o.onStarted('u');o.onItem({type:'commandExecution'});return{turnId:'u',status:'completed',errorCode:null,approvals:[{answer:'decline'}],items:[{type:'agentMessage',text:'살펴보겠습니다'},{type:'commandExecution',status:'completed'},{type:'fileChange',status:'declined'},{type:'agentMessage',text:'{"purpose":"x"}'}]};}};
  const process:any={threads:new Map(),get session(){return started?session:null;},start:async()=>{order.push('start');started=true;},stop:async()=>{order.push('stop');}};
- const run=()=>new CodexMissionRunner({process,cwd:work,ready:async()=>{order.push('ready');t.mock.timers.tick(300);}}).run({prompt:'임무',targets:null,checks:[],approve:async()=>'DECLINE',timeoutMs:1000,received:()=>order.push('received'),progress:(c,d)=>order.push(`progress ${c} ${d}`)});
+ const run=()=>new CodexMissionRunner({process,cwd:work,ready:async()=>{order.push('ready');t.mock.timers.tick(300);}}).run({prompt:'임무',targets:null,checks:[],calls:null,auto:false,keep:false,baseline:()=>{},approve:async()=>'DECLINE',timeoutMs:1000,received:()=>order.push('received'),progress:(c,d)=>order.push(`progress ${c} ${d}`)});
  assert.deepEqual(await run(),{text:'{"purpose":"x"}',commands:1,declined:1,fileChanges:0,evidence:null});assert.deepEqual(order,['ready','start','received','progress 1 0','stop']);assert.equal(process.threads.get('t'),'u');
  assert.equal(calls[0][1].permissions,readPermissions);assert.equal(calls[0][1].ephemeral,true);assert.equal(calls[1][1].permissions,readPermissions);assert.equal(calls[1][1].outputSchema.required.length,6);/* 켜기 전에 쓴 시간은 뺀다. */assert.equal(calls[1][1].timeoutMs,700);
  const good=session.turn;session.turn=async()=>({status:'failed',errorCode:'usageLimitExceeded',approvals:[],items:[]});await assert.rejects(run(),{message:'AGENT_USAGE_LIMIT_EXCEEDED'});assert.equal(order.at(-1),'stop');
@@ -120,13 +120,13 @@ test('Codex에는 읽기 권한과 답의 형식을 넘기고, 마지막 답과 
 });
 test('로그인을 기다리는 동안 멈추면 바로 끝나고 Codex를 켜지 않는다',async()=>{
  const order:string[]=[],process:any={threads:new Map(),session:null,start:async()=>{order.push('start');},stop:async()=>{order.push('stop');}},runner=new CodexMissionRunner({process,cwd:work,ready:()=>new Promise(()=>{})});
- const running=runner.run({prompt:'임무',targets:null,checks:[],approve:async()=>'DECLINE',timeoutMs:60_000,received:()=>{},progress:()=>{}});await runner.stop();await assert.rejects(running,{message:'AGENT_STOPPED'});assert.ok(!order.includes('start'));
+ const running=runner.run({prompt:'임무',targets:null,checks:[],calls:null,auto:false,keep:false,baseline:()=>{},approve:async()=>'DECLINE',timeoutMs:60_000,received:()=>{},progress:()=>{}});await runner.stop();await assert.rejects(running,{message:'AGENT_STOPPED'});assert.ok(!order.includes('start'));
 });
 test('파일 작업은 이미 켜 둔 쓰기용 Codex에 시키고, 켜져 있지 않으면 새로 켜지 않는다',async()=>{
  const calls:any[]=[],order:string[]=[],answers:string[]=[];let on=true,broken=false;
  const session:any={tokenSeen:false,call:async(method:string,p:any)=>{calls.push([method,p]);if(method==='command/exec'){if(broken)throw Error('TRIAL_CONNECTION_CLOSED');return{exitCode:0,stdout:'통과',stderr:''};}return{thread:{id:'t'},model:'모델'};},turn:async(o:any)=>{calls.push(['turn',o]);o.onStarted('u');for(const [method,p,changes] of [['item/commandExecution/requestApproval',{cwd:dir,command:'npm test'},[]],['item/fileChange/requestApproval',{},[{path:'src/b.ts',kind:{type:'update'},diff:'x'}]]] as any)answers.push((await o.gate.decide(method,p,changes)).answer);return{turnId:'u',status:'completed',errorCode:null,approvals:[{answer:'accept'},{answer:'decline'}],items:[{type:'fileChange',status:'completed',changes:[{path:'src/a.ts'},{path:'src/c.ts'},{path:'src/d.ts'}]},{type:'fileChange',status:'completed',changes:[{path:'src/a.ts'}]},{type:'agentMessage',text:'끝냈습니다'}]};}};
  const process:any={threads:new Map(),get session(){return on?session:null;},count:async()=>2,start:async()=>{order.push('start');},stop:async()=>{order.push('stop');}},dir=folder(),runner=new CodexMissionRunner({process,cwd:dir,version:'0.172.0'});
- const run=()=>runner.run({prompt:'작업',targets:['src/a.ts'],checks:['npm test'],approve:async()=>'ACCEPT',timeoutMs:60_000,received:()=>{},progress:(c,d)=>order.push(`progress ${c} ${d}`)});
+ const run=()=>runner.run({prompt:'작업',targets:['src/a.ts'],checks:['npm test'],calls:50,auto:false,keep:false,baseline:()=>{},approve:async()=>'ACCEPT',timeoutMs:60_000,received:()=>{},progress:(c,d)=>order.push(`progress ${c} ${d}`)});
  const {evidence,...rest}=await run();assert.deepEqual(rest,{text:'끝냈습니다',commands:0,declined:1,fileChanges:3});assert.deepEqual(evidence!.files,[{path:'src/a.ts',before:null,after:null}]);assert.deepEqual(evidence!.checks.map(c=>[c.command,c.exitCode,c.output]),[['npm test',0,'통과']]);assert.equal(evidence!.commit,null);assert.deepEqual(evidence!.agent,{version:'0.172.0',model:'모델'});
  // 증거를 모으지 못해도 답은 잃지 않는다. 증거가 없다는 사실은 화면과 DB가 안다.
  broken=true;assert.equal((await run()).evidence,null);broken=false;answers.length=2;order.length=2;
@@ -135,7 +135,7 @@ assert.deepEqual(answers,['accept','decline']);assert.deepEqual(order,['progress
  on=false;await assert.rejects(run(),{message:'AGENT_NOT_STARTED'});assert.ok(!order.includes('start'));
 });
 test('파일 작업의 증거는 답보다 먼저 보낸다',async()=>{
- const s=server(mission({mode:'WORK',understandingRef:{id:randomUUID(),version:1,contentHash:hash},leaseId:randomUUID(),targets:['src/a.ts'],checks:['npm test']})),w=runner(),agent=open(s,runner(),folder(),w);await agent.step();assert.deepEqual(w.calls[0].checks,['npm test']);w.calls[0].received();
+ const s=server(writing()),w=runner(),agent=open(s,runner(),folder(),w);await agent.step();assert.deepEqual(w.calls[0].checks,['npm test']);w.calls[0].received();
  const at=new Date().toISOString(),evidence={files:[{path:'src/a.ts',before:null,after:hash}],checks:[{command:'npm test',startedAt:at,finishedAt:at,exitCode:0,output:'',outputHash:hash}],commit:null,agent:{version:'1',model:'m'}};
  w.done.resolve({...answer,evidence});await tick();await agent.step();assert.deepEqual(s.got.map(e=>e.kind),['DELIVERED','RECEIVED','EVIDENCE','ANSWERED']);assert.deepEqual(s.got[2]!.payload,evidence);assert.deepEqual(s.got[3]!.payload,answer);
 });

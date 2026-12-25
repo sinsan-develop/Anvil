@@ -3,21 +3,24 @@ import {cloneV1,hashV1,isoV1,recordV1,refV1,uuidV1,type RuntimeRefV1} from './va
 import {isRelativeSourceFileV1} from './source-scope-v1.ts';
 import {readWriterRuntimeV1,type WriterRuntimeV1} from './writer-connector-v1.ts';
 
-export const missionLimits={promptBytes:262_144,answerBytes:65_536,events:500,minutes:30,/** 승인 요청 하나에 담을 수 있는 내용 */approvalBytes:100_000,/** 확인 명령의 개수와 길이, 증거에 남기는 출력 끝부분의 글자 수 */checks:10,checkBytes:1000,checkOutput:4000} as const;
+export const missionLimits={promptBytes:262_144,answerBytes:65_536,events:500,minutes:30,maxMinutes:120,/** 한 임무에서 실행할 수 있는 명령 수 */calls:50,/** 승인 요청 하나에 담을 수 있는 내용 */approvalBytes:100_000,/** 한 번에 이어서 할 수 있는 임무 수 */steps:10,/** 확인 명령의 개수와 길이, 증거에 남기는 출력 끝부분의 글자 수 */checks:10,checkBytes:1000,checkOutput:4000} as const;
 const fail=():never=>{throw Error('MISSION_INPUT_INVALID');};
 const bytes=(v:string)=>new TextEncoder().encode(v).length,count=(v:unknown,max=100_000)=>Number.isSafeInteger(v)&&(v as number)>=0&&(v as number)<=max;
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.isWellFormed()&&!!v.trim()&&bytes(v)<=max&&!v.includes('\0');
 
 /** 서버가 저장하고 PC가 그대로 Agent에게 전하는 임무. READ는 파일을 바꾸지 않는 임무다. WORK는 이해 확인을 통과한 임무를 쓰기 권한 안에서 하는 것이다. */
-export type MissionSnapshot={schemaVersion:1;purpose:'AGENT_MISSION';missionId:string;projectId:string;assignmentRef:RuntimeRefV1;contextBundleRef:RuntimeRefV1|null;/** 고쳐 달라고 한 이전 임무 */previousRef:RuntimeRefV1|null;registrationRef:RuntimeRefV1;prompt:string;requestedAt:string;expiresAt:string}&({mode:'READ'}|{mode:'WORK';/** 통과한 이해 확인 */understandingRef:RuntimeRefV1;leaseId:string;/** 바꿔도 되는 파일 */targets:string[];/** 끝난 뒤 PC가 직접 실행할 확인 명령. 사람이 적은 글자 그대로다 */checks:string[]});
+export type MissionSnapshot={schemaVersion:1;purpose:'AGENT_MISSION';missionId:string;projectId:string;assignmentRef:RuntimeRefV1;contextBundleRef:RuntimeRefV1|null;/** 고쳐 달라고 한 이전 임무 */previousRef:RuntimeRefV1|null;registrationRef:RuntimeRefV1;prompt:string;requestedAt:string;expiresAt:string}&({mode:'READ'}|{mode:'WORK';/** 통과한 이해 확인 */understandingRef:RuntimeRefV1;leaseId:string;/** 바꿔도 되는 파일 */targets:string[];/** 끝난 뒤 PC가 직접 실행할 확인 명령. 사람이 적은 글자 그대로다 */checks:string[];/** 적힌 파일의 변경과 적어 둔 확인 명령은 묻지 않는다 */auto:boolean;/** calls는 이번에 더 실행할 수 있는 명령 수 */limits:{calls:number};/** 이어서 하는 실행의 몇 번째인지. more면 잘 끝난 뒤 다음 임무가 이어진다 */run:{id:string;step:number;total:number;more:boolean}|null});
 export type WorkMission=Extract<MissionSnapshot,{mode:'WORK'}>;
 const targets=(v:unknown)=>Array.isArray(v)&&v.length>0&&v.length<=200&&v.every(isRelativeSourceFileV1)&&new Set(v.map(p=>p.toUpperCase())).size===v.length;
 const command=(v:unknown):v is string=>text(v,missionLimits.checkBytes)&&!/[\r\n]/.test(v);
 export const checkCommands=(v:unknown):v is string[]=>Array.isArray(v)&&v.length>0&&v.length<=missionLimits.checks&&v.every(command)&&new Set(v).size===v.length;
+const between=(v:unknown,min:number,max:number)=>Number.isSafeInteger(v)&&(v as number)>=min&&(v as number)<=max;
+export const missionMinutes=(v:unknown):v is number=>between(v,missionLimits.minutes,missionLimits.maxMinutes),missionCalls=(v:unknown):v is number=>between(v,1,missionLimits.calls);
+const runStep=(v:unknown)=>v===null||recordV1(v,['id','step','total','more'])&&uuidV1(v.id)&&between(v.total,1,missionLimits.steps)&&between(v.step,1,v.total as number)&&typeof v.more==='boolean'&&(!v.more||(v.step as number)<(v.total as number));
 export const missionRef=(v:MissionSnapshot):RuntimeRefV1=>({id:v.missionId,version:1,contentHash:contentHash(canonicalJson(v))});
 export function readMissionSnapshot(v:unknown):MissionSnapshot{
  const work=(v as any)?.mode==='WORK';
- if(!recordV1(v,[...(work?['understandingRef','leaseId','targets','checks']:[]),'schemaVersion','purpose','missionId','projectId','mode','assignmentRef','contextBundleRef','previousRef','registrationRef','prompt','requestedAt','expiresAt'])||v.schemaVersion!==1||v.purpose!=='AGENT_MISSION'||!uuidV1(v.missionId)||!uuidV1(v.projectId)||(work?!refV1(v.understandingRef)||!uuidV1(v.leaseId)||!targets(v.targets)||!checkCommands(v.checks):v.mode!=='READ')
+ if(!recordV1(v,[...(work?['understandingRef','leaseId','targets','checks','auto','limits','run']:[]),'schemaVersion','purpose','missionId','projectId','mode','assignmentRef','contextBundleRef','previousRef','registrationRef','prompt','requestedAt','expiresAt'])||v.schemaVersion!==1||v.purpose!=='AGENT_MISSION'||!uuidV1(v.missionId)||!uuidV1(v.projectId)||(work?!refV1(v.understandingRef)||!uuidV1(v.leaseId)||!targets(v.targets)||!checkCommands(v.checks)||typeof v.auto!=='boolean'||!recordV1(v.limits,['calls'])||!missionCalls(v.limits.calls)||!runStep(v.run):v.mode!=='READ')
   ||!refV1(v.assignmentRef)||v.contextBundleRef!==null&&!refV1(v.contextBundleRef)||v.previousRef!==null&&!refV1(v.previousRef)||!refV1(v.registrationRef)||!text(v.prompt,missionLimits.promptBytes)||!isoV1(v.requestedAt)||!isoV1(v.expiresAt)||Date.parse(v.expiresAt)<=Date.parse(v.requestedAt))return fail();
  return cloneV1(v) as unknown as MissionSnapshot;
 }
@@ -40,14 +43,17 @@ export function workEvidence(p:unknown):p is WorkEvidence{
   &&Array.isArray(p.checks)&&p.checks.length<=missionLimits.checks&&p.checks.every(c=>recordV1(c,['command','startedAt','finishedAt','exitCode','output','outputHash'])&&command(c.command)&&isoV1(c.startedAt)&&isoV1(c.finishedAt)&&(c.exitCode===null||Number.isSafeInteger(c.exitCode))&&typeof c.output==='string'&&c.output.length<=missionLimits.checkOutput&&c.output.isWellFormed()&&!c.output.includes('\0')&&hashV1(c.outputHash))
   &&(p.commit===null||recordV1(p.commit,['before','after'])&&at(p.commit.before)&&at(p.commit.after))&&recordV1(p.agent,['version','model'])&&text(p.agent.version,200)&&text(p.agent.model,200);
 }
-/** PC가 직접 본 것만 적는다. DELIVERED=PC가 보관함, RECEIVED=Agent가 지시를 받음, STOPPED=중지한 뒤 센 남은 프로세스 수(셀 수 없으면 null). */
-export type MissionEvent={sequence:number;eventId:string;at:string}&({kind:'DELIVERED';payload:Record<string,never>}|{kind:'RECEIVED';payload:Record<string,never>}|{kind:'PROGRESS';payload:{commands:number;declined:number}}|{kind:'EVIDENCE';payload:WorkEvidence}|{kind:'ANSWERED';payload:{text:string;commands:number;declined:number;fileChanges:number}}|{kind:'FAILED';payload:{code:string}}|{kind:'STOPPED';payload:{processes:number|null}}|{kind:'APPROVAL_REQUESTED';payload:{approvalId:string}&ApprovalRequest}|{kind:'APPROVAL_APPLIED';payload:{approvalId:string;decision:ApprovalVerdict}});
+/** 파일 작업을 시작할 때 바꿀 파일의 해시. 이전 작업 뒤에 바뀐 것을 찾는 데 쓴다. */
+export interface WorkBaseline{files:{path:string;hash:string|null}[]}
+const baseline=(p:unknown)=>recordV1(p,['files'])&&Array.isArray(p.files)&&targets(p.files.map(f=>f?.path))&&p.files.every(f=>recordV1(f,['path','hash'])&&(f.hash===null||hashV1(f.hash)));
+/** PC가 직접 본 것만 적는다. DELIVERED=PC가 보관함, RECEIVED=Agent가 지시를 받음, BASELINE=시작할 때의 파일, STOPPED=중지한 뒤 센 남은 프로세스 수(셀 수 없으면 null). */
+export type MissionEvent={sequence:number;eventId:string;at:string}&({kind:'DELIVERED';payload:Record<string,never>}|{kind:'RECEIVED';payload:Record<string,never>}|{kind:'BASELINE';payload:WorkBaseline}|{kind:'PROGRESS';payload:{commands:number;declined:number}}|{kind:'EVIDENCE';payload:WorkEvidence}|{kind:'ANSWERED';payload:{text:string;commands:number;declined:number;fileChanges:number}}|{kind:'FAILED';payload:{code:string}}|{kind:'STOPPED';payload:{processes:number|null}}|{kind:'APPROVAL_REQUESTED';payload:{approvalId:string}&ApprovalRequest}|{kind:'APPROVAL_APPLIED';payload:{approvalId:string;decision:ApprovalVerdict}});
 export const missionEnds=(kind:string|undefined)=>kind==='ANSWERED'||kind==='FAILED'||kind==='STOPPED';
 export function readMissionEvent(v:unknown):MissionEvent{
  if(!recordV1(v,['sequence','eventId','kind','at','payload'])||!count(v.sequence,missionLimits.events)||v.sequence===0||!uuidV1(v.eventId)||!isoV1(v.at))return fail();const p=v.payload;
  const ok=v.kind==='DELIVERED'||v.kind==='RECEIVED'?recordV1(p,[]):v.kind==='PROGRESS'?recordV1(p,['commands','declined'])&&count(p.commands)&&count(p.declined)
   :v.kind==='ANSWERED'?recordV1(p,['text','commands','declined','fileChanges'])&&text(p.text,missionLimits.answerBytes)&&count(p.commands)&&count(p.declined)&&count(p.fileChanges)
-  :v.kind==='EVIDENCE'?workEvidence(p):v.kind==='STOPPED'?recordV1(p,['processes'])&&(p.processes===null||count(p.processes)):v.kind==='APPROVAL_REQUESTED'?approval(p):v.kind==='APPROVAL_APPLIED'?recordV1(p,['approvalId','decision'])&&uuidV1(p.approvalId)&&verdict(p.decision):v.kind==='FAILED'&&recordV1(p,['code'])&&typeof p.code==='string'&&/^[A-Z][A-Z0-9_]{2,80}$/.test(p.code);
+  :v.kind==='BASELINE'?baseline(p):v.kind==='EVIDENCE'?workEvidence(p):v.kind==='STOPPED'?recordV1(p,['processes'])&&(p.processes===null||count(p.processes)):v.kind==='APPROVAL_REQUESTED'?approval(p):v.kind==='APPROVAL_APPLIED'?recordV1(p,['approvalId','decision'])&&uuidV1(p.approvalId)&&verdict(p.decision):v.kind==='FAILED'&&recordV1(p,['code'])&&typeof p.code==='string'&&/^[A-Z][A-Z0-9_]{2,80}$/.test(p.code);
  return ok?cloneV1(v) as unknown as MissionEvent:fail();
 }
 export interface MissionBody{missionRef:RuntimeRefV1|null;events:MissionEvent[]}

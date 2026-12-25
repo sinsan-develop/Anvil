@@ -109,6 +109,9 @@ export class WriterConnectorService{
  }
  async #actor(db:PoolClient,subject:WriterSubject):Promise<AuthenticatedIdentity>{
   const s=(await db.query('SELECT s.*,u.status AS user_status,u.server_owner,u.revoked_at AS user_revoked_at,u.credential_generation AS current_generation,c.revoked_at AS client_revoked_at,clock_timestamp() AS now FROM anvil.auth_sessions s JOIN anvil.users u ON u.id=s.user_id JOIN anvil.clients c ON c.id=s.client_id AND c.user_id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.client_id=$3 FOR UPDATE OF u,s,c',[subject.humanSessionId,subject.userId,subject.clientId])).rows[0];
+  // 이 로그인으로 시작한 파일 작업이 있으면 그 임무의 기한까지는 로그인 시간이 지난 것만 봐준다. DB도 같은 사실을 다시 확인한다.
+  const until:Date|null=s?(await db.query("SELECT anvil.agent_work_until($1,$2,$3) AS until,set_config('anvil.work_extension',$1::text,true)",[subject.humanSessionId,subject.userId,subject.clientId])).rows[0].until:null;
+  if(until)for(const k of ['idle_expires_at','absolute_expires_at'] as const)if(s[k]<until)s[k]=until;
   if(!s||s.user_status!=='ACTIVE'||Number(s.current_generation)!==subject.credentialGeneration||!sessionIsActive({idleExpiresAt:s.idle_expires_at,absoluteExpiresAt:s.absolute_expires_at,revokedAt:s.revoked_at,userRevokedAt:s.user_revoked_at,clientRevokedAt:s.client_revoked_at,credentialGeneration:Number(s.credential_generation),currentCredentialGeneration:Number(s.current_generation)},s.now))return writerFail('WRITER_AUTH_REQUIRED');
   return Object.freeze({actorId:subject.userId,clientId:subject.clientId,serverOwner:s.server_owner,credentialGeneration:subject.credentialGeneration,reauthUntil:s.reauth_until,authSession:Object.freeze({id:subject.humanSessionId,idleExpiresAt:s.idle_expires_at.toISOString(),absoluteExpiresAt:s.absolute_expires_at.toISOString()})});
  }

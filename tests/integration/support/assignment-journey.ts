@@ -17,7 +17,7 @@ import type { openDefinitionQa } from './definition-journey.ts';
 export const assignmentOperations = ['uploadArtifact', 'saveDocumentDraft', 'recordContentReview', 'confirmDocument', 'indexDesignDocument', 'saveWorkPlanDraft', 'confirmWorkPlan', 'prepareAssignment', 'reviewAssignmentContent', 'confirmAssignment'];
 
 /** 설계·계획 문서부터 임무 확정까지 실제 API로 거친다. */
-export async function confirmedAssignment(qa: Awaited<ReturnType<typeof openDefinitionQa>>) {
+export async function confirmedAssignment(qa: Awaited<ReturnType<typeof openDefinitionQa>>, files = ['src/a.ts']) {
   const { projectId: project, user, own, headers, app, save } = qa, session = { user: { id: user }, clientId: own.clientId, csrfToken: own.csrfToken }, yes = () => true;
   const client = new ApiClient(async (url, init) => {
     const body = init?.body, payload = body instanceof Blob ? Buffer.from(await body.arrayBuffer()) : body instanceof Uint8Array ? Buffer.from(body) : body as string | undefined;
@@ -40,19 +40,26 @@ export async function confirmedAssignment(qa: Awaited<ReturnType<typeof openDefi
   };
   const designRef = await confirmed('a6f30000-0000-4000-8000-000000000002', '시험 설계', '# D11 책임 준비'), planDoc = await confirmed('a6f30000-0000-4000-8000-000000000004', '시험 계획', '# FN01 예약 준비');
   const index = await save('indexDesignDocument', { documentRef: designRef, items: [{ localCode: 'D11', title: '책임 준비', anchor: 'line:1' }], screens: [], reason: '설계 연결' }, { targetId: designRef.id, expectedVersion: 1 });
-  const task = { taskCode: 'FN01', type: 'FUNCTION', title: '예약 준비', purpose: '예약 확인', designRefs: [{ kind: 'DESIGN_ITEM', id: index.designItems[0].id, versionRef: designRef, localCode: 'D11', anchor: 'line:1' }], screenRefs: [], ownerRole: '단계책임자', inputs: ['확정 설계'], outputs: ['준비 기록'], included: ['예약'], excluded: ['실행'], allowedFileRefs: ['src/a.ts'], startPrerequisites: [], acceptancePrerequisites: [], steps: ['검토'], testCases: ['NORMAL', 'IMPORTANT_FAILURE', 'DIRECT_IMPACT'].map((kind, n) => ({ id: 'T' + n, kind, steps: ['확인'], expected: '실행 아님', environment: 'WSL' })), acceptanceCriteria: ['원문 보존'], evidenceRequirements: ['불변 ref'], rollback: '새 버전', recoveryNotes: '현재 사실 기록' };
+  const task = { taskCode: 'FN01', type: 'FUNCTION', title: '예약 준비', purpose: '예약 확인', designRefs: [{ kind: 'DESIGN_ITEM', id: index.designItems[0].id, versionRef: designRef, localCode: 'D11', anchor: 'line:1' }], screenRefs: [], ownerRole: '단계책임자', inputs: ['확정 설계'], outputs: ['준비 기록'], included: ['예약'], excluded: ['실행'], allowedFileRefs: files, startPrerequisites: [], acceptancePrerequisites: [], steps: ['검토'], testCases: ['NORMAL', 'IMPORTANT_FAILURE', 'DIRECT_IMPACT'].map((kind, n) => ({ id: 'T' + n, kind, steps: ['확인'], expected: '실행 아님', environment: 'WSL' })), acceptanceCriteria: ['원문 보존'], evidenceRequirements: ['불변 ref'], rollback: '새 버전', recoveryNotes: '현재 사실 기록' };
   const plan = await readWorkPlan(client, project, (await save('saveWorkPlanDraft', { documentRef: planDoc, designRef, screenReviewRefs: [], tasks: [task], reason: '계획' })).ref);
   const pr = newWorkPlanDecision(project, await readWorkPlanDecision(client, project, plan), session, 1, 'REVIEW'); pr.items = pr.items.map(i => ({ ...i, outcome: 'ACCEPTED', reason: '시험 검수' })); pr.outcome = 'ACCEPTED'; pr.reason = '시험 검수'; pr.pending = prepareWorkPlanDecision(pr, session); await sendWorkPlanDecision(client, pr, session, yes);
   const pc = newWorkPlanDecision(project, await readWorkPlanDecision(client, project, plan), session, 1, 'CONFIRM'); pc.acknowledged = true; pc.pending = prepareWorkPlanDecision(pc, session); await sendWorkPlanDecision(client, pc, session, yes);
   const applied = (await qa.pool.query('SELECT id,application_version,snapshot_json,snapshot_hash FROM anvil.project_methodologies WHERE project_id=$1', [project])).rows[0];
   const applicationRef = { id: applied.id, version: Number(applied.application_version), contentHash: applied.snapshot_hash }, nodeId = applied.snapshot_json.graph.nodes.find((n: any) => n.role === 'STAGE_OWNER').nodeId;
+  const edits = new Map<string, () => Promise<void>>(), edit = (ref: { id: string }) => edits.get(ref.id)!();
+  /** 같은 계획의 업무로 임무를 하나 더 확정한다. */
+  const assign = async (nodeId: string, path: string, goal?: string) => {
   const buffer = newAssignmentDraft(project, session, 1, plan, 'FN01', applicationRef, nodeId), ref = () => ({ id: randomUUID(), version: 1, contentHash: 'a'.repeat(64) });
-  buffer.input.reason = '임무'; buffer.input.definition.integrationResponsibility = '책임자 통합'; buffer.input.definition.requiredCapabilities = ['FILE_WRITE'];
-  buffer.input.definition.allowedScopes = [{ sourceRootRef: ref(), mappingRef: null, observationRef: ref(), baselineRef: ref(), targets: [{ relativePath: 'src/a.ts', kind: 'FILE', access: 'WRITE', recursive: false }] }];
+  buffer.input.reason = '임무'; if (goal) buffer.input.definition.goal = goal; buffer.input.definition.integrationResponsibility = '책임자 통합'; buffer.input.definition.requiredCapabilities = ['FILE_WRITE'];
+  buffer.input.definition.allowedScopes = [{ sourceRootRef: ref(), mappingRef: null, observationRef: ref(), baselineRef: ref(), targets: [{ relativePath: path, kind: 'FILE', access: 'WRITE', recursive: false }] }];
   const draft = await sendAssignmentDraft(client, prepareAssignmentWrite(buffer, session), designRef, session.csrfToken);
   const ar = newAssignmentDecision(draft, session, 1, 'REVIEW', []), input = ar.input as AssignmentContentReview; input.items = input.items.map(i => ({ ...i, outcome: 'ACCEPTED', reason: '검수' })); input.outcome = 'ACCEPTED'; input.reason = '실행 아님'; ar.acknowledged = true;
   const reviewed = await sendAssignmentDecision(client, prepareAssignmentDecision(ar, session), draft, session);
   const ac = newAssignmentDecision(draft, session, 1, 'CONFIRM', [reviewed.ref]); ac.input.reason = '확정'; ac.acknowledged = true;
   const assignment = await sendAssignmentDecision(client, prepareAssignmentDecision(ac, session), draft, session);
-  return { assignment, applicationRef, nodeId, definition: buffer.input.definition };
+  /** 확정한 뒤 임무 내용을 새 초안으로 고친다. */
+  edits.set(assignment.ref.id, async () => { buffer.ref = buffer.input.baseRef = draft.ref; buffer.result = null; buffer.pending = null; buffer.input.definition.goal += ' 변경'; await sendAssignmentDraft(client, prepareAssignmentWrite(buffer, session), designRef, session.csrfToken); });
+  return { assignment, definition: buffer.input.definition };
+  };
+  return { ...await assign(nodeId, files[0]!), applicationRef, nodeId, assign, edit, nodes: applied.snapshot_json.graph.nodes as { nodeId: string; role: string; kind: string; mode: string; approvalBoundary: string[] }[] };
 }

@@ -23,6 +23,8 @@ import {registerDesktopRuntimeCatalogue,type RuntimeCatalogueReadSource} from '.
 import {registerNativePreparationRoutes,type NativePreparationRoutesOptions} from './modules/executions/native-preparation-routes.ts';
 import {registerConnectorSetup} from './modules/connections/connector-setup.ts';
 import {registerAgentMissionRoutes} from './modules/executions/agent-mission-routes.ts';
+import {registerSourceFileRoutes} from './modules/documents/source-file-routes.ts';
+import {sourceFileObservations} from './modules/documents/source-files.ts';
 import {registerWriterAuthorityRoutes,type WriterAuthorityRoutesOptions} from './modules/executions/project-writer-authority-routes.ts';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import { readFile } from 'node:fs/promises';
@@ -122,13 +124,13 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   registerDesktopRuntimeCatalogue(app,runtimeCatalogue);
   registerWorkerDeploymentRoutes(app,workerDeployment);
   app.get('/api/v1/health', async () => ({ status: 'ok', scope: 'process', version: '0.1.0' }));
-  if (access) { registerNormalUnderstandingReadRoutes(app,access); registerAccessRoutes(app, access); registerProjectRoutes(app, access, syntheticExecution,documentObservation,normalExecution,normalGrantRevocation,normalInstruction,normalStop,normalUnderstandingReview); registerDocumentRoutes(app, access); registerMethodologyRoutes(app, access); registerCommonMethodologyWrites(app, access); registerCommonSetupRoutes(app,access); registerProjectFileRoutes(app, access); registerConnectorRegistrationRoutes(app,access); registerSourceReadRoutes(app,access); registerProviderClaimHistoryRoutes(app,access); }
+  if (access) { registerNormalUnderstandingReadRoutes(app,access); registerAccessRoutes(app, access); registerProjectRoutes(app, access, syntheticExecution,documentObservation??(writerAuthority?.connector?sourceFileObservations():undefined),normalExecution,normalGrantRevocation,normalInstruction,normalStop,normalUnderstandingReview); registerDocumentRoutes(app, access); registerMethodologyRoutes(app, access); registerCommonMethodologyWrites(app, access); registerCommonSetupRoutes(app,access); registerProjectFileRoutes(app, access); registerConnectorRegistrationRoutes(app,access); registerSourceReadRoutes(app,access); registerProviderClaimHistoryRoutes(app,access); }
   if(access)registerUnderstandingHistoryRoutes(app,access,syntheticExecution?.understandingHistory,normalUnderstandingReview?new NormalUnderstandingReviews(access.repository):undefined);
   if(nativePreparation?.enabled===true)registerNativePreparationRoutes(app,nativePreparation,access);
   if(nativeReceive?.enabled===true){if(nativeReceive.service instanceof NativeFirstReceiveService&&nativePreparation?.preparations)nativeReceive.service.connectNativeCommand(nativePreparation.preparations);registerNativeFirstReceiveRoutes(app,nativeReceive,access);}
   else if(access){const service=new NativeFirstReceiveService(access.repository,undefined,Date.now,nativePreparation?.preparations??null,undefined,access.origin);if(nativePreparation?.preparations)service.connectNativeCommand(nativePreparation.preparations);registerNativeFirstReceiveRoutes(app,{enabled:true,service},access);}
   if(writerAuthority?.enabled===true)registerWriterAuthorityRoutes(app,writerAuthority,access);
-  if(access&&writerAuthority?.connector)registerAgentMissionRoutes(app,access,writerAuthority.connector.runtime);
+  if(access&&writerAuthority?.connector){registerAgentMissionRoutes(app,access,writerAuthority.connector.runtime);registerSourceFileRoutes(app,access);}
   if(access&&writerAuthority?.setup)registerConnectorSetup(app,access,writerAuthority.setup);
   if(writerAuthority?.connector&&nativePreparation?.enabled!==true)registerNativePreparationRoutes(app,{enabled:true,preparations:writerAuthority.connector.preparations},access);
   if (access) registerControlTakeoverRoutes(app, access);

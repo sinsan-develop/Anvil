@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after,test} from 'node:test';
+import {MissionAgent,type MissionRunner} from '../../../apps/connector/runtime/mission-agent.ts';
+import {CodexMissionRunner} from '../../../apps/connector/runtime/codex-mission-runner.ts';
+import {missionEnds,missionRef,readMissionBody,readMissionSnapshot,type MissionEvent} from '../../../contracts/runtime/agent-mission-v1.ts';
+
+const roots:string[]=[],folder=()=>{const v=mkdtempSync(join(tmpdir(),'anvil-run-'));roots.push(v);return v;};after(()=>roots.forEach(v=>rmSync(v,{recursive:true,force:true})));
+const hash='a'.repeat(64),ref=()=>({id:randomUUID(),version:1,contentHash:hash}),identity={installationId:randomUUID(),projectId:randomUUID(),registrationRef:ref(),connectorId:randomUUID(),fingerprint:hash},settle=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));};
+const runId=randomUUID(),work=(step:number,more:boolean,change:object={})=>{const now=Date.now(),snapshot=readMissionSnapshot({schemaVersion:1,purpose:'AGENT_MISSION',missionId:randomUUID(),projectId:identity.projectId,mode:'WORK',assignmentRef:ref(),contextBundleRef:null,previousRef:null,registrationRef:identity.registrationRef,prompt:'작업 '+step,understandingRef:ref(),leaseId:randomUUID(),targets:['a.ts'],checks:['npm test'],auto:true,limits:{calls:7},run:{id:runId,step,total:3,more},requestedAt:new Date(now).toISOString(),expiresAt:new Date(now+1_800_000).toISOString(),...change});return{ref:missionRef(snapshot),snapshot};};
+/** 서버 역할. 끝난 임무 다음에는 next가 정한 임무를 준다. */
+function server(missions:ReturnType<typeof work>[]){
+ const got=new Map<string,MissionEvent[]>();let at=0;const state={stop:false};
+ return{state,kinds:(n:number)=>(got.get(missions[n]!.ref.id)??[]).map(e=>e.kind),got:(n:number)=>got.get(missions[n]!.ref.id)??[],exchange:async(input:any)=>{
+  const body=readMissionBody(input);if(body.missionRef){const all=got.get(body.missionRef.id)??[];all.push(...body.events);got.set(body.missionRef.id,all);if(missions[at]?.ref.id===body.missionRef.id&&missionEnds(all.at(-1)?.kind))at++;}
+  const m=missions[at];return{schemaVersion:1 as const,installationId:identity.installationId,projectId:identity.projectId,runtime:{} as any,mission:m?{...m,lastSequence:got.get(m.ref.id)?.length??0,stopRequested:state.stop,decisions:[]}:null,observedAt:new Date().toISOString()};
+ }};
+}
+const evidence=(exitCode:number|null)=>{const at=new Date().toISOString();return{files:[{path:'a.ts',before:null,after:hash}],checks:[{command:'npm test',startedAt:at,finishedAt:at,exitCode,output:'',outputHash:hash}],commit:null,agent:{version:'1',model:'m'}};};
+function runner(){const calls:any[]=[],ends:PromiseWithResolvers<any>[]=[];let stops=0;const v:MissionRunner={run:async o=>{const d=Promise.withResolvers<any>();calls.push(o);ends.push(d);return d.promise;},stop:async()=>{stops++;ends.at(-1)?.reject(Error('AGENT_STOPPED'));},count:async()=>0};return{...v,calls,ends,stops:()=>stops};}
+const open=(s:ReturnType<typeof server>,w:MissionRunner)=>new MissionAgent({identity,directory:folder(),server:s,runner:runner(),writer:w,notify:()=>{}}),done=(exitCode:number|null=0)=>({text:'끝',commands:1,declined:0,fileChanges:1,evidence:evidence(exitCode)});
+
+test('다음 임무가 이어지면 실행자를 끄지 않고 바로 받고, 이어지지 않으면 끈다',async()=>{
+ const w=runner(),s=server([work(1,true),work(2,true)]),agent=open(s,w);await agent.step();assert.deepEqual([w.calls[0].calls,w.calls[0].auto,w.calls[0].keep],[7,true,true]);w.calls[0].received();w.ends[0]!.resolve(done());await settle();
+ await agent.step();assert.equal(w.calls.length,2);assert.equal(w.calls[1].prompt,'작업 2');assert.equal(w.stops(),0);w.calls[1].received();w.ends[1]!.resolve(done());await settle();await agent.step();assert.equal(w.stops(),1);
+});
+test('시작할 때의 파일은 받았다는 기록 바로 뒤에 한 번 알린다',async()=>{
+ const w=runner(),s=server([work(1,false)]),agent=open(s,w),files=[{path:'a.ts',hash:null}];await agent.step();w.calls[0].baseline(files);await agent.step();assert.deepEqual(s.kinds(0),['DELIVERED']);w.calls[0].received();w.calls[0].received();await agent.step();
+ assert.deepEqual(s.kinds(0),['DELIVERED','RECEIVED','BASELINE']);assert.deepEqual(s.got(0)[2]!.payload,{files});
+});
+test('끝내지 못하거나 중지해도 그때까지의 명령 수를 먼저 남긴다',async()=>{
+ for(const stop of [false,true]){
+  const w=runner(),s=server([work(1,true)]),agent=open(s,w);await agent.step();w.calls[0].received();await agent.step();w.calls[0].progress(5,1);if(stop){s.state.stop=true;await agent.step();}else w.ends[0]!.reject(Error('AGENT_CALL_LIMIT'));await settle();await agent.step();
+  assert.deepEqual(s.kinds(0),['DELIVERED','RECEIVED','PROGRESS',stop?'STOPPED':'FAILED']);assert.deepEqual(s.got(0)[2]!.payload,{commands:5,declined:1});
+ }
+});
+function codex(cwd:string,exitCode=0,commands=1){
+ const order:string[]=[],asked:string[]=[];const session:any={tokenSeen:false,call:async(method:string)=>{order.push(method);return method==='command/exec'?{exitCode,stdout:'',stderr:''}:{thread:{id:'t'},model:'m'};},turn:async(o:any)=>{order.push('turn');o.onStarted('u');for(let n=0;n<commands;n++)o.onItem({type:'commandExecution'});asked.push((await o.gate.decide('item/fileChange/requestApproval',{},[{path:'a.ts',kind:{type:'update'},diff:'x'}])).reason);if(commands>7)await new Promise(()=>{});return{status:'completed',errorCode:null,approvals:[],items:[{type:'agentMessage',text:'끝'}]};}};
+ const process:any={threads:new Map(),session,count:async()=>0,start:async()=>{},stop:async()=>{order.push('stop');}},r=new CodexMissionRunner({process,cwd});
+ return{order,asked,run:(more:object={})=>r.run({prompt:'p',targets:['a.ts'],checks:['npm test'],calls:7,auto:true,keep:true,baseline:f=>{order.push('baseline '+f.map(v=>v.path+(v.hash?.slice(0,4)??'없음')).join());},approve:async()=>'DECLINE',timeoutMs:60_000,received:()=>{},progress:()=>{},...more})};
+}
+test('이어질 임무가 있고 확인 명령이 모두 통과했을 때만 실행자를 남긴다',async()=>{
+ const cwd=folder();writeFileSync(join(cwd,'a.ts'),'');const ok=codex(cwd);await ok.run();assert.deepEqual(ok.order,['baseline a.tse3b0','thread/start','turn','command/exec']);assert.deepEqual(ok.asked,['AUTO']);
+ const last=codex(cwd);await last.run({keep:false,auto:false});assert.equal(last.order.at(-1),'stop');assert.deepEqual(last.asked,['HUMAN']);const bad=codex(cwd,1);await bad.run();assert.equal(bad.order.at(-1),'stop');
+});
+test('정한 명령 수를 넘으면 그 자리에서 멈춘다. 꼭 맞으면 멈추지 않는다',async()=>{
+ const over=codex(folder(),0,8);await assert.rejects(over.run(),{message:'AGENT_CALL_LIMIT'});assert.equal(over.order.at(-1),'stop');await codex(folder(),0,7).run();
+});

@@ -111,7 +111,7 @@ async function mountSourceUI(extra?: (url:string,init?:RequestInit)=>Response|Pr
  const nodes=():MemoryNode[]=>{const visit=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(visit)];return visit(container);};
  const flush=()=>ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});await flush();
  const click=async(text:string)=>{const node=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===text);assert(node,`버튼 ${text}`);assert.equal(node.disabled,false);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0}));await flush();};
- const change=async(label:string,value:string)=>{const node=nodes().find(n=>n.getAttribute('aria-label')===label);assert(node,label);await ui.React.act(async()=>{node.value=value;node.dispatchEvent({type:'change'});});await flush();};
+ const change=async(label:string,value:string)=>{const node=nodes().find(n=>n.getAttribute('aria-label')===label);assert(node,label);await ui.React.act(async()=>{if(node.tagName==='INPUT'){(node as any)[Object.keys(node).find(k=>k.startsWith('__reactProps$'))!].onChange({target:{value}});return;}node.value=value;node.dispatchEvent({type:'change'});});await flush();};
  const until=async(predicate:()=>boolean,label:string)=>{for(const within=waitLimit();!predicate()&&within();)await flush();assert(predicate(),label);};
  return{container,state,calls,client,session,nodes,click,change,flush,until,lost:()=>lost,close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }
@@ -174,6 +174,20 @@ test('메모리 React: 환경·경로·관측시각 선택은 exact refs/hash를
 });
 
 
+test('메모리 React: 경로를 적고 PC에서 읽기를 누르면 그 관측이 바로 선택되고 연결 명령은 보내지 않는다',async()=>{
+ const item=optionFixture(),s=item.record.snapshot,chosen={label:'PC에서 읽음',relativePath:s.scope.relativePath,observedSnapshotRef:s.sourceSnapshotRef,blobHash:s.blobHash,artifactRef:null,observedAt:s.observedAt,expiresAt:s.expiresAt},commands:any[]=[];
+ const f=await mountSourceUI((url,init)=>{
+  if(url===`/api/v1/projects/${pid}/source-roots?limit=50`)return Response.json({view:'SOURCE_ROOT_DECLARATIONS',items:[{ref:{...doc,id:id(8)},displayName:'개발 PC',status:'DECLARED',authority:'USER_DECLARED',readiness:'UNVERIFIED',executionAuthorized:false}],hasMore:false,nextCursor:null,observedAt:'2026-11-03T00:00:00.000Z'});
+  if(url===`/api/v1/projects/${pid}`)return Response.json({id:pid,participation:'OWNER',controlState:{status:'HELD',actorId:actor.actorId,clientId:actor.clientId,generation:1}});
+  if(url===`/api/v1/projects/${pid}/source-files`){const command=JSON.parse(String(init!.body));commands.push(command);return Response.json({operationId:id(9),commandId:command.commandId,projectId:pid,status:'APPLIED',targetId:id(5),version:1,data:{ref:{...doc,id:id(5)},status:'SOURCE_FILE_REQUESTED',expiresAt:s.expiresAt},serverReceivedAt:s.observedAt});}
+  if(url===`/api/v1/projects/${pid}/source-files/${id(5)}`)return Response.json({projectId:pid,requestId:id(5),expired:false,files:[{path:s.scope.relativePath,result:'READ',ref:s.sourceSnapshotRef}]});
+  if(url.includes('view=options'))return Response.json({view:'DOCUMENT_SOURCE_OPTIONS',projectId:pid,documentRef:doc,mode:'LINK',rootId:id(8),sourceLinkRef:null,items:[{...chosen,relativePath:'설계/다른.md',observedSnapshotRef:{...doc,id:id(72)}},chosen],hasMore:false,nextCursor:null});
+ });
+ try{await f.click('새 소스 연결 준비');await f.click('등록 환경 조회');await f.change('등록 환경',id(8));await f.change('작업 폴더 안의 파일',s.scope.relativePath);await f.click('PC에서 읽기');await f.until(()=>f.state.buffer.payload.blobHash===s.blobHash,'읽은 관측 선택');
+  assert.deepEqual(f.state.buffer.payload.sourceSnapshotRef,s.sourceSnapshotRef);assert.equal(f.state.buffer.payload.relativePath,s.scope.relativePath);assert.equal(f.state.buffer.payload.sourceRootId,id(8));assert.equal(f.state.buffer.pending,null);assert.deepEqual(commands.map(c=>c.operation),['requestSourceFile']);
+ }finally{await f.close();}
+});
+
 import {registrationRef,connectorRef} from '../../../apps/server/modules/connections/project-registrations.ts';
 import {sourceEventQuotaAccounting} from '../../../apps/server/modules/projects/project-storage-quota.ts';
 /** 인증 Tx·SQL 저장은 메모리 모델이다. 제품 App/원 source command/quota/receipt/고정reader를 그대로 소비한다.
@@ -219,7 +233,7 @@ class SourceCommandMemoryAccess extends SourceOptionsMemoryAccess{
   if(sql.startsWith('SELECT transaction_timestamp()'))return{rows:[{at:new Date(Date.parse('2026-11-03T00:00:00.000Z')+this.tx*1000)}]};
   if(sql.includes('FROM anvil.commands WHERE scope_kind')){const c=this.commandRow(String(args[2]));return{rows:c?[{operation:c.operation,request_hash:c.request_hash,result_ref:c.result_ref}]:[]};}
   if(sql.startsWith('SELECT v.*,r.head_version FROM anvil.source_roots')){this.rootQueries++;this.afterRoot?.(this.rootQueries);return{rows:[structuredClone(this.root)]};}
-  if(sql.includes('anvil.connector_basis_current(r.id,false)')){this.registrationQueries++;return{rows:[structuredClone(this.registration)]};}
+  if(sql.includes('anvil.writer_registration_state(r.id)=')){this.registrationQueries++;return{rows:[structuredClone(this.registration)]};}
   if(sql.includes('quota_existing')){const q=json(4),r=this.state.quota.find(r=>r.external_command_id===q.commandId);if(this.commandRow(q.commandId))return{rows:[{value:{replay:true}}]};if(r){if(r.phase!=='RESERVED')throw Error('PROJECT_STORAGE_QUOTA_OUTCOME_UNKNOWN');return{rows:[{value:r.plan_json}]};}return{rows:[{value:null}]};}
   if(sql.includes('quota_account'))return{rows:[{coverage_state:'VERIFIED',generation:'1',used_bytes:String(this.used),held_bytes:String(this.held)}]};
   if(sql.includes('quota_reserve')){const plan=json(4),part=plan.parts[0],r={id:id(84+this.state.quota.length),project_id:pid,actor_id:actor.actorId,client_id:actor.clientId,external_command_id:plan.request.commandId,operation:plan.request.operation,command_hash:plan.commandHash,plan_hash:plan.planHash,part_key:part.key,part_kind:part.kind,reserved_bytes:part.reservedBytes,phase:'RESERVED',start_fence:'0',generation:'1',plan_json:plan};this.state.quota.push(r);this.held+=BigInt(part.reservedBytes);return{rows:[{value:[structuredClone(r)]}]};}

@@ -6,8 +6,9 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {createServer} from 'vite';
 
 const compiler=await createServer({configFile:fileURLToPath(new URL('../../../apps/web/vite.config.ts',import.meta.url)),configLoader:'runner',server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true},logLevel:'silent'});after(async()=>{await compiler.close();});
-const {AgentWorkSection}=await compiler.ssrLoadModule('/src/features/session-detail/AgentWorkSection.tsx'),{Approval,Evidence}=await compiler.ssrLoadModule('/src/features/session-detail/AgentMissionPanel.tsx');
-const section=(more={},access={})=>renderToStaticMarkup(createElement(AgentWorkSection,{client:null,projectId:'p',assignmentRef:null,understandingRef:null,session:null,blocked:false,pcBusy:false,checks:[],access:{targets:['문서/a.md'],failure:null,onFailure:()=>{},onSession:()=>{},...access},...more}));
+const {AgentWorkSection}=await compiler.ssrLoadModule('/src/features/session-detail/AgentWorkSection.tsx'),{Approval,Evidence,RunStatus,Changed}=await compiler.ssrLoadModule('/src/features/session-detail/AgentMissionPanel.tsx');
+const ref=(n:number)=>({id:`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,version:1,contentHash:'a'.repeat(64)}),ready=(n:number,more={})=>({assignmentRef:ref(n),draftRef:ref(n+50),understandingRef:ref(n+100),title:'임무 '+n,taskCode:'T'+n,targets:['b.ts'],checks:['npm test'],usedCalls:0,...more});
+const section=(more={},access={})=>renderToStaticMarkup(createElement(AgentWorkSection,{client:null,projectId:'p',assignmentRef:ref(1),understandingRef:ref(2),session:null,blocked:false,pcBusy:false,checks:[],ready:[],access:{targets:['문서/a.md'],failure:null,onFailure:()=>{},onSession:()=>{},...access},...more}));
 test('파일 작업은 바꿀 파일을 보여 주고, 바꿀 파일이 없으면 시작 단추가 없다',()=>{
  assert.match(section(),/문서\/a\.md/);assert.match(section(),/작업 시작/);assert.doesNotMatch(section({},{targets:[]}),/작업 시작/);
  assert.match(section({},{failure:'WORK_PC_NO_ANSWER'}),/PC가 응답하지 않습니다/);assert.doesNotMatch(section({},{failure:'WORK_CANCELLED'}),/role="alert"/);assert.match(section({blocked:true,pcBusy:true}),/다른 임무를 하고 있습니다/);
@@ -22,4 +23,16 @@ test('확인 명령은 이전 것을 채워 두고, 증거는 종료 코드와 �
  const at='2026-12-25T00:00:00.000Z',h='a'.repeat(64),check={command:'npm test',startedAt:at,finishedAt:'2026-12-25T00:00:02.000Z',exitCode:1,output:'<실패>',outputHash:h};
  const html=renderToStaticMarkup(createElement(Evidence,{value:{files:[{path:'a.ts',before:null,after:h},{path:'b.ts',before:h,after:h},{path:'c.ts',before:null,after:null}],checks:[check,{...check,command:'오래',exitCode:null}],commit:{before:'b'.repeat(40),after:'b'.repeat(40)},agent:{version:'0.172.0',model:'m'}}}));
  for(const part of ['새로 생김 · a.ts','그대로 · b.ts','없음 · c.ts','종료 코드 1','&lt;실패&gt;','시간 안에 끝나지 않음','commit 그대로'])assert.ok(html.includes(part),part+html);
+});
+test('이어서 할 임무는 다른 임무만 고를 수 있고, 남은 명령 수가 없으면 시작할 수 없다',()=>{
+ const html=section({ready:[ready(1,{usedCalls:12}),ready(3)]});assert.match(html,/임무 3/);assert.doesNotMatch(html,/임무 1</);assert.match(html,/max="38"[^>]*value="38"|value="38"[^>]*max="38"/);assert.match(html,/묻지 않기/);assert.doesNotMatch(html,/<details open/);
+ assert.match(section({ready:[ready(1,{usedCalls:50})]}),/명령을 더 실행할 수 없습니다/);
+});
+test('이어서 하기는 어디까지 했고 왜 멈췄는지, 어디서 사람을 기다리는지 보여 준다',()=>{
+ const step=(n:number,progress:string|null,pause=false)=>({title:'임무 '+n,assignmentRef:ref(n),draftRef:ref(n+50),pause,progress}),show=(end:any,steps:any[])=>renderToStaticMarkup(createElement(RunStatus,{projectId:ref(9).id,run:{ref:ref(7),requestedAt:'2026-12-25T00:00:00.000Z',minutes:30,calls:50,auto:true,end,steps}}));
+ const now=show(null,[step(1,'결과 제출됨'),step(2,'승인 기다리는 중',true),step(3,null)]);for(const part of ['임무 1','결과 제출됨','승인 기다리는 중','기다리는 중','이 뒤에서 멈춤'])assert.ok(now.includes(part),part);assert.match(now,/href="#[^"]*00000000-0000-4000-8000-000000000052/);
+ const ended=show({step:1,reason:'MISSION_CHECK_FAILED'},[step(1,'결과 제출됨'),step(2,null)]);assert.match(ended,/통과하지 못한 확인 명령/);assert.match(ended,/시작 안 함/);
+});
+test('이전 작업 뒤에 바뀐 파일을 이름으로 알린다',()=>{
+ const show=(value:any)=>renderToStaticMarkup(createElement(Changed,{value}));assert.match(show({since:'FINISHED',paths:['a.ts']}),/role="alert".*끝난 뒤.*a\.ts/);assert.match(show({since:'STARTED',paths:['a.ts']}),/시작한 뒤/);assert.match(show({since:'FINISHED',paths:[]}),/바뀐 파일이 없습니다/);assert.equal(show(null),'');
 });

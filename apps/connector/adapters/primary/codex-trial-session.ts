@@ -6,7 +6,7 @@ import type {TrialHost,TrialHostFinal} from './codex-trial-host.ts';
 /** C1 확인용 대화 처리. 승인 응답은 여기서만 만든다. 제품의 승인 연결은 C4에서 따로 만든다. */
 export type ApprovalAnswer='accept'|'decline';
 export type ApprovalRule={command:string;answer:ApprovalAnswer}|{file:string;answer:ApprovalAnswer};
-export interface ApprovalDecision{answer:ApprovalAnswer;reason:'RULE'|'READ_ONLY'|'HUMAN'|'ALREADY_USED'|'NOT_EXPECTED'}
+export interface ApprovalDecision{answer:ApprovalAnswer;reason:'RULE'|'READ_ONLY'|'HUMAN'|'AUTO'|'ALREADY_USED'|'NOT_EXPECTED'}
 const shell=/^(?:"[A-Za-z]:\\[^"]*\\(?:powershell|pwsh|cmd)\.exe"|[A-Za-z]:\\[^\s"]*\\(?:powershell|pwsh|cmd)\.exe)(?: -NoProfile)? (?:-Command|-c|\/c) (?:'([^']*)'|"([^"]*)"|([^'"]*))$/i;
 // 한글 Windows에서는 pwsh 출력이 깨져 Codex가 UTF-8 출력으로 바꿔 다시 읽는다(2026-12-23 확인).
 const readOnly=/^(?:\[Console\]::OutputEncoding = \[System\.Text\.Encoding\]::UTF8(?:\r?\n|; ))?(?:(?:Get-Content|gc|type|cat)(?: -Raw| -Encoding utf8)*(?: -(?:Literal)?Path)? ('?)(?:\.\\{1,2})?(?:notes\.md|value\.txt)\1(?: -Raw| -Encoding utf8)*|(?:Get-ChildItem|ls|dir))$/i;
