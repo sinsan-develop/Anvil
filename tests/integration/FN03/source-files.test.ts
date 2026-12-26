@@ -84,3 +84,16 @@ test('기한이 지났거나 다른 PC·다른 프로젝트의 관측은 받지 
     assert.equal((await admin.query('SELECT count(*)::int AS n FROM anvil.document_source_links WHERE project_id=$1', [qa.projectId])).rows[0].n, 0);
   } finally { await admin.end(); await qa.close(); }
 });
+
+test('같은 사용자가 다른 기기에서 이어받으면 PC를 다시 연결하지 않고 새로 읽은 파일을 연결한다', async () => {
+  const w = await openWriterQa(600_000, [...assignmentOperations, ...operations]), { qa } = w, f = files(w), root = w.scopes[0]!.sourceRootRef;
+  try {
+    const documentRef = await document(qa), link = (ref: any, relativePath: string) => qa.send(qa.command('linkDocumentSource', { documentRef, sourceRootId: root.id, relativePath, sourceSnapshotRef: ref, blobHash: hash, reason: '원 소스 연결' }));
+    const read = async (path: string) => { const ref = await f.ask([path]); await f.exchange({ requestRef: ref, files: [f.read(path)] }); return (await f.state(ref.id)).files[0].ref; };
+    const before = await read('a.md'), url = `/api/v1/projects/${qa.projectId}/control/takeover`, seen = await qa.access.login(qa.loginName, qa.password, '휴대폰', 'phone-' + randomUUID()), phone = await qa.access.reauthenticate(seen.token, seen.csrfToken, qa.password, 'phone-' + seen.clientId), { generation } = qa.control;
+    const moved = await qa.app.inject({ method: 'POST', url, headers: { ...qa.headers, cookie: '__Host-anvil.sid=' + phone.token, 'x-anvil-csrf': phone.csrfToken }, payload: { schemaVersion: 1, commandId: randomUUID(), clientId: phone.clientId, expectedGeneration: generation, expectedVersion: generation, endPreviousSession: true, reason: '휴대폰에서 이어서 작업' } }); assert.equal(moved.statusCode, 200, moved.body);
+    Object.assign(qa.own, phone); Object.assign(qa.headers, { cookie: '__Host-anvil.sid=' + phone.token, 'x-anvil-csrf': phone.csrfToken }); qa.control.generation++;
+    assert.notEqual((await link(before, 'a.md')).statusCode, 200, '이전 기기가 읽은 것은 쓰지 않는다');
+    const saved = await link(await read('b.md'), 'b.md'); assert.equal(saved.statusCode, 200, saved.body); assert.equal(saved.json().data.status, 'DOCUMENT_SOURCE_LINKED');
+  } finally { await qa.close(); }
+});

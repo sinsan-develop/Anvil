@@ -22,7 +22,7 @@
 
 **계속 막는 때**: 쓰기 권한을 예약하거나 회수하는 중, 권한이 남은 채 상태를 알 수 없음, 예전 방식의 실행 기록이 있음.
 
-**구현**: DB 이관 `0141_control_takeover_during_mission`은 같은 사용자용 확인 함수 `fn15_takeover_blocked`를 더하고 함수 6개의 글자만 바꾼다. 사용자 사이 인계도 쓰는 `fn15_takeover_execution_present`는 그대로 두었다. 이어받기가 PC의 결과 보고와 겹쳐 DB가 한쪽을 취소하면 서버가 같은 요청을 한 번만 다시 보낸다.
+**구현**: DB 이관 `0141_control_takeover_during_mission`은 같은 사용자용 확인 함수 `fn15_takeover_blocked`를 더하고 함수 6개의 글자만 바꾼다. 사용자 사이 인계도 쓰는 `fn15_takeover_execution_present`는 그대로 두었다. 이어받기가 PC의 결과 보고와 겹쳐 DB가 한쪽을 취소하면 서버가 같은 요청을 한 번만 다시 보낸다. 이어받은 기기에서 문서에 파일을 연결할 수 있게 한 것은 `0142_source_link_after_takeover`다(C7 문서 §6).
 
 **함께 고친 결함**: "고칠 점"을 보낸 작업이 중지되거나 끊기면 다음 작업에 그 이유가 전달되지 않았다. 마지막으로 답한 작업의 판정을 읽게 바꿨다.
 

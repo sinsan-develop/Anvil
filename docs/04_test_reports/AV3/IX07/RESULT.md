@@ -8,8 +8,8 @@
 
 | 항목 | 값 |
 |---|---|
-| 코드 | `ca20fe004129d573daa21bca20a1418aa2710309` (branch `codex/anvil-r1-app-j3`) |
-| DB | PostgreSQL 15, 이관 0001~0141. 개발 DB `anvil_v3_development`에 0141까지 적용함 |
+| 코드 | 이 문서와 같은 커밋 (branch `codex/anvil-r1-app-j3`) |
+| DB | PostgreSQL 15, 이관 0001~0142. 개발 DB `anvil_v3_development`에 0142까지 적용함 |
 | Agent | Codex 0.172.0, 모델 gpt-6.2-sol, Anvil 전용 ChatGPT 로그인 |
 | 실행 확인 | 격리 QA 앱 `https://localhost:3831`, 합성 자료, QA 계정 |
 | 신산님 확인 주소 | 개발 앱 `https://localhost:3830` (새 코드로 빌드함, 재시작 필요) |
