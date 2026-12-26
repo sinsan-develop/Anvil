@@ -106,3 +106,16 @@ test('부모 원 monotonic deadline은 내부 입력에서 재연장되지 않�
 test('outer child의 반복·늦은 error도 raw 오류를 노출하거나 불명을 CLOSED로 되살리지 않는다',async()=>{
  const m=childModel(),reports=[];const pending=make.observeChild(m.child,1000,async()=>{},()=>0,r=>reports.push(r),m.timing);m.child.emit('error',Error('PRIVATE_FIRST'));m.child.emit('error',Error('PRIVATE_SECOND'));m.child.emit('exit',0);m.child.emit('close',0);const r=await pending;await new Promise(resolve=>setImmediate(resolve));m.child.emit('error',Error('PRIVATE_LATE'));assert.equal(r.state,'UNKNOWN');assert(!JSON.stringify(reports).includes('PRIVATE'));assert.equal(m.stops(),2);m.child.stdin.destroy();m.child.stdout.destroy();m.child.stderr.destroy();
 });
+/** 격리 검사 시험용 파일 목록. 값은 파일 내용이 아니라 존재 여부와 폴더 항목만 쓴다. */
+function isolationHost(present={}){const gone=()=>{throw Object.assign(Error('ENOENT'),{code:'ENOENT'});};return{home:'C:\\Users\\qa',systemRoot:'C:\\Windows',stat:async p=>{const v=present[p];if(v instanceof Error)throw v;return v===undefined?gone():{};},list:async p=>{const v=present[p];if(v instanceof Error)throw v;return v===undefined?gone():v;}};}
+const isolationPlan={repoRoot:'C:\\Users\\qa\\build\\repo',resourceRoot:'C:\\Users\\qa\\build\\out'};
+test('사용자 NuGet 설정·공급자·서명 인증서가 하나도 없는 계정에서만 native 격리를 인정한다',async()=>{
+ await make.verifyNativeIsolation(isolationPlan,isolationHost());await make.verifyNativeIsolation(isolationPlan,isolationHost({'C:\\Users\\qa\\AppData\\Roaming\\Microsoft\\SystemCertificates\\My\\Certificates':[]}));
+ for(const p of['C:\\Users\\qa\\AppData\\Roaming\\NuGet','C:\\Users\\qa\\AppData\\Local\\NuGet','C:\\Users\\qa\\.nuget','C:\\ProgramData\\NuGet','C:\\Program Files (x86)\\NuGet','C:\\NuGet.Config','C:\\Users\\qa\\build\\NuGet.Config','C:\\Users\\qa\\build\\out\\.nuget'])await assert.rejects(make.verifyNativeIsolation(isolationPlan,isolationHost({[p]:[]})),/INSTALLER_NATIVE_ISOLATION_NOT_VERIFIED/,p);
+ await assert.rejects(make.verifyNativeIsolation(isolationPlan,isolationHost({'C:\\Users\\qa\\AppData\\Roaming\\Microsoft\\SystemCertificates\\My\\Certificates':['cert']})),/INSTALLER_NATIVE_ISOLATION_NOT_VERIFIED/);
+});
+test('격리 확인 중 읽지 못한 항목은 없는 것으로 보지 않고, 실제 실행기는 이 검사를 쓴다',async()=>{
+ const denied=Object.assign(Error('EACCES'),{code:'EACCES'});for(const p of['C:\\Users\\qa\\AppData\\Roaming\\NuGet','C:\\Users\\qa\\AppData\\Roaming\\Microsoft\\SystemCertificates\\My\\Certificates'])await assert.rejects(make.verifyNativeIsolation(isolationPlan,isolationHost({[p]:denied})),/INSTALLER_NATIVE_ISOLATION_NOT_VERIFIED/,p);
+ for(const home of['','relative','\\\\server\\share\\qa'])await assert.rejects(make.verifyNativeIsolation(isolationPlan,{...isolationHost(),home}),/INSTALLER_NATIVE_ISOLATION_NOT_VERIFIED/,home);
+ assert.equal(make.nativePorts().verifyIsolation,make.verifyNativeIsolation);const m=model();let seen;m.ports.verifyIsolation=async p=>{seen=p;};await make.makeDevelopmentInstaller(m.plan,m.ports);assert.equal(seen.repoRoot,m.plan.repoRoot);
+});
