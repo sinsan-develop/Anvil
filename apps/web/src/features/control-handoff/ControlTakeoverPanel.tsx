@@ -10,7 +10,7 @@ const reasons: Record<string, string> = {
   PROJECT_WRITE_DENIED: '프로젝트 소유자만 이어받을 수 있습니다.',
   NOT_FOUND: '프로젝트를 찾을 수 없거나 참여하고 있지 않습니다.',
   CONTROL_TAKEOVER_NOT_ALLOWED: '작업 권한이 다른 사용자에게 있거나 회수되어 이 방법으로 옮길 수 없습니다.',
-  CONTROL_TAKEOVER_EXECUTION_PRESENT: '쓰기 권한이 남아 있거나 실행 기록이 있는 프로젝트는 옮기지 않습니다. 이전 브라우저에서 쓰기 권한을 회수한 뒤 다시 확인하세요.',
+  CONTROL_TAKEOVER_EXECUTION_PRESENT: '쓰기 권한을 주거나 회수하는 중이거나, 상태를 확인할 수 없거나, 실행 기록이 있는 프로젝트는 옮기지 않습니다. PC를 켜 둔 채 잠시 뒤 다시 확인하고, 그래도 같으면 이전 브라우저에서 쓰기 권한을 회수한 뒤 다시 확인하세요.',
   CONTROL_TAKEOVER_SESSION_ACTIVE: '이전 기기에 로그인이 남아 있습니다. 그 로그인을 끝내기로 선택한 뒤 다시 시도하세요.',
   CONTROL_GENERATION_CONFLICT: '그 사이 작업 권한이 바뀌어 옮기지 않았습니다. 아래의 새 상태를 확인하세요.',
   REAUTHENTICATION_REQUIRED: '비밀번호 확인 시간이 지났습니다. 비밀번호를 다시 입력하세요.',
@@ -81,6 +81,7 @@ export function ControlTakeoverPanel({ client, projectId, session, onSession, on
     {available && device ? <>
       <dl><dt>지금 권한이 있는 기기</dt><dd>{device.label}</dd><dt>마지막 사용</dt><dd>{device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString('ko-KR') : '기록 없음'}</dd><dt>그 기기의 로그인</dt><dd>{device.sessionActive ? '남아 있음' : '없음'}</dd><dt>다시 요청할 승인</dt><dd>{status!.approvalsToRepeat}건</dd></dl>
       <form onSubmit={submit}>
+        <p>PC 연결은 그대로 이어집니다. 지금 하는 임무도 이어지지만, 파일 작업은 권한이 연장되지 않아 10분 안에 멈출 수 있고 이어서 하기로 한 다음 임무는 시작하지 않습니다. 옮긴 뒤 이 기기에서 중지하거나 다시 시작할 수 있습니다.</p>
         {device.sessionActive ? <label className="check-label"><input type="checkbox" name="end-previous-session" checked={endPrevious} disabled={busy} onChange={event => setEndPrevious(event.target.checked)} />그 기기의 로그인을 끝냅니다. 저장하지 않은 내용은 사라질 수 있습니다</label> : null}
         <label>비밀번호 확인<input type="password" value={password} disabled={busy} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required /></label>
         <button disabled={!ready}>이 기기에서 이어서 작업</button>

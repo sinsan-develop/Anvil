@@ -121,6 +121,7 @@ scenario('앱 역할은 기록을 꾸미거나 기록 없이 권한을 옮길 �
   // 확인 함수는 활성 세션이 아니면 답하지 않는다.
   await rejected('SELECT anvil.fn15_takeover_status($2,$3,$4,$1)', [qa.projectId, randomUUID(), qa.user, next.clientId], /FN01_ACTIVE_SESSION_REQUIRED/);
   await rejected('SELECT anvil.fn15_takeover_execution_present($1)', [qa.projectId], /permission denied for function/);
+  await rejected('SELECT anvil.fn15_takeover_blocked($1)', [qa.projectId], /permission denied for function/);
 });
 
 scenario('동시에 이어받으면 하나만 성공하고 옛 기기의 저장과 섞이지 않는다', async qa => {
@@ -174,6 +175,7 @@ scenario('실행 관련 표마다 기록이 하나라도 있으면 거절한다'
     try { await admin.query(`CREATE TABLE anvil.${table}(LIKE anvil.takeover_original)`);
       for (const { attname } of (await admin.query('SELECT attname FROM pg_attribute WHERE attrelid=$1::regclass AND attnotnull AND attnum>0', ['anvil.' + table])).rows) await admin.query(`ALTER TABLE anvil.${table} ALTER COLUMN ${attname} DROP NOT NULL`);
       await admin.query(`INSERT INTO anvil.${table}(project_id) VALUES($1)`, [qa.projectId]);
+      assert.equal((await admin.query('SELECT anvil.fn15_takeover_execution_present($1) v', [qa.projectId])).rows[0].v, true, table + ' (다른 사용자에게 넘길 때)');
       assert.equal((await status(qa, next)).json().reason, 'CONTROL_TAKEOVER_EXECUTION_PRESENT', table); await assert.rejects(qa.pool.query('SELECT anvil.fn15_takeover_control($1,$2,$3,$4,$5::jsonb)', [session, qa.user, next.clientId, qa.projectId, JSON.stringify({ ...body(next), operation: 'takeOverControl', projectId: qa.projectId })]), /CONTROL_TAKEOVER_EXECUTION_PRESENT/, table);
       // 빈 대역 행은 일부 표의 완결 검사를 통과하지 못해 거절 감사를 저장할 수 없으므로 HTTP 응답은 이 표로만 확인한다.
       if (table === 'executions') assert.deepEqual(code(await take(qa, next)), [409, 'CONTROL_TAKEOVER_EXECUTION_PRESENT']);

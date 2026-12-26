@@ -21,7 +21,7 @@ function server(missions:ReturnType<typeof work>[]){
 }
 const evidence=(exitCode:number|null)=>{const at=new Date().toISOString();return{files:[{path:'a.ts',before:null,after:hash}],checks:[{command:'npm test',startedAt:at,finishedAt:at,exitCode,output:'',outputHash:hash}],commit:null,agent:{version:'1',model:'m'}};};
 function runner(){const calls:any[]=[],ends:PromiseWithResolvers<any>[]=[];let stops=0;const v:MissionRunner={run:async o=>{const d=Promise.withResolvers<any>();calls.push(o);ends.push(d);return d.promise;},stop:async()=>{stops++;ends.at(-1)?.reject(Error('AGENT_STOPPED'));},count:async()=>0};return{...v,calls,ends,stops:()=>stops};}
-const open=(s:ReturnType<typeof server>,w:MissionRunner,notify:(text:string)=>void=()=>{})=>new MissionAgent({identity,directory:folder(),server:s,runner:runner(),writer:w,notify}),done=(exitCode:number|null=0)=>({text:'끝',commands:1,declined:0,fileChanges:1,evidence:evidence(exitCode)});
+const open=(s:ReturnType<typeof server>,w:MissionRunner,notify:(text:string)=>void=()=>{},leaseEnded=()=>false)=>new MissionAgent({identity,directory:folder(),server:s,runner:runner(),writer:w,notify,leaseEnded}),done=(exitCode:number|null=0)=>({text:'끝',commands:1,declined:0,fileChanges:1,evidence:evidence(exitCode)});
 
 test('다음 임무가 이어지면 실행자를 끄지 않고 바로 받고, 이어지지 않으면 끈다',async()=>{
  const w=runner(),s=server([work(1,true),work(2,true)]),agent=open(s,w);await agent.step();assert.deepEqual([w.calls[0].calls,w.calls[0].auto,w.calls[0].keep],[7,true,true]);w.calls[0].received();w.ends[0]!.resolve(done());await settle();
@@ -43,6 +43,12 @@ test('끝내지 못하거나 중지해도 그때까지의 명령 수를 먼저 �
 test('정한 시간이 다 되어 끝나면 시간 때문이라고 남긴다',async()=>{
  for(const [left,code] of [[1000,'AGENT_TIME_LIMIT'],[1_800_000,'AGENT_FAILED']] as const){
   const w=runner(),s=server([work(1,false,{expiresAt:new Date(Date.now()+left).toISOString()})]),agent=open(s,w);await agent.step();w.calls[0].received();await agent.step();w.ends[0]!.reject(Error('session closed'));await settle();await agent.step();
+  assert.deepEqual(s.got(0).at(-1)!.payload,{code});
+ }
+});
+test('쓰기 권한 기한이 끝나 멈춘 작업은 Agent의 실패가 아니라 권한 때문이라고 남긴다',async()=>{
+ for(const [ended,code] of [[true,'WRITER_LEASE_ENDED'],[false,'AGENT_INTERRUPTED']] as const){
+  const w=runner(),s=server([work(1,false)]),agent=open(s,w,undefined,()=>ended);await agent.step();w.calls[0].received();await agent.step();w.ends[0]!.reject(Error('AGENT_INTERRUPTED'));await settle();await agent.step();
   assert.deepEqual(s.got(0).at(-1)!.payload,{code});
  }
 });

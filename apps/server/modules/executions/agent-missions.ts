@@ -96,11 +96,11 @@ export class AgentMissions{
  }
  /** 임무 하나를 지금의 확정본, 통과한 이해 확인, 마지막 결과로 묶는다. */
  async step(db:PoolClient,actor:AuthenticatedIdentity,pid:string,p:{assignmentRef:VersionRef;understandingRef:VersionRef;checks:string[]}){
-  const {assignment,head,registration}=await this.#basis(db,actor,pid,p.assignmentRef),rows=await this.#rows(db,actor,pid,assignment.ref.id),last=rows.find(m=>m.snapshot.mode==='READ'),work=rows.find(m=>m.snapshot.mode==='WORK'),revise=work?.review?.decision==='REVISE'?work:null,broken=work&&!work.events.some(e=>e.kind==='ANSWERED')?work:null;
+  const {assignment,head,registration}=await this.#basis(db,actor,pid,p.assignmentRef),rows=await this.#rows(db,actor,pid,assignment.ref.id),last=rows.find(m=>m.snapshot.mode==='READ'),work=rows.find(m=>m.snapshot.mode==='WORK'),answered=rows.find(m=>m.snapshot.mode==='WORK'&&m.events.some(e=>e.kind==='ANSWERED')),/* 고치다 끊긴 작업이 있어도 고쳐 달라고 한 이유를 잃지 않는다. */revise=answered?.review?.decision==='REVISE'?answered:null,broken=work&&!work.events.some(e=>e.kind==='ANSWERED')?work:null;
   if(!last||!same(last.ref,p.understandingRef)||last.review?.decision!=='ACCEPTED')throw new AuthFailure('MISSION_UNDERSTANDING_REQUIRED',409);if(head.snapshot.leaseId===null)throw new AuthFailure('MISSION_WRITER_REQUIRED',409);
   const targets=writeTargets(assignment.snapshot.definition);if(!targets.length)throw new AuthFailure('MISSION_SCOPE_CONFLICT',409);
   const {contextBundleRef}=last.snapshot,prompt=workPrompt({definition:assignment.snapshot.definition,context:await this.#context(db,actor,pid,assignment.ref,contextBundleRef),understanding:last.events.find(e=>e.kind==='ANSWERED')!.payload.text,targets,checks:p.checks,interrupted:broken!==null,...(readOf(last.snapshot)?{record:readOf(last.snapshot)!.record}:{}),previous:revise?{answer:revise.events.find(e=>e.kind==='ANSWERED')!.payload.text,reason:revise.review!.reason}:null});
-  return{step:{assignmentRef:assignment.ref,contextBundleRef,previousRef:(revise??broken)?.ref??null,prompt,understandingRef:last.ref,targets,checks:p.checks},title:assignment.snapshot.definition.goal as string,nodeId:assignment.snapshot.definition.taskRef.nodeId as string,registration,leaseId:head.snapshot.leaseId};
+  return{step:{assignmentRef:assignment.ref,contextBundleRef,previousRef:(broken??revise)?.ref??null,prompt,understandingRef:last.ref,targets,checks:p.checks},title:assignment.snapshot.definition.goal as string,nodeId:assignment.snapshot.definition.taskRef.nodeId as string,registration,leaseId:head.snapshot.leaseId};
  }
  /** 중지와 도구 승인. 여기서는 사람의 결정만 저장하고, 실제로 적용됐는지는 PC가 보낸 기록으로만 안다. */
  async #control(db:PoolClient,actor:AuthenticatedIdentity,request:ProjectCommand,policyRef:VersionRef){

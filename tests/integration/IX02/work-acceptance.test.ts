@@ -20,6 +20,11 @@ test('증거가 하나라도 빠지거나 확인 명령이 0으로 끝나지 않
       await m.exchange({ missionRef: ref, events: [...start(), ...events] }); await code(m.review(ref, 'ACCEPTED'), expected);
       const [item] = (await m.list(assignment.ref.id)).items; assert.equal(item.review, null); await w.ok(m.review(ref, 'REVISE', `이유 ${n}`)); await code(m.review(ref, 'ACCEPTED'), 'MISSION_ALREADY_REVIEWED'); previous = ref;
     }
+    // 고치는 작업이 끝까지 가지 못해도 고쳐 달라고 한 이유는 다음 작업에 남는다.
+    for (const n of [1, 2]) {
+      const cut = await begin(), { snapshot } = (await m.exchange()).mission!; assert.deepEqual(snapshot.previousRef, previous); if (snapshot.mode !== 'WORK') return; assert.match(snapshot.prompt, /사람이 고쳐 달라고 한 이유\n이유 4/, String(n)); if (n > 1) assert.match(snapshot.prompt, /지난번 작업은 끝까지 하지 못하고/);
+      await m.exchange({ missionRef: cut, events: [...start(), m.event(3, 'FAILED', { code: 'WRITER_LEASE_ENDED' })] }); previous = cut;
+    }
     // 증거는 한 번만 받고, 이해 확인에는 받지 않는다.
     const old = await begin(); await m.exchange({ missionRef: old, events: [...start(), m.evidence(3)] }); await code(m.send({ missionRef: old, events: [m.evidence(4)] }), 'MISSION_EVENT_CONFLICT'); await m.exchange({ missionRef: old, events: [m.answered(4)] });
     const good = await begin(); await m.exchange({ missionRef: good, events: [...start(), m.evidence(3), m.answered(4)] });

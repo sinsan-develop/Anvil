@@ -17,6 +17,8 @@ export interface WriterAgentOptions{identity:WriterIdentity;runtime:WriterRuntim
 export class WriterAgent{
  readonly #o:WriterAgentOptions;#stopped=false;/** 마지막으로 확인한 쓰기 기한. 두 시계 중 하나라도 지나면 끝난 것이다. */#until:{wall:number;elapsed:number}|null=null;#ended=false;/** 마지막 답의 서버 시각과 그때의 경과 시간. */#served={at:0,elapsed:0};
  constructor(o:WriterAgentOptions){this.#o=o;}
+ /** 쓰기 기한이 지나 실행자를 멈춘 상태인지. */
+ get expired(){return this.#ended;}
  #left(){const u=this.#until;return u?Math.min(u.wall-(this.#o.now??Date.now)(),u.elapsed-performance.now()):Infinity;}
  /** 기한이 지났으면 서버에 닿지 않아도 실행자에게 멈추라고 한다. 다 끝나지 않아도 강제로 끝내지 않는다. 만료는 회수가 아니므로 권한은 화면에서 회수해야 끝난다. */
  async #expire(){

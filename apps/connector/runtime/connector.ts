@@ -116,7 +116,7 @@ async function watch(home:ConnectorHome,codex:FindCodex,folder:string|undefined,
    if(waited)say('Codex를 찾았습니다. 브라우저에 "연결" 단추가 켜져 있으면 다시 눌러 주세요.');
    agentProcess=new CodexAgentProcess({...runOptions(home),executable:v.path,executableHash:v.runtime.executableSha256,cwd,codexRoot:home.codexRoot,token:()=>savedAccessToken({store:home.tokens,fetch:fetcher,now:Date.now})});
    const token=()=>savedAccessToken({store:home.tokens,fetch:fetcher,now:Date.now}),reader=new CodexAgentProcess({...missionOptions(home),executable:v.path,executableHash:v.runtime.executableSha256,cwd,codexRoot:home.missionCodexRoot,token,readOnly:true});
-   mission=new MissionAgent({identity:config.connection!.identity,directory:home.missionDirectory,server,notify:say,runner:new CodexMissionRunner({process:reader,cwd,ready:async()=>{if(!await home.tokens.load())await signIn(home,v);}}),writer:new CodexMissionRunner({process:agentProcess,cwd,version:v.runtime.version})});
+   mission=new MissionAgent({identity:config.connection!.identity,directory:home.missionDirectory,server,notify:say,runner:new CodexMissionRunner({process:reader,cwd,ready:async()=>{if(!await home.tokens.load())await signIn(home,v);}}),writer:new CodexMissionRunner({process:agentProcess,cwd,version:v.runtime.version}),leaseEnded:()=>(agent as WriterAgent|null)?.expired??false});
    return new WriterAgent({identity:config.connection!.identity,runtime:v.runtime,process:agentProcess,server,writing:()=>(mission as MissionAgent|null)?.writing??false,notify:once});
   };
   const stop=new AbortController();for(const signal of ['SIGINT','SIGHUP'] as const)process.once(signal,()=>{stop.abort();});say('요청을 기다립니다. 끝내려면 Ctrl+C를 누르세요.');

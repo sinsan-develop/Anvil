@@ -17,10 +17,10 @@ test('남은 쓰기 권한이 없으면 다른 브라우저가 이어받아 이�
   const w = await openWriterQa(), { qa } = w;
   try {
     const next = await newBrowser(w); await w.ok(w.establish(null)); const empty = await w.answer(); assert.deepEqual(await status(w, next), available, '경계만 확인한 상태');
-    await w.ok(w.reserve(empty.ref)); assert.deepEqual(await status(w, next), present, '예약'); const live = await w.answer();
-    assert.deepEqual(await status(w, next), present, '활성'); const refused = await take(w, next); assert.deepEqual([refused.statusCode, refused.json().code], [409, 'CONTROL_TAKEOVER_EXECUTION_PRESENT']);
+    await w.ok(w.reserve(empty.ref)); assert.deepEqual(await status(w, next), present, '예약'); const refused = await take(w, next); assert.deepEqual([refused.statusCode, refused.json().code], [409, 'CONTROL_TAKEOVER_EXECUTION_PRESENT']); const live = await w.answer();
+    assert.deepEqual(await status(w, next), available, '활성(작업 중에도 같은 사용자는 옮긴다)');
     await w.ok(w.revoke(live)); assert.deepEqual(await status(w, next), present, '회수 확인 전'); const reclaimed = await w.answer(); assert.deepEqual(await status(w, next), available, '회수 뒤');
-    const moved = await take(w, next); assert.equal(moved.statusCode, 200, moved.body); assert.equal(await w.refused(), 'WRITER_REGISTRATION_PAUSED', '이전 브라우저의 연결은 멈춘다');
+    const moved = await take(w, next); assert.equal(moved.statusCode, 200, moved.body); assert.equal(await w.refused(), null, 'PC 연결은 그대로 이어진다');
     Object.assign(qa.own, next); Object.assign(qa.headers, as(w, next)); qa.control.generation = 2;
     // 이전 브라우저에서 만든 연결도 목록과 상세에 보이고, 새 브라우저에서 해제할 수 있다.
     const { items } = await qa.read('connector-registrations'); assert.deepEqual(items.map((v: any) => v.registrationRef.id), [w.registration.id]);

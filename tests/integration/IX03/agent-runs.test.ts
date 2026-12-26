@@ -60,7 +60,7 @@ test('limit_not_reset_by_retry: 명령 수는 다시 시작해도 더하고, 같
     const run = async (more = {}) => { await w.ok(m.run([step!], more)); return (await m.exchange()).mission!; }, calls = (v: any) => v.snapshot.limits.calls;
     const fail = (v: any, reason: string, commands: number) => m.exchange({ missionRef: v.ref, events: [m.event(1, 'DELIVERED'), m.event(2, 'RECEIVED'), m.event(3, 'PROGRESS', { commands, declined: 0 }), m.event(4, 'FAILED', { code: reason })] });
     const one = await run({ calls: 45 }); assert.equal(calls(one), 45); await fail(one, 'AGENT_FAILED', 20); const two = await run({ calls: 45 }); assert.equal(calls(two), 30); await fail(two, 'AGENT_USAGE_LIMIT_EXCEEDED', 10);
-    assert.equal((await m.runs()).ready[0].usedCalls, 30); await fail(await run(), 'AGENT_FAILED', 5); await fail(await run(), 'AGENT_FAILED', 5);
+    assert.equal((await m.runs()).ready[0].usedCalls, 30); await fail(await run(), 'AGENT_FAILED', 5); await fail(await run(), 'WRITER_LEASE_ENDED', 0); /* 권한 기한이 끝난 것은 세지 않는다. */ await fail(await run(), 'AGENT_FAILED', 5);
     await code(m.run([step!]), 'MISSION_ATTEMPTS_EXCEEDED');
     // 이해 확인을 다시 통과하면 새로 센다.
     const understandingRef = await m.understood(step!.assignmentRef); await code(m.run([step!]), 'MISSION_UNDERSTANDING_REQUIRED'); step!.understandingRef = understandingRef;

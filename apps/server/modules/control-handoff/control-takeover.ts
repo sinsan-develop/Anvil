@@ -50,16 +50,18 @@ export class ControlTakeovers {
   }
   async take(token: string, csrf: string, projectId: string, value: unknown): Promise<Record<string, unknown>> {
     const request = readRequest(value);
+    const move = () => this.#access.authenticated(token, csrf, async (db, actor) => {
+      if (request.clientId !== actor.clientId) throw new AuthFailure('INPUT_INVALID', 400);
+      const command = canonicalJson({ ...request, operation: 'takeOverControl', projectId });
+      try {
+        const { result, endedSessionIds } = (await db.query('SELECT anvil.fn15_takeover_control($1,$2,$3,$4,$5::jsonb) AS value', [actor.authSession!.id, actor.actorId, actor.clientId, projectId, command])).rows[0].value;
+        for (const id of endedSessionIds) this.#access.installationKeyRegistry?.invalidateSession(id);
+        return result;
+      } catch (error) { return refused(error); }
+    });
     try {
-      return await this.#access.authenticated(token, csrf, async (db, actor) => {
-        if (request.clientId !== actor.clientId) throw new AuthFailure('INPUT_INVALID', 400);
-        const command = canonicalJson({ ...request, operation: 'takeOverControl', projectId });
-        try {
-          const { result, endedSessionIds } = (await db.query('SELECT anvil.fn15_takeover_control($1,$2,$3,$4,$5::jsonb) AS value', [actor.authSession!.id, actor.actorId, actor.clientId, projectId, command])).rows[0].value;
-          for (const id of endedSessionIds) this.#access.installationKeyRegistry?.invalidateSession(id);
-          return result;
-        } catch (error) { return refused(error); }
-      });
+      // PC가 임무 결과를 보고하는 순간과 겹치면 DB가 한쪽을 취소한다. 취소된 이어받기는 저장된 것이 없으므로 같은 요청을 한 번만 다시 보낸다.
+      return await move().catch(error => { if ((error as { code?: string }).code !== '40P01') throw error; return move(); });
     } catch (error) {
       if (error instanceof AuthFailure && error.statusCode !== 400) await recordProjectDenial(this.#access, token, projectId, error);
       throw error;

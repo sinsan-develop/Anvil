@@ -61,7 +61,7 @@ test('쓰기 기한이 지나면 서버에 닿지 않아도 실행자를 한 번
  // 서버 시계는 이 PC보다 한 시간 느리다. 기한은 서버가 답한 시각부터의 남은 시간으로 센다.
  const w=world({count:3});w.phase('ACTIVE');await w.agent.step();assert.deepEqual(w.calls,[]);
  w.o.readError='CONNECTOR_RESULT_UNKNOWN';w.pass(590_000);await assert.rejects(w.agent.step(),{message:'CONNECTOR_RESULT_UNKNOWN'});assert.deepEqual(w.calls,[]);
- w.pass(11_000);await assert.rejects(w.agent.step(),{message:'CONNECTOR_RESULT_UNKNOWN'});assert.deepEqual(w.calls,['stop']);assert.match(w.messages.at(-1)!,/기한.*남은 프로세스 0개/);
+ assert.equal(w.agent.expired,false);w.pass(11_000);await assert.rejects(w.agent.step(),{message:'CONNECTOR_RESULT_UNKNOWN'});assert.deepEqual(w.calls,['stop']);assert.match(w.messages.at(-1)!,/기한.*남은 프로세스 0개/);assert.equal(w.agent.expired,true);
  // 다 끝나지 않아도 강제로 끝내지 않고 남은 수만 알린다.
  const left=world({count:3,stopLeaves:2});left.phase('ACTIVE');left.left(-1);await left.agent.step();assert.deepEqual(left.calls,['stop']);assert.match(left.messages.at(-1)!,/남은 프로세스 2개/);
  await left.agent.step();assert.deepEqual(left.calls,['stop']);left.left(600_000);await left.agent.step();left.left(-1);await left.agent.step();assert.deepEqual(left.calls,['stop','stop']);

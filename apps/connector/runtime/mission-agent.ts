@@ -39,7 +39,7 @@ interface Current{journal:Journal;acked:number;counts:[number,number];readonly r
 const gone=new Set(['MISSION_EXPIRED','MISSION_NOT_FOUND']);
 
 /** 화면에서 시킨 임무를 받아 한 번만 실행하고, 본 것만 순서대로 보고한다. 파일 작업은 쓰기 권한이 켜 둔 실행자로만 한다. */
-export interface MissionAgentOptions{identity:WriterIdentity;directory:string;server:MissionServer;/** 읽기 임무용 */runner:MissionRunner;/** 파일 작업용 */writer:MissionRunner;notify:(message:string)=>void}
+export interface MissionAgentOptions{identity:WriterIdentity;directory:string;server:MissionServer;/** 읽기 임무용 */runner:MissionRunner;/** 파일 작업용 */writer:MissionRunner;/** 쓰기 권한 기한이 지나 실행자를 멈췄는지 */leaseEnded?:()=>boolean;notify:(message:string)=>void}
 export class MissionAgent{
  readonly #o:MissionAgentOptions;#current:Current|null=null;#stopping=false;
  constructor(o:MissionAgentOptions){this.#o=o;mkdirSync(o.directory,{recursive:true});}
@@ -76,7 +76,7 @@ export class MissionAgent{
   notify(work?'파일 작업을 시작합니다. '+(snapshot.auto?'허용한 것 밖의 일은 화면에서 물어봅니다.':'바꾸기 전에 화면에서 허용해 주세요.'):'임무를 받았습니다. 파일은 바꾸지 않습니다.');c.running=this.#run(c,snapshot,Date.parse(snapshot.expiresAt)-Date.parse(reply.observedAt)).finally(()=>{c.running=null;});
  }
  async #run(c:Current,snapshot:MissionSnapshot,timeoutMs:number){
-  // 쓰기 기한도 같은 때 끝난다. 어느 쪽이 먼저 멈춰도 시간 때문이라고 알린다.
+  // 쓰기 기한은 임무 기한까지 연장되므로 보통 같은 때 끝난다. 어느 쪽이 먼저 멈춰도 시간 때문이라고 알린다. 작업 권한이 옮겨져 더 일찍 끝나면 권한 때문이라고 알린다.
   const until=performance.now()+timeoutMs-2000;
   let files:WorkBaseline['files']|null=null;const work=snapshot.mode==='WORK'?snapshot:null,keep=work?.run?.more??false;
   const {journal}=c,add:Journal['add']=(kind,payload)=>{if(!c.dropped&&!c.stopping&&!journal.ended)journal.add(kind,payload);},received=()=>{if(journal.events.some(e=>e.kind==='RECEIVED'))return;add('RECEIVED',{});if(files)add('BASELINE',{files});};
@@ -89,7 +89,7 @@ export class MissionAgent{
    journal.start();const v=await c.runner.run({prompt:snapshot.prompt,targets:work?.targets??null,watch:snapshot.mode==='READ'?snapshot.takeover?.targets??[]:[],checks:work?.checks??[],calls:work?.limits.calls??null,auto:work?.auto??false,keep,baseline:v=>{files=v;},approve,timeoutMs,received,progress:(commands,declined)=>{c.counts=[commands,declined];}});
    c.kept=keep&&checksPassed(v.evidence);if(v.evidence)add('EVIDENCE',v.evidence);add('ANSWERED',{text:v.text,commands:v.commands,declined:v.declined,fileChanges:v.fileChanges});if(!c.stopping)this.#o.notify('임무의 답을 보냈습니다. 화면에서 확인해 주세요.');
   }catch(error){
-   const message=(error as Error).message,code=this.#stopping?'CONNECTOR_STOPPED':performance.now()>=until?'AGENT_TIME_LIMIT':/^[A-Z][A-Z0-9_]{2,80}$/.test(message)?message:'AGENT_FAILED';if(c.dropped||c.stopping)return;this.#progress(c);add('FAILED',{code});this.#o.notify('임무를 끝내지 못했습니다: '+code);
+   const message=(error as Error).message,code=this.#stopping?'CONNECTOR_STOPPED':performance.now()>=until?'AGENT_TIME_LIMIT':c.work&&this.#o.leaseEnded?.()?'WRITER_LEASE_ENDED':/^[A-Z][A-Z0-9_]{2,80}$/.test(message)?message:'AGENT_FAILED';if(c.dropped||c.stopping)return;this.#progress(c);add('FAILED',{code});this.#o.notify('임무를 끝내지 못했습니다: '+code);
   }
  }
  /** 사람이 정한 것을 적은 뒤에 한 번만 적용한다. 적은 뒤에 꺼지면 다시 적용하지 않고 결과를 모른다고 알린다. */
