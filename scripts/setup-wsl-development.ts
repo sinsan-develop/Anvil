@@ -3,14 +3,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { Client, Pool } from 'pg';
-import { validateDevelopmentDbConfig } from '../apps/server/storage/development-config.ts';
+import { dbTargets, readDbTarget, validateDbConfig } from '../apps/server/storage/development-config.ts';
 import { generateAuthBundle, persistNewAuthFiles } from '../apps/server/modules/access/setup.ts';
 
 /**
- * WSL 개발 환경을 기존 공용 PostgreSQL 컨테이너 위에 준비한다.
+ * WSL 개발 환경을 기존 공용 PostgreSQL 컨테이너 위에 준비한다. ANVIL_DATABASE_TARGET=production이면 같은 순서로 운영 DB를 만든다.
  * 다른 데이터베이스·역할은 읽기만 하며, 같은 이름이 이미 있으면 아무것도 바꾸지 않고 멈춘다.
  */
-const database = 'anvil_v3_development';
+const target = readDbTarget(process.env);
+const { database, application_name } = dbTargets[target];
 const roles = ['anvil_v3_migrator', 'anvil_v3_app'] as const;
 const mode = process.argv[2];
 const root = process.env.ANVIL_DEV_ROOT ?? '';
@@ -25,17 +26,37 @@ function psql(db: string, sql: string): string {
   } catch { throw Error('SETUP_DB_STEP_FAILED'); }
 }
 
-function createDatabase() {
+function requireNewCredentials() {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(container) || !Number.isInteger(port) || port < 1 || port > 65535) throw Error('SETUP_TARGET_REQUIRED');
   if (existsSync(join(root, 'app.json')) || existsSync(join(root, 'migrator.json'))) throw Error('SETUP_CONFIG_ALREADY_EXISTS');
+}
+
+function writeCredentials() {
+  const [migrator, app] = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
+  const base = { host: '127.0.0.1', port, database, application_name, connectionTimeoutMillis: 5000 };
+  const files = { 'migrator.json': { ...base, user: roles[0], password: migrator }, 'app.json': { ...base, user: roles[1], password: app } };
+  validateDbConfig(files['migrator.json'], 'migrator', target);
+  validateDbConfig(files['app.json'], 'app', target);
+  for (const [name, value] of Object.entries(files)) writeFileSync(join(root, name), JSON.stringify(value), { flag: 'wx', mode: 0o600 });
+  return { migrator, app };
+}
+
+/** 복원한 운영 DB에 새 비밀번호를 준다. 백업에는 DB 비밀번호가 들어 있지 않다. */
+function issueCredentials() {
+  if (target !== 'production') throw Error('SETUP_MODE_REQUIRED');
+  requireNewCredentials();
+  if (psql('postgres', `SELECT count(*) FROM pg_roles WHERE rolname IN ('${roles.join("','")}')`) !== '2') throw Error('SETUP_ROLE_MISSING');
+  const { migrator, app } = writeCredentials();
+  psql('postgres', `SET log_statement='none'; SET log_min_error_statement='panic';
+ALTER ROLE ${roles[0]} PASSWORD '${migrator}'; ALTER ROLE ${roles[1]} PASSWORD '${app}';`);
+  console.log(JSON.stringify({ status: 'PRODUCTION_CREDENTIALS_ISSUED', secretsPrinted: 0 }));
+}
+
+function createDatabase() {
+  requireNewCredentials();
   const present = psql('postgres', `SELECT count(*) FROM pg_database WHERE datname='${database}' UNION ALL SELECT count(*) FROM pg_roles WHERE rolname IN ('${roles.join("','")}')`);
   if (present !== '0\n0') throw Error('SETUP_DB_ALREADY_EXISTS');
-  const [migrator, app] = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
-  const base = { host: '127.0.0.1', port, database, application_name: 'anvil-v3-development', connectionTimeoutMillis: 5000 };
-  const files = { 'migrator.json': { ...base, user: roles[0], password: migrator }, 'app.json': { ...base, user: roles[1], password: app } };
-  validateDevelopmentDbConfig(files['migrator.json'], 'migrator');
-  validateDevelopmentDbConfig(files['app.json'], 'app');
-  for (const [name, value] of Object.entries(files)) writeFileSync(join(root, name), JSON.stringify(value), { flag: 'wx', mode: 0o600 });
+  const { migrator, app } = writeCredentials();
   psql('postgres', `SET log_statement='none'; SET log_min_error_statement='panic';
 CREATE ROLE ${roles[0]} LOGIN PASSWORD '${migrator}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
 CREATE ROLE ${roles[1]} LOGIN PASSWORD '${app}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
@@ -67,7 +88,7 @@ async function applySchema(includePending: boolean) {
     const path = `db/migrations/${name}.sql.pending`;
     order.push([path, name, createHash('sha256').update(readFileSync(path)).digest('hex')]);
   }
-  const db = new Client(validateDevelopmentDbConfig(JSON.parse(readFileSync(join(root, 'migrator.json'), 'utf8')), 'migrator'));
+  const db = new Client(validateDbConfig(JSON.parse(readFileSync(join(root, 'migrator.json'), 'utf8')), 'migrator', target));
   await db.connect();
   const applied: string[] = [];
   let id = '';
@@ -134,7 +155,8 @@ DO $$ DECLARE r text; BEGIN
 }
 
 async function initializeAuth() {
-  const pool = new Pool(validateDevelopmentDbConfig(JSON.parse(readFileSync(join(root, 'app.json'), 'utf8')), 'app'));
+  if (target === 'production' && !process.env.ANVIL_ORIGIN) throw Error('SETUP_ORIGIN_REQUIRED');
+  const pool = new Pool(validateDbConfig(JSON.parse(readFileSync(join(root, 'app.json'), 'utf8')), 'app', target));
   try {
     const db = await pool.connect();
     let release: (() => Promise<void>) | undefined, commitAttempted = false;
@@ -167,6 +189,7 @@ try {
   else if (mode === '--apply-formal-schema') await applySchema(false);
   else if (mode === '--apply-pending-schema') await applyPendingSchema();
   else if (mode === '--init-auth') await initializeAuth();
+  else if (mode === '--issue-credentials') issueCredentials();
   else throw Error('SETUP_MODE_REQUIRED');
 } catch (error) {
   const message = (error as Error).message;

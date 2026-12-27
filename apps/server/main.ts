@@ -3,7 +3,7 @@ import { buildApp } from './app.ts';
 import { readConfig } from './config.ts';
 import { checkExecutionParts } from './execution-parts.ts';
 import { setupCa } from './modules/connections/connector-setup.ts';
-import { validateDevelopmentDbConfig } from './storage/development-config.ts';
+import { readDbTarget, validateDbConfig } from './storage/development-config.ts';
 import { Pool } from 'pg';
 import { AccessRepository } from './modules/access/repository.ts';
 import { validateAuthConfig } from './modules/access/config.ts';
@@ -23,7 +23,7 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
     const config = readConfig(env);
     const parts = await checkExecutionParts(env);
     const [key, cert] = await Promise.all([readFile(config.tlsKey), readFile(config.tlsCert)]);
-    const dbConfig = validateDevelopmentDbConfig(JSON.parse(await readFile(config.dbConfig, 'utf8')), 'app');
+    const dbConfig = validateDbConfig(JSON.parse(await readFile(config.dbConfig, 'utf8')), 'app', readDbTarget(env));
     await readFile(new URL('../web/dist/index.html', import.meta.url));
     let access: AccessRoutesOptions | undefined;
     if (env.ANVIL_AUTH_CONFIG) {
