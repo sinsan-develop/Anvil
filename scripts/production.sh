@@ -10,12 +10,14 @@
 #  status           : 상태를 본다
 #  remove <이름>    : 서비스, DB, 자료를 모두 지운다. 이름을 그대로 적어야 한다
 set -euo pipefail
+# 연결이 끊겨도 실패로 끝나게 한다. 이 줄이 없으면 만들던 것을 되돌리지 않는다.
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 umask 077; cd "$(dirname "$(readlink -f "$0")")/.."
 N=${ANVIL_PRODUCTION_NAME:-anvil-production} DBPORT=${ANVIL_PRODUCTION_DB_PORT:-55840} ORIGIN=${ANVIL_PRODUCTION_ORIGIN:-https://127.0.0.1:3840}
 NODE=${ANVIL_NODE:-/opt/node-v24.22.1-linux-x64/bin/node} IMAGE=pgvector/pgvector:0.8.2-pg15
 fail(){ echo "$1" >&2; exit 1; }
 [[ $N =~ ^anvil-[a-z0-9-]{1,40}$ && $DBPORT =~ ^[0-9]{4,5}$ ]] || fail PRODUCTION_NAME_INVALID
-case $N in anvil-dev*|anvil-qa*) fail PRODUCTION_NAME_INVALID;; esac
+case $N in anvil-dev*|anvil-qa*|anvil-v3*) fail PRODUCTION_NAME_INVALID;; esac
 R=$HOME/.local/share/$N C=$N-pg V=$N-pgdata UNIT=$HOME/.config/systemd/user/$N.service PORT=3830 HOOK=
 # 인증서 폴더: 개인키 위치를 적은 tls.env, 서버 인증서 server.crt, 발급 기관의 공개 인증서 ca.crt.
 TLS=${ANVIL_PRODUCTION_TLS:-$HOME/.local/share/$N-tls}
@@ -24,6 +26,11 @@ if [ -n "${ANVIL_QA_PORT:-}" ]; then [ "$N" != anvil-production ] || fail PRODUC
 export ANVIL_DATABASE_TARGET=production ANVIL_DEV_ROOT=$R ANVIL_PG_CONTAINER=$C ANVIL_PG_PORT=$DBPORT ANVIL_DB_CONFIG=$R/migrator.json ANVIL_ORIGIN=$ORIGIN
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 
+free_kb(){ df --output=avail -k "$1" | tail -1; }
+# 첫 등록 때 정한 주소와 다르면 앱이 켜지지 않는다. 서비스를 건드리기 전에 확인한다.
+origin_same(){ [ "$("$NODE" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).origin' "$R/auth.json")" = "$ORIGIN" ] || fail ORIGIN_MISMATCH; }
+# DB 스키마를 마지막으로 맞춘 코드. 백업에 적어 두고, 복원할 때 그보다 옛 코드면 거절한다.
+schema(){ git rev-parse HEAD >"$R/commit"; "$NODE" scripts/setup-wsl-development.ts --apply-pending-schema; }
 installed(){ [ -f "$R/app.json" ] && docker container inspect "$C" >/dev/null 2>&1; }
 sql(){ docker exec -i "$C" psql -X -q -At -v ON_ERROR_STOP=1 -U postgres -d "${1:-anvil_v3_production}"; }
 source_ready(){
@@ -35,26 +42,27 @@ source_ready(){
 }
 nothing_there(){
  [ ! -e "$R" ] && [ ! -e "$UNIT" ] && ! docker container inspect "$C" >/dev/null 2>&1 && ! docker volume inspect "$V" >/dev/null 2>&1 || fail ALREADY_INSTALLED
- [ "$(df --output=avail -k "$HOME" | tail -1)" -gt 3145728 ] || fail DISK_SPACE_LOW
+ [ "$(free_kb "$HOME")" -gt 3145728 ] || fail DISK_SPACE_LOW
 }
 # 이번 실행이 만든 것만 되돌린다. nothing_there를 통과한 뒤에만 건다.
 undo(){ local code=$?; trap - EXIT; [ $code -eq 0 ] || { docker rm -f "$C" >/dev/null 2>&1 || true; docker volume rm "$V" >/dev/null 2>&1 || true; rm -rf "$R"; echo INSTALL_UNDONE >&2; }; exit $code; }
 database(){
  mkdir -p "$R/artifacts" "$R/exports"
- # 관리자 비밀번호는 어디에도 남기지 않는다. 관리는 컨테이너 안에서만 하고 앱은 전용 역할로 접속한다.
+ # 관리자 비밀번호는 컨테이너를 만들 때만 쓰고 바로 무효로 한다. 관리는 컨테이너 안에서만 하고 앱은 전용 역할로 접속한다.
  POSTGRES_PASSWORD=$(openssl rand -hex 24) docker run -d --name "$C" --restart unless-stopped -e POSTGRES_PASSWORD -p "127.0.0.1:$DBPORT:5432" -v "$V:/var/lib/postgresql/data" "$IMAGE" >/dev/null
  # 첫 기동은 준비 뒤 한 번 다시 켜진다. TCP로 연속해서 답할 때까지 기다린다.
- local ok=0; for _ in $(seq 120); do if docker exec "$C" pg_isready -q -h 127.0.0.1 -U postgres; then ok=$((ok+1)); [ $ok -lt 4 ] || return 0; else ok=0; fi; sleep 0.5; done; fail DB_NOT_READY
+ local ok=0; for _ in $(seq 120); do if docker exec "$C" pg_isready -q -h 127.0.0.1 -U postgres; then ok=$((ok+1)); [ $ok -lt 4 ] || { echo 'ALTER ROLE postgres PASSWORD NULL' | sql postgres; return; }; else ok=0; fi; sleep 0.5; done; fail DB_NOT_READY
 }
-health(){ for _ in $(seq 60); do curl -fsS --cacert "$TLS/ca.crt" "https://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1 && return; sleep 0.5; done; systemctl --user stop "$N"; fail "SERVER_NOT_READY journalctl --user -u $N -n 30"; }
+health(){ for _ in $(seq 60); do curl -fsS --cacert "$TLS/ca.crt" "https://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1 && return; sleep 0.5; done; systemctl --user disable --now -q "$N"; fail "SERVER_NOT_READY journalctl --user -u $N -n 30"; }
 
 install(){
  source_ready; nothing_there; trap undo EXIT
- database; "$NODE" scripts/setup-wsl-development.ts --create-db; "$NODE" scripts/migrate-development.ts >/dev/null; "$NODE" scripts/setup-wsl-development.ts --apply-pending-schema
+ database; "$NODE" scripts/setup-wsl-development.ts --create-db; "$NODE" scripts/migrate-development.ts >/dev/null; schema
  echo "INSTALLED migrations=$(echo 'SELECT count(*) FROM anvil.schema_migrations' | sql)"
 }
 service(){
- installed || fail NOT_INSTALLED; [ -f "$R/auth.json" ] || fail FIRST_LOGIN_REQUIRED; source_ready
+ installed || fail NOT_INSTALLED; [ -f "$R/auth.json" ] || fail FIRST_LOGIN_REQUIRED; source_ready; origin_same
+ echo 'SELECT 1' | sql >/dev/null 2>&1 || fail DB_NOT_RUNNING
  mkdir -p "$(dirname "$UNIT")"
  cat >"$UNIT" <<EOF
 [Unit]
@@ -94,34 +102,52 @@ first_login(){
  "$NODE" scripts/setup-wsl-development.ts --init-auth; [ ! -f "$UNIT" ] || { systemctl --user restart "$N"; health; }
 }
 backup(){
- local to=${1:-} name w; installed && [ -f "$R/auth.json" ] || fail NOT_INSTALLED; [ -d "$to" ] || fail BACKUP_FOLDER_REQUIRED; to=$(readlink -f "$to")
- name=$N-backup-$(date +%Y%m%d-%H%M%S).tar.gz; w=$(mktemp -d "$to/.making.XXXXXX"); trap 'rm -rf "'"$w"'"' EXIT
- mkdir "$w/data"; docker exec "$C" pg_dump -U postgres -Fc anvil_v3_production >"$w/data/db.dump"
+ local to=${1:-} name w need; installed && [ -f "$R/auth.json" ] && [ -f "$R/commit" ] || fail NOT_INSTALLED; [ -d "$to" ] || fail BACKUP_FOLDER_REQUIRED; to=$(readlink -f "$to")
+ # 전원이 꺼지는 등으로 남은 하루 지난 미완성 폴더를 먼저 치운다.
+ find "$to" -maxdepth 1 -type d -name ".making-$N.??????" -mtime +0 -exec rm -rf {} +
+ # 사본과 압축 파일이 함께 놓인다. 디스크가 차면 같은 서버의 다른 서비스도 멈춘다.
+ need=$(( $(du -skc "$R/artifacts" "$R/exports" | tail -1 | cut -f1) + $(echo "SELECT pg_database_size('anvil_v3_production')/1024" | sql) ))
+ [ "$(free_kb "$to")" -gt $((need*2+1048576)) ] || fail DISK_SPACE_LOW
+ name=$N-backup-$(date +%Y%m%d-%H%M%S).tar.gz; w=$(mktemp -d "$to/.making-$N.XXXXXX"); trap 'systemctl --user kill -s CONT "$N" 2>/dev/null || true; rm -rf "'"$w"'"' EXIT
+ # 앱은 임시 파일과 채택이 끝난 초안을 지운다. DB와 파일이 어긋나지 않게 두 가지를 복사하는 동안만 앱을 멈춰 둔다.
+ mkdir "$w/data"; systemctl --user kill -s STOP "$N" 2>/dev/null || true
+ docker exec "$C" pg_dump -U postgres -Fc anvil_v3_production >"$w/data/db.dump"
+ cp -a "$R/artifacts" "$R/exports" "$R/auth.json" "$R/commit" "$w/data/"; systemctl --user kill -s CONT "$N" 2>/dev/null || true
+ # 내보내기 중이라는 표시가 남으면 복원한 서버에서 내보내기를 할 수 없다.
+ rm -f "$w/data/exports/.reservation"
  # 역할의 비밀번호는 넣지 않는다. 복원할 때 새로 만든다.
  docker exec "$C" pg_dumpall -U postgres --roles-only --no-role-passwords | grep -vE '^(CREATE|ALTER) ROLE postgres\b' >"$w/data/roles.sql"
- # 파일은 추가만 되므로 DB 다음에 복사하면 DB가 가리키는 파일이 모두 들어간다.
- cp -a "$R/artifacts" "$R/exports" "$R/auth.json" "$w/data/"; git rev-parse HEAD >"$w/data/commit"
  (cd "$w/data"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
  tar -C "$w/data" -czf "$w/$name" .; tar -tzf "$w/$name" >/dev/null; mv "$w/$name" "$to/$name"
- # 새 백업이 끝난 뒤에만 이 이름의 14일 지난 파일을 지운다.
- find "$to" -maxdepth 1 -type f -name "$N-backup-*.tar.gz" -mtime +14 ! -name "$name" -delete; echo "BACKUP_READY $to/$name $(stat -c %s "$to/$name")"
+ # 새 백업이 끝난 뒤에만 이 이름의 14일 지난 파일을 지운다. 업데이트 때 만든 것도 함께 본다.
+ mkdir -p "$HOME/backups"; find "$to" "$HOME/backups" -maxdepth 1 -type f -name "$N-backup-*.tar.gz" -mtime +13 ! -name "$name" -delete; echo "BACKUP_READY $to/$name $(stat -c %s "$to/$name")"
 }
 restore(){
- local file=${1:-}; [ -f "$file" ] || fail BACKUP_FILE_REQUIRED; file=$(readlink -f "$file"); source_ready; nothing_there; trap undo EXIT
- mkdir -p "$R/restore"; tar -C "$R/restore" --no-same-owner -xzf "$file"; (cd "$R/restore"; sha256sum --quiet -c SHA256SUMS) || fail BACKUP_DAMAGED
+ local file=${1:-} size; [ -f "$file" ] || fail BACKUP_FILE_REQUIRED; file=$(readlink -f "$file"); source_ready; nothing_there
+ size=$(gzip -dc "$file" | wc -c) || fail BACKUP_DAMAGED; [ "$(free_kb "$HOME")" -gt $((size/1024+3145728)) ] || fail DISK_SPACE_LOW
+ trap undo EXIT; mkdir -p "$R/restore"; tar -C "$R/restore" --no-same-owner -xzf "$file"; (cd "$R/restore"; sha256sum --quiet -c SHA256SUMS) || fail BACKUP_DAMAGED
  git merge-base --is-ancestor "$(cat "$R/restore/commit")" HEAD || fail BACKUP_NEWER_THAN_CODE
  database; sql postgres <"$R/restore/roles.sql"
  # 문장마다 디스크 기록을 기다리면 몇 분이 걸린다. 복원하는 동안만 기다리지 않고 끝에 한 번에 기록한다.
  docker exec -i -e PGOPTIONS='-c synchronous_commit=off' "$C" pg_restore -U postgres -C -d postgres --exit-on-error <"$R/restore/db.dump"; echo CHECKPOINT | sql postgres
- cp -a "$R/restore/artifacts" "$R/restore/exports" "$R/restore/auth.json" "$R/"; rm -rf "$R/restore"
- "$NODE" scripts/setup-wsl-development.ts --issue-credentials; "$NODE" scripts/setup-wsl-development.ts --apply-pending-schema; echo RESTORED
+ rmdir "$R/artifacts" "$R/exports"; mv "$R/restore/artifacts" "$R/restore/exports" "$R/restore/auth.json" "$R/"; rm -rf "$R/restore"
+ "$NODE" scripts/setup-wsl-development.ts --issue-credentials; schema; echo RESTORED
 }
-update(){ installed || fail NOT_INSTALLED; source_ready; mkdir -p "$HOME/backups"; (backup "$HOME/backups"); systemctl --user stop "$N"; "$NODE" scripts/setup-wsl-development.ts --apply-pending-schema; service; }
+update(){
+ installed || fail NOT_INSTALLED; source_ready; origin_same; mkdir -p "$HOME/backups"
+ # 실패하면 꺼 둔다. 중간까지 바뀐 DB 위에서 서버가 다시 켜질 때 앱이 저절로 켜지지 않게 한다.
+ trap '[ $? -eq 0 ] || echo "UPDATE_FAILED 앱은 꺼져 있다. 원인을 고쳐 update를 다시 실행하거나, 이전 tag로 바꿔 빌드하고 remove 뒤 $HOME/backups의 방금 백업을 restore한다" >&2' EXIT
+ systemctl --user disable --now -q "$N"; (backup "$HOME/backups"); schema; service
+}
 status(){ docker ps -a --filter "name=^$C$" --format '{{.Names}} {{.Status}}'; systemctl --user is-active "$N" || true; [ ! -d "$R" ] || du -sh "$R" | cut -f1; }
 remove(){
  [ "${1:-}" = "$N" ] || fail "NAME_REQUIRED $N"
+ docker info >/dev/null 2>&1 || fail DOCKER_NOT_READY
  systemctl --user disable --now -q "$N" 2>/dev/null || true; rm -f "$UNIT"; systemctl --user daemon-reload
- docker rm -f "$C" >/dev/null 2>&1 || true; docker volume rm "$V" >/dev/null 2>&1 || true; rm -rf "$R"; echo REMOVED
+ docker rm -f "$C" >/dev/null 2>&1 || true; docker volume rm "$V" >/dev/null 2>&1 || true
+ # 자료가 남았는데 지웠다고 알리지 않는다.
+ ! docker container inspect "$C" >/dev/null 2>&1 && ! docker volume inspect "$V" >/dev/null 2>&1 || fail REMOVE_INCOMPLETE
+ rm -rf "$R"; echo REMOVED
 }
 case ${1:-} in
 install) install;; service) service;; first-login) first_login;; backup) backup "${2:-}";; restore) restore "${2:-}";; update) update;; status) status;; remove) remove "${2:-}";;
