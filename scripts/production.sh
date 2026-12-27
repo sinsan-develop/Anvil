@@ -110,7 +110,9 @@ restore(){
  local file=${1:-}; [ -f "$file" ] || fail BACKUP_FILE_REQUIRED; file=$(readlink -f "$file"); source_ready; nothing_there; trap undo EXIT
  mkdir -p "$R/restore"; tar -C "$R/restore" --no-same-owner -xzf "$file"; (cd "$R/restore"; sha256sum --quiet -c SHA256SUMS) || fail BACKUP_DAMAGED
  git merge-base --is-ancestor "$(cat "$R/restore/commit")" HEAD || fail BACKUP_NEWER_THAN_CODE
- database; sql postgres <"$R/restore/roles.sql"; docker exec -i "$C" pg_restore -U postgres -C -d postgres --exit-on-error <"$R/restore/db.dump"
+ database; sql postgres <"$R/restore/roles.sql"
+ # 문장마다 디스크 기록을 기다리면 몇 분이 걸린다. 복원하는 동안만 기다리지 않고 끝에 한 번에 기록한다.
+ docker exec -i -e PGOPTIONS='-c synchronous_commit=off' "$C" pg_restore -U postgres -C -d postgres --exit-on-error <"$R/restore/db.dump"; echo CHECKPOINT | sql postgres
  cp -a "$R/restore/artifacts" "$R/restore/exports" "$R/restore/auth.json" "$R/"; rm -rf "$R/restore"
  "$NODE" scripts/setup-wsl-development.ts --issue-credentials; "$NODE" scripts/setup-wsl-development.ts --apply-pending-schema; echo RESTORED
 }
