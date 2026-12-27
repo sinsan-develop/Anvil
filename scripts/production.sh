@@ -17,7 +17,7 @@ fail(){ echo "$1" >&2; exit 1; }
 [[ $N =~ ^anvil-[a-z0-9-]{1,40}$ && $DBPORT =~ ^[0-9]{4,5}$ ]] || fail PRODUCTION_NAME_INVALID
 case $N in anvil-dev*|anvil-qa*) fail PRODUCTION_NAME_INVALID;; esac
 R=$HOME/.local/share/$N C=$N-pg V=$N-pgdata UNIT=$HOME/.config/systemd/user/$N.service PORT=3830 HOOK=
-# 인증서 폴더: 서버 인증서의 위치를 적은 tls.env와 발급 기관의 공개 인증서 ca.crt.
+# 인증서 폴더: 개인키 위치를 적은 tls.env, 서버 인증서 server.crt, 발급 기관의 공개 인증서 ca.crt.
 TLS=${ANVIL_PRODUCTION_TLS:-$HOME/.local/share/$N-tls}
 # 예행연습에서만 쓴다. 이미 도는 개발 앱과 포트가 겹치지 않게 한다.
 if [ -n "${ANVIL_QA_PORT:-}" ]; then [ "$N" != anvil-production ] || fail PRODUCTION_PORT_FIXED; PORT=$ANVIL_QA_PORT HOOK="--import ./scripts/qa-port-hook.mjs"; fi
@@ -29,7 +29,7 @@ sql(){ docker exec -i "$C" psql -X -q -At -v ON_ERROR_STOP=1 -U postgres -d "${1
 source_ready(){
  [ -x "$NODE" ] || fail NODE_NOT_FOUND
  [ -f apps/web/dist/index.html ] && [ -f apps/connector/dist/bundle.json ] || fail BUILD_REQUIRED
- [ -f "$TLS/tls.env" ] && [ -f "$TLS/ca.crt" ] || fail CERTIFICATE_REQUIRED
+ [ -f "$TLS/tls.env" ] && [ -f "$TLS/server.crt" ] && [ -f "$TLS/ca.crt" ] || fail CERTIFICATE_REQUIRED
  # 서버에서 고친 코드나 이름 없는 commit은 배포하지 않는다.
  [ "$N" != anvil-production ] || { [ -z "$(git status --porcelain --untracked-files=no)" ] && git describe --tags --exact-match HEAD >/dev/null 2>&1; } || fail RELEASE_TAG_REQUIRED
 }
@@ -46,7 +46,7 @@ database(){
  # 첫 기동은 준비 뒤 한 번 다시 켜진다. TCP로 연속해서 답할 때까지 기다린다.
  local ok=0; for _ in $(seq 120); do if docker exec "$C" pg_isready -q -h 127.0.0.1 -U postgres; then ok=$((ok+1)); [ $ok -lt 4 ] || return 0; else ok=0; fi; sleep 0.5; done; fail DB_NOT_READY
 }
-health(){ for _ in $(seq 60); do curl -fsS --cacert "$TLS/ca.crt" "https://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1 && return; sleep 0.5; done; fail "SERVER_NOT_READY journalctl --user -u $N -n 30"; }
+health(){ for _ in $(seq 60); do curl -fsS --cacert "$TLS/ca.crt" "https://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1 && return; sleep 0.5; done; systemctl --user stop "$N"; fail "SERVER_NOT_READY journalctl --user -u $N -n 30"; }
 
 install(){
  source_ready; nothing_there; trap undo EXIT
@@ -66,6 +66,7 @@ WorkingDirectory=$PWD
 EnvironmentFile=$TLS/tls.env
 Environment=ANVIL_DATABASE_TARGET=production
 Environment=ANVIL_ORIGIN=$ORIGIN
+Environment=ANVIL_TLS_CERT=$TLS/server.crt
 Environment=ANVIL_TLS_CA=$TLS/ca.crt
 Environment=ANVIL_DB_CONFIG=$R/app.json
 Environment=ANVIL_AUTH_CONFIG=$R/auth.json
