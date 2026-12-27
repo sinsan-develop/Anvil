@@ -24,3 +24,13 @@ test('다른 프로젝트의 답이나 모르는 형식은 보이지 않는다',
 test('모바일 도움말은 할 수 있는 일과 없는 일을 사실대로 적는다',()=>{
  const html=renderToStaticMarkup(createElement(MobileNavigation,{route:{screen:'mobile',projectId:pid},pane:'chat',onPaneChange(){}}));assert.match(html,/작업 권한이 이 기기에 있어야/);assert.match(html,/푸시 알림은 지원하지 않습니다/);assert.doesNotMatch(html,/중지\/재개·원격 접속·푸시는 이 화면에서 지원 또는 확인하지 않았습니다/);
 });
+test('PC 실행 화면도 임무를 고르기 전에 같은 결정할 일 목록을 열 수 있고, 열기만 하면 요청하지 않는다',async()=>{
+ const {SessionDetailPage}=await compiler.ssrLoadModule('/src/features/session-detail/SessionDetailPage.tsx'),client=new ApiClient(async()=>{throw Error('요청 금지');});
+ const show=(assignmentRef?:unknown)=>renderToStaticMarkup(createElement(SessionDetailPage,{client,projectId:pid,assignmentRef,criteria:{session:{user:{id:id(8)},clientId:id(9),csrfToken:'x'}},checkpoint:{buffers:{},onChange(){}},onAuthenticationLost(){}} as any));
+ const empty=show();assert.match(empty,/Agent 작업 확인/);assert.match(empty,/프로젝트 작업에서 임무를 선택/);assert.doesNotMatch(show(ref(2)),/Agent 작업 확인/);
+});
+test('도구 이전 안내는 이미 되는 새 세션 이어받기를 미구현으로 적지 않고, 안 되는 일은 그대로 밝힌다',async()=>{
+ const {TransferPreparationPage}=await compiler.ssrLoadModule('/src/features/transfers/TransferPreparationPage.tsx');
+ const html=renderToStaticMarkup(createElement(TransferPreparationPage,{client:new ApiClient(async()=>{throw Error('요청 금지');}),projectId:pid,onAuthenticationLost(){}}));
+ assert.doesNotMatch(html,/새 세션 미구현|이해 대조·재개: 미구현|이해 대조·재개는 아직 미구현/);assert.match(html,/같은 Agent의 새 세션으로 이어받기는 임무 상세/);assert.match(html,/다른 Agent로 이전은 미구현/);assert.match(html,/실제 중지·쓰기 회수 미확인/);
+});

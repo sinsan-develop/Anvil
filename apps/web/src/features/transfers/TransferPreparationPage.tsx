@@ -35,9 +35,9 @@ export function TransferPreparationPage({selectedTarget,client,projectId,assignm
  function finish(active:()=>boolean){if(active()){flight.current=false;setPending(false);}}
  async function read(){if(!owned()||!assignmentRef||flight.current)return;const selected=structuredClone(assignmentRef),active=begin();recordOwner.current=null;setRecords(null);setContext(null);try{const v=await readTransferRecords(client,projectId,selected,active);if(active()&&v){recordOwner.current=scope;setRecords(v);}}catch(e){fail(e,active);}finally{finish(active);}}
  async function inspect(ref:PlanRef){if(!owned()||!records?.detail.confirmed||flight.current)return;const expected=structuredClone(records.detail.confirmed.ref),selected=structuredClone(ref),active=begin();setContext(null);try{const v=await readTransferContext(client,projectId,expected,selected,active);if(active()&&v){contextOwner.current=scope;setContext(v);}}catch(e){fail(e,active);}finally{finish(active);}}
- return <section aria-label="읽기 인계 준비" lang="ko"><div className="title-row"><h2>읽기 인계 준비</h2><Help><span>단계책임자 임무의 기존 기록·대상 후보 조회입니다.</span><span>총괄/새 대상 채택·인계 확정·이해 대조·재개는 아직 미구현입니다.</span></Help></div>
-  <p role="status">실제 중지·쓰기 회수 미확인 · 실제 이전·재개 쓰기 불가. <Help>기존 기록을 읽어도 안전이나 이전 완료로 판정하지 않습니다.</Help></p>
-  <ol aria-label="이전 단계"><li>기록·안전 상태: 기존 원문 조회만 제공</li><li>인계 내용: 준비기록 확인 및 불변 인계본 저장·조회</li><li>대상 도구: 보관 후보 비교만 제공 · 새 세션 미구현</li><li>이해 대조·재개: 미구현</li></ol>
+ return <section aria-label="읽기 인계 준비" lang="ko"><div className="title-row"><h2>읽기 인계 준비</h2><Help><span>단계책임자 임무의 기존 기록·대상 후보 조회입니다.</span><span>같은 Agent의 새 세션으로 이어받기는 임무 상세의 Agent 이해 확인에서 합니다.</span><span>총괄 교체와 다른 Agent로 이전은 아직 미구현입니다.</span></Help></div>
+  <p role="status">실제 중지·쓰기 회수 미확인 · 이 화면은 기록 확인용이며 실제 이전·재개를 하지 않습니다. <Help>기존 기록을 읽어도 안전이나 이전 완료로 판정하지 않습니다.</Help></p>
+  <ol aria-label="이전 단계"><li>기록·안전 상태: 기존 원문 조회만 제공</li><li>인계 내용: 준비기록 확인 및 불변 인계본 저장·조회</li><li>대상 도구: 보관 후보 비교만 제공 · 다른 Agent로 이전은 미구현</li><li>이해 대조·재개: 같은 Agent의 새 세션으로 이어받기는 임무 상세에서 진행</li></ol>
   <a href={assignmentRef?sessionDetailHref(projectId,assignmentRef):routeHref('session',projectId)}>임무 상세로 돌아가기</a>
   {assignmentRef?<><p>선택 임무 {assignmentRef.id} · v{assignmentRef.version} · {assignmentRef.contentHash}</p><button type="button" disabled={pending} onClick={()=>void read()}>{records||error?'인계 기록 다시 조회':'기존 인계 기록 조회'}</button></>:<p>임무 상세에서 고정 임무를 선택해 읽기 인계 준비로 이동하세요.</p>}
   {pending?<p role="status">고정 기록 조회 중 · 앞선 선택 원문 숨김</p>:null}{error?<p role="alert">{error} · 인계 기록 미확인. 다른 버전이나 빈 결과로 대체하지 않습니다.</p>:null}
