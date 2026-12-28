@@ -17,6 +17,7 @@ async function harness(fault=''){
   if(['BEGIN','COMMIT','ROLLBACK'].includes(sql)){trace.push(sql);if(sql==='COMMIT'){commits++;if(fault==='commit'&&commits===2)throw Error('PRIVATE_COMMIT');}return{command:sql,rows:[]};}
   if(sql.startsWith('SELECT pg_advisory'))return{rows:[]};
   if(sql.startsWith('SELECT * FROM anvil.auth_attempt_windows'))return{rows:[]};
+  if(sql.startsWith('DELETE FROM anvil.auth_attempt_windows WHERE window_start<'))return{rows:[]};
   if(sql.startsWith('SELECT count(*)'))return{rows:[{count:0}]};
   if(sql.startsWith('SELECT u.*,p.argon2_phc')){trace.push('LOGIN');assert(prepared);assert.equal(args[0],input.loginName);if(fault==='login')throw Error('PRIVATE_LOGIN');return{rows:[{id:input.actorId,display_name:'합성 사용자',server_owner:false,status:'ACTIVE',revoked_at:null,credential_generation:1,password_generation:1,argon2_phc:encoded}]};}
   if(sql.startsWith('INSERT INTO anvil.clients')){trace.push('CLIENT');return{rows:[]};}

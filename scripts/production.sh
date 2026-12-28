@@ -22,7 +22,7 @@ fail(){ echo "$1" >&2; exit 1; }
 case $N in anvil-dev*|anvil-qa*|anvil-v3*) fail PRODUCTION_NAME_INVALID;; esac
 R=$HOME/.local/share/$N C=$N-pg V=$N-pgdata UNIT=$HOME/.config/systemd/user/$N.service PORT=3830 HOOK=
 saved(){ [ ! -f "$R/site" ] || sed -n "$1p" "$R/site"; }
-ORIGIN=${ANVIL_PRODUCTION_ORIGIN:-$(saved 1)}; ORIGIN=${ORIGIN:-https://127.0.0.1:3840} NET=${ANVIL_PRODUCTION_NETWORK:-$(saved 2)}
+ORIGIN=${ANVIL_PRODUCTION_ORIGIN:-$(saved 1)}; ORIGIN=${ORIGIN:-https://127.0.0.1:3840} NET=${ANVIL_PRODUCTION_NETWORK-$(saved 2)}
 # 인증서 폴더: 개인키 위치를 적은 tls.env, 서버 인증서 server.crt, 발급 기관의 공개 인증서 ca.crt.
 TLS=${ANVIL_PRODUCTION_TLS:-$HOME/.local/share/$N-tls}
 # 예행연습에서만 쓴다. 이미 도는 개발 앱과 포트가 겹치지 않게 한다.
@@ -119,7 +119,9 @@ WantedBy=default.target
 EOF
  # 로그인하지 않아도 서버가 켜질 때 함께 켜지게 한다. 예행연습에서는 이 컴퓨터 설정을 바꾸지 않는다.
  [ -n "$HOOK" ] || loginctl enable-linger
- systemctl --user daemon-reload; systemctl --user enable -q "$N"; systemctl --user restart "$N"; health; rm -f "$R/rollback"; echo "SERVICE_READY $ORIGIN"; proxy_reach
+ systemctl --user daemon-reload; systemctl --user enable -q "$N"; systemctl --user restart "$N"; health
+ # 여기서 업데이트는 끝났다. 뒤의 확인이 끊겨도 실패로 안내하지 않는다.
+ trap - EXIT; rm -f "$R/rollback"; echo "SERVICE_READY $ORIGIN"; proxy_reach
 }
 first_login(){
  installed || fail NOT_INSTALLED; [ ! -f "$R/rollback" ] || fail 'UPDATE_INCOMPLETE update를 다시 실행한다'; listen; [ ! -f "$UNIT" ] || source_ready
@@ -158,7 +160,8 @@ restore(){
  docker exec -i -e PGOPTIONS='-c synchronous_commit=off' "$C" pg_restore -U postgres -C -d postgres --exit-on-error <"$R/restore/db.dump"; echo CHECKPOINT | sql postgres
  rmdir "$R/artifacts" "$R/exports"; mv "$R/restore/artifacts" "$R/restore/exports" "$R/restore/auth.json" "$R/"
  # 주소는 첫 등록 때 정한 것을 그대로 쓴다. 서버가 바뀌어 망 이름이 다르면 ANVIL_PRODUCTION_NETWORK로 새로 준다.
- ORIGIN=$(registered_origin); [ -n "$NET" ] || [ ! -f "$R/restore/site" ] || NET=$(sed -n 2p "$R/restore/site"); keep_site; rm -rf "$R/restore"
+ ORIGIN=$(registered_origin); [ -n "$NET" ] || [ ! -f "$R/restore/site" ] || NET=$(sed -n 2p "$R/restore/site")
+ case $ORIGIN in https://127.0.0.1:*|https://localhost:*) NET=;; esac; keep_site; echo "ORIGIN $ORIGIN"; rm -rf "$R/restore"
  "$NODE" scripts/setup-wsl-development.ts --issue-credentials; schema; echo RESTORED
 }
 update_failed(){
