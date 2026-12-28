@@ -22,7 +22,7 @@
 | 이름 충돌 | Anvil 폴더와 컨테이너 없음 | 빈 상태에서 설치할 수 있다 |
 | 처리 장치 | ARM(aarch64), Ubuntu 26.04 | 예행연습은 x64에서 했다. 서버가 불러오는 코드에 x64 전용은 없고 DB 이미지와 빌드 도구에 ARM판이 있다. 실제로 돌려 본 것은 아니다 |
 | Node | `/opt/node-v24.22.1-linux-arm64` | 모든 `production.sh` 실행에 `ANVIL_NODE=/opt/node-v24.22.1-linux-arm64/bin/node`를 준다 |
-| NPM의 망 | `npm_default`(NPM만 있음, 172.19.0.1), `proxy-network`(다른 서비스 14개도 있음) | `ANVIL_PRODUCTION_NETWORK=npm_default`를 쓴다. 다른 컨테이너가 접속 주소를 지어낼 수 있던 위험이 없어진다. NPM에 적을 곳은 `https` `172.19.0.1` `3830`이 된다 |
+| NPM의 망 | `npm_default`(NPM만 있음, 172.19.0.1), `proxy-network`(다른 컨테이너 15개도 있음) | `ANVIL_PRODUCTION_NETWORK=npm_default`를 쓴다. 다른 컨테이너가 접속 주소를 지어낼 수 있던 위험이 없어진다. NPM에 적을 곳은 `https` `172.19.0.1` `3830`이 된다 |
 | 방화벽 | iptables가 22번 밖의 새 접속을 거절. 컨테이너에서 서버로 오는 접속도 거절 | 규칙 하나가 필요하다. 없으면 `PROXY_BLOCKED`가 된다 |
 | 자동 시작 | 사용자 서비스가 로그인 없이 켜지는 설정이 꺼져 있음 | `production.sh service`가 켠다 |
 | 다른 서비스 | 컨테이너 33개 모두 실행 중 | 배포 뒤 같은지 비교한다 |
