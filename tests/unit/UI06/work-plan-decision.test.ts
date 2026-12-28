@@ -1,4 +1,5 @@
 import assert from'node:assert/strict';import{test,before,after}from'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import{ApiClient,ApiError}from'../../../apps/web/src/api/client.ts';
 import{workPlanReviewCriteria}from'../../../apps/server/modules/traceability/work-plan-reviews.ts';
 const pid='51c0439f-791e-4bb5-8471-70938d6afaf1',uid='32b5f276-13e6-4d8a-b93f-27a15d21c788',ref={id:'a6f30000-0000-4000-8000-000000000090',version:1,contentHash:'1'.repeat(64)},at='2026-10-16T05:00:00Z',session={user:{id:uid},clientId:uid,csrfToken:'C'.repeat(43)};
@@ -65,7 +66,7 @@ async function editorFixture(kind:'REVIEW'|'CONFIRM'){
  const render=()=>root.render(buffer?ui.React.createElement(ui.WorkPlanDecisionEditor,{client,session:currentSession,buffer,onChange:(change:any)=>{if(delayed){updates.push(change);return;}buffer=typeof change==='function'?change(buffer):change;render();},onAuthenticationLost(){lost++;}}):null);
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let i=0;i<80&&!check();i++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(twice=false)=>{const button=nodes().find(n=>n.tagName==='BUTTON'&&/계획 (내용검토 저장|별도 확정|검토 명령 결과 확인|확정 명령 결과 확인)/.test(n.textContent));assert(button&&!button.disabled,container.textContent);await ui.React.act(async()=>{button.dispatchEvent({type:'click',button:0});if(twice)button.dispatchEvent({type:'click',button:0});});};
  const reply=async(index:number,status:number)=>{const c=JSON.parse(writes[index]!.body);const data=kind==='REVIEW'?{ref,status:'REVIEW_RECORDED',reviewRef:{id:uid,targetRef:ref,criteriaVersion:1,outcome:'ACCEPTED'}}:{ref,status:'CONFIRMED',confirmationId:uid,reviewRefs:c.payload.reviewRefs,validation:t.validation,activatedAsBaseline:false};await ui.React.act(async()=>gates[index]!.resolve(status===200?Response.json({operationId:uid,commandId:c.commandId,projectId:pid,status:'APPLIED',targetId:ref.id,version:1,serverReceivedAt:at,data}):Response.json({code:status===401?'AUTH_REQUIRED':'SERVICE_UNAVAILABLE'},{status})));for(let i=0;i<3;i++)await settle();};
  await ui.React.act(async()=>render());

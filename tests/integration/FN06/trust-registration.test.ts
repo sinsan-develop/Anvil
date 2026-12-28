@@ -10,20 +10,22 @@ import {ProjectPolicyRepository} from '../../../apps/server/modules/access/proje
 import {buildApp} from '../../../apps/server/app.ts';
 import {proofBytes,publicKeyFingerprint} from '../../../apps/server/modules/connections/registration-proof.ts';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
+import {createQaProject,requireDisposableDb,simulateControl} from '../support/disposable-db.ts';
 
 // 완료된 지문 문자열만 믿거나 HUMAN 확인을 생략하고 token을 재발급하면 이 실제 PG/HTTP 시험이 실패한다.
 test('trust-only 실제 등록은 host 서명/HUMAN exact 확인/새 nonce·일회 발급·현재 정책·회수에 결박된다',async()=>{
  if(!process.env.ANVIL_DB_CONFIG||!process.env.ANVIL_MIGRATOR_CONFIG)throw Error('ACTUAL_PROTECTED_DB_REQUIRED_NOT_SKIP');
  const pool=new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_DB_CONFIG,'utf8')),'app'));
  const admin=new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG,'utf8')),'migrator'));
- const users=[randomUUID(),randomUUID()],projects=[randomUUID(),randomUUID()],ownedUsers:string[]=[],ownedProjects:string[]=[];
+ await requireDisposableDb(pool, admin);
+ const users=[randomUUID(),randomUUID()],projects=[randomUUID(),randomUUID()];
  const access=new AccessRepository(pool,{installationId:randomUUID(),key:randomBytes(32)}),policies=new ProjectPolicyRepository(access),app=buildApp({},undefined,{repository:access,origin:'https://localhost:3830'});
  try{
   const password=randomBytes(32).toString('base64url'),phc=await hashPassword(password);
-  for(const id of users){await pool.query("INSERT INTO anvil.users(id,login_name,normalized_login_name,display_name,status) VALUES($1,$2,$2,'신뢰 등록 합성 QA','ACTIVE')",[id,'qa-connector-trust-'+id]);ownedUsers.push(id);await pool.query('INSERT INTO anvil.password_credentials(user_id,argon2_phc,credential_generation) VALUES($1,$2,1)',[id,phc]);}
+  for(const id of users){await pool.query("INSERT INTO anvil.users(id,login_name,normalized_login_name,display_name,status) VALUES($1,$2,$2,'신뢰 등록 합성 QA','ACTIVE')",[id,'qa-connector-trust-'+id]);await pool.query('INSERT INTO anvil.password_credentials(user_id,argon2_phc,credential_generation) VALUES($1,$2,1)',[id,phc]);}
   let own=await access.login('qa-connector-trust-'+users[0],password,'등록 QA','qa-connector-trust-'+users[0]);const other=await access.login('qa-connector-trust-'+users[1],password,'격리 QA','qa-connector-trust-'+users[1]);
   own=await access.reauthenticate(own.token,own.csrfToken,password,'qa-connector-trust-'+users[0]);
-  for(const [i,id]of projects.entries()){await admin.query("INSERT INTO anvil.projects(id,name,purpose,desired_outcome) VALUES($1,'상태조회전용 신뢰 QA','신뢰와 실행 분리','비밀 없는 등록 상태')",[id]);ownedProjects.push(id);await admin.query("INSERT INTO anvil.project_members(project_id,user_id,participation) VALUES($1,$2,'OWNER')",[id,users[i]]);await admin.query('INSERT INTO anvil.project_control(project_id,actor_id,client_id,generation) VALUES($1,$2,$3,1)',[id,users[i],i?other.clientId:own.clientId]);}
+  for(let [i,id]of projects.entries()){id=await createQaProject(access,i?other:own,{name:'상태조회전용 신뢰 QA',purpose:'신뢰와 실행 분리',desiredOutcome:'비밀 없는 등록 상태'});projects[i]=id;}
   const pid=projects[0]!,envelope=(operation:string,payload:Record<string,unknown>,targetId:string|null=null,expectedVersion=0)=>({schemaVersion:1 as const,projectId:pid,commandId:randomUUID(),clientId:own.clientId,controlGeneration:1,operation,targetId,expectedVersion,baselineRefs:[],approvalRef:null,payload});
   const rules=(disposition:string)=>[
    {ruleId:'TRUST',subjectRef:{kind:'HUMAN',userId:users[0]},operations:['registerConnector','confirmConnectorRegistration','revokeConnector'],targetScopes:[{kind:'PROJECT',projectId:pid}],disposition,limitPolicyRef:null,expiresAt:new Date(Date.now()+3600000).toISOString()},
@@ -97,7 +99,7 @@ test('trust-only 실제 등록은 host 서명/HUMAN exact 확인/새 nonce·일�
   assert.equal((await human({...registerRequest(),projectId:projects[1]})).statusCode,400);
   assert.equal((await app.inject({method:'POST',url:'/api/v1/projects/'+projects[1]+'/commands',headers:headers(),payload:{...registerRequest(),projectId:projects[1]}})).statusCode,404);
   assert.equal((await human({...registerRequest(),clientId:other.clientId},other)).statusCode,404);
-  await admin.query('UPDATE anvil.project_control SET generation=2 WHERE project_id=$1',[pid]);assert.equal((await human(registerRequest())).statusCode,409);await admin.query('UPDATE anvil.project_control SET generation=1 WHERE project_id=$1',[pid]);
+  const restoreControl1=await simulateControl(admin,pid,{generation:2});assert.equal((await human(registerRequest())).statusCode,409);await restoreControl1();
   // 기존 일회 승인 계약에서 새로운 HUMAN3연산도 각각 독립 요청/결정/소비한다.
   policy=await policies.command(own.token,own.csrfToken,envelope('savePermissionPolicy',{rules:rules('REQUIRE_APPROVAL'),reason:'신뢰3연산 별도 승인 QA',reviewRefs:[]},policy.data.ref.id,policy.data.ref.version));
   const needed=registerRequest();assert.equal((await human(needed)).statusCode,412);const allowed=await approvedHuman(needed,null),approvedResponse=await human(allowed);assert.equal(approvedResponse.statusCode,200);const ac=approvedResponse.json().data,ach=await enrolledFor(ac),apUrl='/api/v1/connectors/registrations/'+ac.registrationRef.id;
@@ -129,7 +131,7 @@ test('trust-only 실제 등록은 host 서명/HUMAN exact 확인/새 nonce·일�
   await admin.query("UPDATE anvil.auth_sessions SET reauth_until=clock_timestamp()-interval '1 second' WHERE id=$1",[sessionRow.id]);assert.equal((await human(registerRequest())).statusCode,412);assert.equal((await lifeStatus()).statusCode,200,'조회 전용 token은 HUMAN 쓰기 재인증을 대체하지 않는다');await admin.query('UPDATE anvil.auth_sessions SET reauth_until=$2 WHERE id=$1',[sessionRow.id,sessionRow.reauth_until]);
   await admin.query('UPDATE anvil.auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1',[sessionRow.id]);assert.equal((await lifeStatus()).statusCode,401);await admin.query('UPDATE anvil.auth_sessions SET revoked_at=NULL WHERE id=$1',[sessionRow.id]);
   await admin.query('UPDATE anvil.users SET credential_generation=credential_generation+1 WHERE id=$1',[users[0]]);assert.equal((await lifeStatus()).statusCode,401);await admin.query('UPDATE anvil.users SET credential_generation=credential_generation-1 WHERE id=$1',[users[0]]);
-  await admin.query('UPDATE anvil.project_control SET generation=2 WHERE project_id=$1',[pid]);assert.equal((await lifeStatus()).statusCode,401);await admin.query('UPDATE anvil.project_control SET generation=1 WHERE project_id=$1',[pid]);
+  const restoreControl2=await simulateControl(admin,pid,{generation:2});assert.equal((await lifeStatus()).statusCode,401);await restoreControl2();
   const challengeResponse=await human(registerRequest());assert.equal(challengeResponse.statusCode,200);const challengeData=challengeResponse.json().data,ch=await enrolledFor(challengeData);
   await new Promise(resolve=>setTimeout(resolve,1100));const past=new Date(Date.now()-25).toISOString();
   await admin.query("UPDATE anvil.connector_registration_challenges SET expires_at=$2::timestamptz,payload_json=jsonb_set(payload_json,'{expiresAt}',to_jsonb($2::text)) WHERE id=$1 AND registration_id=$3",[ch.id,past,challengeData.registrationRef.id]);
@@ -143,14 +145,8 @@ test('trust-only 실제 등록은 host 서명/HUMAN exact 확인/새 nonce·일�
   const short=registerRequest();short.payload.expiresAt=policyDeadline;const policyLife=await issueFor(short),policyHeaders={host:'localhost:3830',authorization:'Bearer '+policyLife.issued.credential},policyUrl='/api/v1/connectors/'+policyLife.created.connectorRef.id+'/registration-status';assert.ok(Date.parse(policyLife.issued.expiresAt)<=Date.parse(policyDeadline));assert.equal((await app.inject({method:'GET',url:policyUrl,headers:policyHeaders})).statusCode,200);
   await new Promise(resolve=>setTimeout(resolve,Math.max(0,Date.parse(policyDeadline)-Date.now())+25));assert.equal((await app.inject({method:'GET',url:policyUrl,headers:policyHeaders})).statusCode,401);
   policy=await policies.command(own.token,own.csrfToken,envelope('savePermissionPolicy',{rules:rules('AUTO'),reason:'만료 후 정확 QA 회수',reviewRefs:[]},policy.data.ref.id,policy.data.ref.version));assert.equal((await human(envelope('revokeConnector',{connectorRef:policyLife.created.connectorRef,reason:'만료 정책 QA 회수'},policyLife.created.connectorRef.id,1))).statusCode,200);
- }finally{
-  await app.close();const db=await admin.connect();try{
-   await db.query('BEGIN');await db.query('SET CONSTRAINTS ALL DEFERRED');
-   await db.query('UPDATE anvil.authorization_receipts SET approval_decision_ref=NULL WHERE scope_id=ANY($1::uuid[])',[ownedProjects]);await db.query('UPDATE anvil.commands SET authorization_receipt_id=NULL,approval_consumption_id=NULL WHERE project_id=ANY($1::uuid[])',[ownedProjects]);
-   for(const table of ['connector_credentials','connector_registration_challenges','connector_registrations','connectors','audit_events','approval_consumptions','approval_decisions','approval_requests'])if((await db.query('SELECT to_regclass($1) present',['anvil.'+table])).rows[0].present)await db.query('DELETE FROM anvil.'+table+' WHERE project_id=ANY($1::uuid[])',[ownedProjects]);
-   await db.query('UPDATE anvil.permission_policies SET head_version=head_version+1 WHERE project_id=ANY($1::uuid[])',[ownedProjects]);for(const table of ['permission_policy_versions','permission_policies'])await db.query('DELETE FROM anvil.'+table+' WHERE project_id=ANY($1::uuid[])',[ownedProjects]);
-   await db.query('DELETE FROM anvil.authorization_receipts WHERE scope_id=ANY($1::uuid[])',[ownedProjects]);for(const table of ['commands','project_control','project_members'])await db.query('DELETE FROM anvil.'+table+' WHERE project_id=ANY($1::uuid[])',[ownedProjects]);await db.query('DELETE FROM anvil.projects WHERE id=ANY($1::uuid[])',[ownedProjects]);
-   await db.query('DELETE FROM anvil.auth_audit_events WHERE subject_ref=ANY($1::uuid[])',[ownedUsers]);for(const table of ['auth_sessions','clients','password_credentials'])await db.query('DELETE FROM anvil.'+table+' WHERE user_id=ANY($1::uuid[])',[ownedUsers]);await db.query('DELETE FROM anvil.users WHERE id=ANY($1::uuid[])',[ownedUsers]);await db.query('COMMIT');
-  }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();await pool.end();await admin.end();}
+ } finally {
+  // 자료는 일회용 DB와 함께 버린다.
+  await app.close(); await pool.end(); await admin.end();
  }
 });

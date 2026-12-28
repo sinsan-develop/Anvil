@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ApiClient } from '../../api/client.ts';
 import { loadContextKnowledgeCandidates } from './context-knowledge-search.ts';
@@ -162,13 +163,13 @@ function OtherContextSourcePicker({ client, projectId, taskRef, code, disabled, 
   });
  }
  const shown = preview && preview.list === list && preview.active() ? preview.value : null;
- return <section aria-label="맥락 원문 선택"><p>서버에서 조회한 정확 버전만 추가합니다. 본문은 준비 입력에 복사하지 않습니다.</p>
+ return <section aria-label="맥락 원문 선택"><Help showLabel>서버에서 조회한 정확 버전만 추가합니다. 본문은 준비 입력에 복사하지 않습니다.</Help>
   {code!=='LATEST_INSTRUCTIONS'?<label>지식 제목·이유 검색<input aria-label="지식 제목·이유 검색" maxLength={200} disabled={disabled} value={knowledgeQuery} onChange={event=>setKnowledgeQuery(event.target.value)}/></label>:null}
   {scoped ? <><label>지식 검색 범위<select aria-label="지식 검색 범위" disabled={disabled} value={mode} onChange={event=>{const value=event.target.value;if(Object.hasOwn(scopeLabels,value))changeFilter({mode:value as ScopeMode});}}>{Object.entries(scopeLabels).map(([k,label])=><option key={k} value={k}>{label}</option>)}</select></label>
    {mode !== 'PROJECT' ? <label><input type="checkbox" disabled={disabled} checked={includeProjectWide} onChange={event=>changeFilter({includeProjectWide:event.target.checked})}/>프로젝트 공통 지식 포함</label> : null}</> : null}
   {code !== 'LATEST_INSTRUCTIONS' ? <button disabled={disabled} onClick={() => start('KNOWLEDGE',active=>load(active,'KNOWLEDGE'))}>지식 원문 목록</button> : <button disabled={disabled} onClick={() => start('INSTRUCTION',active=>load(active,'INSTRUCTION'))}>사용자 지시 대화 목록</button>}
   {['CURRENT_POSITION', 'ACTUAL_GAPS', 'NEXT_ACTION'].includes(code) ? <button disabled={disabled} onClick={() => start('DOCUMENT',active=>load(active,'DOCUMENT'))}>문서 원문 목록</button> : null}
-  {list?.kind==='KNOWLEDGE'?<p className="meta">이 지식 목록의 제목·이유 검색 조건: {list.query||'전체'} · 다음 목록도 같은 조건으로 조회합니다.</p>:null}
+  {list?.kind==='KNOWLEDGE'?<p className="meta">이 지식 목록의 제목·이유 검색 조건: {list.query||'전체'} <Help>다음 목록도 같은 조건으로 조회합니다.</Help></p>:null}
   <ul>{list?.items.map(item => <li key={item.key}>{item.label}<button disabled={disabled} onClick={() => inspect(list,item)}>원문 열기</button></li>)}</ul>
   {list?.next ? <button disabled={disabled} onClick={() => { const next=list.next;if(next&&listed.current===list)start(list.kind,next); }}>원문 다음 목록</button> : null}{list && !list.items.length ? <p>이 목록에 선택 가능한 원문이 없습니다. 필수 누락은 그대로 남깁니다.</p> : null}
   {shown && !disabled ? <><p>{shown.label}</p>{shown.knowledgeScope?<KnowledgeScopeSummary scope={shown.knowledgeScope} label="맥락 선택 지식 관련성"/>:null}<pre>{shown.body}</pre><button disabled={disabled||selectionBlocked} onClick={() => { if(disabled||selectionBlocked||!preview?.active()||preview.list!==listed.current)return;onSelect(shown.selection); setPreview(null); }}>이 정확 원문을 선택 슬롯에 추가</button></> : null}

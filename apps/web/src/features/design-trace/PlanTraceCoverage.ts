@@ -1,3 +1,4 @@
+import {Help} from '../../shell/Help.ts';
 import {createElement as h} from 'react';
 
 const invalid = (): never => {throw Error('PLAN_TRACE_COVERAGE_VIEW_INVALID');};
@@ -59,8 +60,8 @@ export function PlanTraceCoverage({value,expected}:{value:unknown;expected:unkno
   let v:ReturnType<typeof read>;
   try {v=read(value,expected);} catch {return h('p',{role:'alert'},'분석 표시 자료를 확인하지 못했습니다. 연결·실제 상태는 미확인입니다.');}
   return h('section',{'aria-label':'설계·작업계획 연결 분석 표시 후보',className:'status-card'},
-    h('h3',null,'설계·작업계획 연결 분석'),
-    h('p',{className:'meta'},'읽기 전용 표시 후보 · 원문·프로젝트 귀속·현재성은 미확인입니다.'),
+    h('div',{className:'title-row'},h('h3',null,'설계·작업계획 연결 분석'),h(Help,null,h('span',null,'읽기 전용 표시 후보 · 원문·프로젝트 귀속·현재성은 미확인입니다.'),h('span',null,'표시된 연결 분석은 기능 완료·검수 합격·실행 허가가 아닙니다. 실제 상태·3축 판정은 별도로 확인해야 합니다.'))),
+    null,
     h('p',{className:'meta'},`고정 설계 ${v.design.id} v${v.design.version} · SHA256 ${v.design.contentHash}`),
     h('p',{className:'meta'},`고정 계획 ${v.plan.id} v${v.plan.version} · SHA256 ${v.plan.contentHash}`),
     v.unavailable?h('p',{role:'status'},`분석할 자료 미확인 · ${v.reason==='DESIGN_INDEX_UNAVAILABLE'?'설계 인덱스 미확인':'계획 관계 미확인'}`):h('div',null,
@@ -69,5 +70,5 @@ export function PlanTraceCoverage({value,expected}:{value:unknown;expected:unkno
       group('잘못된 업무 연결',v.links.map(r=>`${r.taskCode} · ${r.kind} · ${r.referenceId} · ${r.reason}`)),
       group('근거 없는 업무',v.tasks.map(r=>`${r.taskCode} · ${r.reasons.join(' / ')}`))),
     group('계획 문제',v.issues,'제공된 계획 문제 코드 없음 · 문제 없음 판정이 아닙니다.'),
-    h('p',{className:'meta'},'표시된 연결 분석은 기능 완료·검수 합격·실행 허가가 아닙니다. 실제 상태·3축 판정은 별도로 확인해야 합니다.'));
+    null);
 }

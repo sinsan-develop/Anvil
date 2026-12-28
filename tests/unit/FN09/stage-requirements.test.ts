@@ -7,7 +7,7 @@ function render(props:any){assert.equal(typeof module.StageRequirements,'functio
 test('선택 단계의 필요 능력·환경과 정확한 한도 참조를 고정 정의로 표시한다',()=>{
  const html=render({requirements:{capabilities:['파일 수정','시험 실행'],environment:['Windows']},limitPolicyRef:{id:'11111111-1111-4111-8111-111111111111',version:7,contentHash:'d'.repeat(64)}});
  for(const value of ['단계 필요조건 정의','파일 수정','시험 실행','Windows','11111111-1111-4111-8111-111111111111','v7','d'.repeat(64),'실제 능력·환경·예산 검증이나 실행 허가가 아닙니다.'])assert.ok(html.includes(value),value);
- assert.equal(html.includes('<button'),false);
+ assert.equal(/<button(?! type="button" class="help-tip-trigger)/.test(html),false);
 });
 test('다른 단계의 누락·빈 정의는 없음으로 표시하고 앞 단계 조건을 남기지 않는다',()=>{
  const first=render({requirements:{capabilities:['이전 능력'],environment:['이전 환경']},limitPolicyRef:null});assert.ok(first.includes('이전 능력'));

@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useId, type Dispatch, type SetStateAction } from 'react';
 import type { DraftAction, DraftEditorState, DraftReviewInput } from './api.ts';
 import type { ReviewOutcome } from '../methodologies/forms-api.ts';
@@ -16,8 +17,7 @@ export function DraftReviewPanel({ buffer, session, disabled, onChange, onExecut
   function execute(operation: string, payload: Record<string, unknown>) {
     onExecute({ kind: 'review', draftId: buffer.draftId!, body: { schemaVersion: 1, commandId: crypto.randomUUID(), clientId: session.clientId, targetId: buffer.draftId!, expectedVersion: buffer.version, operation, payload } });
   }
-  return <section className="status-card definition-editor" aria-label="초안 방법론 검토·확정"><h3>전용 방법론 내용 검토·확정</h3>
-    <p className="meta">저장 초안 버전 {source.ref.version} · {source.ref.contentHash}. 직접 내용을 읽고 판단하며 검토 기록과 사용자 확정은 별도입니다. 실행 승인이 아닙니다.</p>
+  return <section className="status-card definition-editor" aria-label="초안 방법론 검토·확정"><div className="title-row"><h3>전용 방법론 내용 검토·확정</h3><Help><span>저장 초안 버전 {source.ref.version} · {source.ref.contentHash}. 직접 내용을 읽고 판단하며 검토 기록과 사용자 확정은 별도입니다.</span><span>실행 승인이 아닙니다.</span></Help></div>
     {source.validation.issues.map((issue, index) => <p key={index}>{issue.severity} · {issue.code}</p>)}
     {buffer.dirty ? <p>변경한 초안을 먼저 저장해야 검토·확정할 수 있습니다.</p> : null}
     <button disabled={locked} onClick={start}>이 초안 내용 검토 시작</button>

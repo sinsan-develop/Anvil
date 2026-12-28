@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {windowsTest} from '../../support/windows-test.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -31,7 +32,7 @@ const cases = [
   { name: 'expected 경로의 끝점 구간은 거절', raw: denied(literal), expected: 'C:\\qa.\\apps\\connector\\native\\SourceReadObserver.cs', error: 'A3_DIAG_INPUT_INVALID' },
   { name: 'expected 경로의 끝공백 구간은 거절', raw: denied(literal), expected: 'C:\\qa \\apps\\connector\\native\\SourceReadObserver.cs', error: 'A3_DIAG_INPUT_INVALID' },
 ];
-test('A3 컴파일 진단은 소유한 합성 bytes만 분류하고 경로·이유 원문을 반환하지 않는다', async t => {
+windowsTest('A3 컴파일 진단은 소유한 합성 bytes만 분류하고 경로·이유 원문을 반환하지 않는다', async t => {
   const inputs = cases.map(item => ({ stdout: item.rawBytes ?? Buffer.from(item.raw!).toString('base64'), stderr: Buffer.from(item.rawStderr ?? '').toString('base64'), exitCode: item.exitCode ?? 1, complete: item.complete ?? true, expected: item.expected ?? absolute, catalog: item.catalog ?? {} }));
   const script = String.raw`
 $ErrorActionPreference='Stop'

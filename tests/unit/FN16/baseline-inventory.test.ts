@@ -20,7 +20,7 @@ function fixture(){
   t('baseline_activations').push(row);t('commands').push(c);tables.baseline_activation_current=[{project_id:pid,activation_id:record.ref.id,activation_ref:record.ref}];for(const code of codes)t('baseline_activation_rechecks').push({project_id:pid,activation_id:record.ref.id,plan_id:record.snapshot.confirmedPlanRef.id,plan_version:2,plan_hash:record.snapshot.confirmedPlanRef.contentHash,task_code:code,impact_ref:record.snapshot.impactRef});return{record,row,c};
  }
  const first=activation(),second=activation(first);
- const state={auth:0,rc:0,rr:0,connects:0,releases:0,rollbacks:0,owner:'OWNER',archived:false,changed:'',failTable:'',duplicateTable:'',overRows:false,bigRow:false,failBegin:false,failRollback:false,cancelCommit:false,sessionMs:1000,beforeAuth:null as null|((phase:number)=>void),afterCommit:null as null|((phase:number)=>void),afterQuery:null as null|(()=>void)};
+ const state={auth:0,rc:0,rr:0,connects:0,releases:0,rollbacks:0,owner:'OWNER',archived:false,changed:'',failTable:'',duplicateTable:'',overRows:false,bigRow:false,failBegin:false,failRollback:false,cancelCommit:false,sessionMs:60000,beforeAuth:null as null|((phase:number)=>void),afterCommit:null as null|((phase:number)=>void),afterQuery:null as null|(()=>void)};
  const trace:Array<{scope:string;sql:string;values:unknown[]}>=[],releaseErrors:unknown[]=[];
  const keys=(table:string)=>table==='baseline_activations'?['generation','id']:table==='baseline_activation_current'?['project_id']:table==='baseline_activation_rechecks'?['activation_id','plan_id','plan_version','task_code']:['id'];
  async function query(scope:string,sql:string,values:unknown[]=[]):Promise<any>{

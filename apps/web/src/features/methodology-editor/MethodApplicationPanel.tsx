@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState,useId,type Dispatch,type SetStateAction} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {VersionRef} from '../../../../../contracts/generated-types.ts';
@@ -86,12 +87,12 @@ export function MethodApplicationPanel({client,projectId,session,source,appliedR
  function retry(){if(!capture()()||!owned||!work?.pending||busy||running.current||unavailable||work.pending.request.projectId!==projectId||work.pending.request.clientId!==session.clientId)return;running.current=true;setBusy(true);setError(null);void send({...work.pending,uncertain:!work.pending.receiptRef},capture());}
  if(!owned)return <section className="status-card" aria-label="방법론 적용 경계"><h3>방법론 별도 적용</h3><p role="alert">다른 사용자·기기의 적용 입력이 남아 있습니다. 내용을 표시하거나 전송하지 않습니다.</p></section>;
  return <section className="status-card" aria-label="방법론 적용 경계"><h3>방법론 별도 적용</h3>
-  <p className="meta">임무·실행 이력이 없는 프로젝트만 서버에서 적용할 수 있습니다. 저장·검토·확정이나 Agent 실행과 별도입니다.</p>
+  <p className="meta">임무·실행 이력이 없는 프로젝트만 서버에서 적용할 수 있습니다. <Help>저장·검토·확정이나 Agent 실행과 별도입니다.</Help></p>
   <fieldset disabled={!ready}><label htmlFor={reasonId}>방법론 적용 이유</label><textarea id={reasonId} maxLength={20000} value={work?.reason??''} onChange={event=>update(event.target.value)}/>
    <label><input type="checkbox" checked={agreed} onChange={event=>setAgreed(event.target.checked)}/>저장·확정과 별개로 이 버전을 프로젝트에 적용합니다</label>
    <button disabled={!ready||!agreed||!work?.reason.trim()} onClick={()=>{void start();}}>확정 방법론 별도 적용</button>
   </fieldset>
-  {!ready&&!work?.pending&&!busy?<p>최신 전용 방법론의 적합 검토·확정과 현재 적용본 조회가 필요합니다. 미저장 편집·미확인 명령을 먼저 확인하세요.</p>:null}
+  {!ready&&!work?.pending&&!busy?<p>최신 전용 방법론의 적합 검토·확정과 현재 적용본 조회가 필요합니다. <Help>미저장 편집·미확인 명령을 먼저 확인하세요.</Help></p>:null}
   {busy?<p role="status">명시 적용과 서버 재조회를 확인하고 있습니다.</p>:null}
   {work?.pending&&!busy?<><p role="alert">{work.pending.receiptRef?'적용 저장 확인 · 현재 적용본 재조회가 필요합니다.':'적용 결과 미확인 · 같은 명령만 다시 확인하세요.'}</p><p className="meta">고정 원문 버전 {work.pending.request.payload.methodologyRef.version} · {work.pending.request.payload.methodologyRef.contentHash}</p><button disabled={unavailable} onClick={retry}>{work.pending.receiptRef?'확정 적용 결과 다시 조회':'같은 적용 명령 결과 확인'}</button></>:null}
   {error?<p role="alert">{error.message} {work?.pending?'적용 입력과 원 명령은 유지합니다.':'이번 적용은 거절됐으며 입력을 보존했습니다.'}</p>:null}

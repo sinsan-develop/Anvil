@@ -1,5 +1,5 @@
 import {createHash,createPublicKey,verify} from 'node:crypto';
-import {AuthFailure} from '../access/repository.ts';
+import {AuthFailure} from '../access/failure.ts';
 import {canonicalJson} from '../../../../contracts/canonical.ts';
 export interface HostProofPayload{protocolVersion:1;installationId:string;registrationId:string;scopeDigest:string;publicKeyFingerprint:string;serverNonce:string;clientNonce:string;expiresAt:string}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,hash=/^[0-9a-f]{64}$/;

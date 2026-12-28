@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
@@ -10,7 +11,7 @@ import {SyntheticMaterialReceiver} from '../../../apps/connector/runtime/executi
 import {SyntheticPrimaryInstructionTransport} from '../../../apps/connector/adapters/primary/instruction-transport.ts';
 import {Codex0161Codec} from '../../../apps/connector/adapters/primary/codec.ts';
 const root='D:\\tmp\\anvil-v3-c3-instruction-source-review-qa-01',hash=(v:unknown)=>contentHash(canonicalJson(v)),frame=(v:unknown)=>Buffer.from(canonicalJson(v)+'\n'),at=Date.parse('2026-10-19T12:00:00.000Z');
-test('새 실제파일 inbox 재열기·지시부분 source→고정codec 합성SEND와 변조/만료 거절',async()=>{
+windowsTest('새 실제파일 inbox 재열기·지시부분 source→고정codec 합성SEND와 변조/만료 거절',async()=>{
  assert.equal(process.platform,'win32');await assert.rejects(lstat(root),(e:NodeJS.ErrnoException)=>e.code==='ENOENT');assert.equal((await realpath('D:\\tmp')).toUpperCase(),'D:\\TMP');await mkdir(root,{mode:0o700});const identity=await lstat(root),inbox=join(root,'inbox');
  try{
   await mkdir(inbox,{mode:0o700});const id=randomUUID(),ref={id,version:1,contentHash:'a'.repeat(64)},key={projectId:id,executionId:id,executionGeneration:1,commandId:id};let clock=at;

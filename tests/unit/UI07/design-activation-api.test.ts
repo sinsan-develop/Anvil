@@ -49,3 +49,9 @@ test('UI07 412/유실은원입력·원명령을바꾸지않고명시재확인만
 test('UI07 늦은JSON·transport교체는적용영수증을다른문맥에수집하지않는다',async()=>{
  const m=await api(),f=fixture();let release!:()=>void,started!:()=>void;const begun=new Promise<void>(resolve=>started=resolve),client=new ApiClient(async()=>{started();await new Promise<void>(resolve=>release=resolve);const r=f.record();return Response.json({operationId:id(80),projectId:pid,commandId:f.command.commandId,status:'APPLIED',targetId:r.ref.id,version:r.ref.version,data:{status:'DESIGN_BASELINE_ACTIVATED',...r,executionAuthorized:false,dispatchPerformed:false},serverReceivedAt:at});}),scope=new m.ActivationScope();scope.bind(client,session,pid,f.input);const pending=m.sendDesignActivation(client,f.command,session,scope.capture());await begun;client.transport=async()=>Response.json({});scope.bind(client,session,pid,f.input);release();assert.equal(await pending,null);
 });
+
+test('적용이 거절된 이유와 다음에 할 일을 안내하고 모르는 코드는 그대로 보인다',async()=>{
+ const m=await api();
+ assert.match(m.activationRefusal('DESIGN_ACTIVATION_REVIEW_REQUIRED'),/영향.*직접/);assert.match(m.activationRefusal('DESIGN_ACTIVATION_IMPACT_UNKNOWN'),/영향을 모르는/);assert.match(m.activationRefusal('DESIGN_ACTIVATION_MISSION_OPEN'),/끝나거나 중지/);
+ assert.equal(m.activationRefusal('SOMETHING_ELSE'),'SOMETHING_ELSE');
+});

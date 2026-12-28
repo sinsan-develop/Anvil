@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {PlanRef} from '../design-trace/work-plan-api.ts';
@@ -16,7 +17,7 @@ export function TransferContextOriginals({client,projectId,assignmentRef,context
   catch(cause){if(!active())return;const e=cause instanceof ApiError?cause:new ApiError('TRANSFER_ORIGINAL_READ_FAILED');setError(/^[A-Z_]{1,80}$/.test(e.code)?e.code:'TRANSFER_ORIGINAL_READ_FAILED');if([401,403,404].includes(e.status))unavailable.current(e);}
   finally{if(active()){flight.current=false;setPending(false);}}
  }
- return <section aria-label="인계 맥락 원문 선택"><h3>선택 항목의 실제 원문</h3><p>선택한 항목 한 건만 기존 Anvil 조회로 읽습니다. 새 인계본 저장·외부 전달·현재 지시 효력·안전 재개를 확인하지 않습니다.</p>
+ return <section aria-label="인계 맥락 원문 선택"><div className="title-row"><h3>선택 항목의 실제 원문</h3><Help><span>선택한 항목 한 건만 기존 Anvil 조회로 읽습니다.</span><span>새 인계본 저장·외부 전달·현재 지시 효력·안전 재개를 확인하지 않습니다.</span></Help></div>
   <TransferSourceRows items={context.manifest.items} pending={pending} onRead={itemId=>void read(itemId)}/>
   <button type="button" disabled={!pending&&!value&&!error} onClick={clear}>선택 인계 원문 닫기</button>
   {pending?<p role="status">선택 원문 대조 중 · 이전 본문 숨김</p>:null}

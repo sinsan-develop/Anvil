@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {subnetObservationSource} from '../../support/subnet-observation-source.ts';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {createHash} from 'node:crypto';
@@ -12,7 +13,7 @@ class Child extends EventEmitter{stdin=new EventEmitter();stdout=new EventEmitte
 type RecordState={path:string;data:Buffer;flushed:boolean;closed:boolean;closeCount:number;confirmed:boolean};
 type Ledger=Map<string,RecordState>;
 let saved:Promise<{meta:Uint8Array;observation:Uint8Array}>|undefined;
-function bundles(){return saved??=(async()=>{const m=await import('../../../scripts/qa-ix01-subnet-observation-bundle.ts'),read=(p:string)=>readFileSync(new URL('../../../'+p,import.meta.url));return {meta:(await m.buildSubnetPreflightBundle(read)).bytes,observation:(await m.buildSubnetObservationNativeBundle(read)).bytes};})();}
+function bundles(){return saved??=(async()=>{const m=await import('../../../scripts/qa-ix01-subnet-observation-bundle.ts'),read=subnetObservationSource;return {meta:(await m.buildSubnetPreflightBundle(read)).bytes,observation:(await m.buildSubnetObservationNativeBundle(read)).bytes};})();}
 async function fixture(mode='normal',ledger:Ledger=new Map()){
  const m=await import('../../../scripts/qa-ix01-subnet-observation-windows.ts'),b=await bundles(),q=input();
  const request={sourceHead,identity:{...identity},planHash:'b'.repeat(64),ledgerRoot:root};

@@ -89,7 +89,7 @@ async function mount(){
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(label:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===label);
  const click=async(label:string)=>{const node=button(label);assert(node&&!node.disabled,label);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0,bubbles:true}));};
- const until=async(condition:()=>boolean)=>{const end=Date.now()+2000;while(!condition()&&Date.now()<end)await flush();assert(condition(),container.textContent);};
+ const until=async(condition:()=>boolean)=>{const end=Date.now()+10000;while(!condition()&&Date.now()<end)await flush();assert(condition(),container.textContent);};
  const close=async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);};
  await render();await until(()=>!!button(name+' v1 열기')&&!button(name+' v1 열기')!.disabled);
  return {props,container,calls,posts,stored,transport,nodes,button,click,until,flush,close,render,

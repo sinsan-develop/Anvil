@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { documentControl, type DocumentSession } from '../design-trace/editor-api.ts';
@@ -102,9 +103,9 @@ export function WorkspaceContextPreparation({ client, confirmed, session, buffer
    onChange(current => current === buffer && rulesSourceCurrent() ? appendContextSourceToBuffer(current,buffer,session,selected,selection) : current);
   } else onChange(current => appendContextSourceToBuffer(current,buffer,session,selected,selection));
  }
- return <section aria-label="임무 맥락 준비"><h6>임무 맥락 준비</h6><p>Agent 전달·실행 허가 아님 · 예산·선정의 의미·최신 관련 지시 전체성은 미확인입니다.</p>
+ return <section aria-label="임무 맥락 준비"><div className="title-row"><h6>임무 맥락 준비</h6><Help>Agent 전달·실행 허가 아님 · 예산·선정의 의미·최신 관련 지시 전체성은 미확인입니다.</Help></div>
   <button disabled={busy || !owner || !bound || !!buffer?.pending || !!buffer?.uncertain} onClick={() => run(prepare)}>새 맥락 준비 입력</button><button disabled={busy || !bound || !sameTarget} onClick={() => run(list)}>확정 임무의 준비 후보 목록</button>
-  {!bound ? <p>보관 입력의 사용자·기기가 다릅니다. 원 입력과 미확인 명령은 유지합니다.</p> : !sameTarget ? <p>보관 준비의 확정 임무가 다릅니다. 원 임무로 돌아가세요.</p> : buffer ? <>
+  {!bound ? <p>보관 입력의 사용자·기기가 다릅니다. <Help>원 입력과 미확인 명령은 유지합니다.</Help></p> : !sameTarget ? <p>원 임무로 돌아가세요. <Help>보관 준비의 확정 임무가 다릅니다.</Help></p> : buffer ? <>
    <p>고정 임무 {buffer.assignmentRef.id} · v{buffer.assignmentRef.version} · {buffer.assignmentRef.contentHash}</p><p>예산 참조 {buffer.budgetRef ? '있음 · 실제 예산 미검증' : '없음 · BUDGET_UNVERIFIED'}</p>
    <fieldset disabled={locked}><legend>필수 맥락과 선택 이유</legend>{buffer.input.slots.map(slot => <fieldset key={slot.code}><legend>{labels[slot.code]}</legend><p>{slot.sources.length ? '선택 원문 ' + slot.sources.length + '개 · 현재 권한/효력은 저장 시 재확인' : '원문 미선택 · 필수 누락'}</p>
     <ul>{slot.sources.map(source => <li key={ordered(source)}>{source.kind} · {source.kind === 'USER_INSTRUCTION' ? source.messageRef.id : source.versionRef.id} · {source.kind === 'USER_INSTRUCTION' ? '불변 발언' : 'v' + source.versionRef.version}<code>{source.kind === 'USER_INSTRUCTION' ? source.messageRef.contentHash : source.versionRef.contentHash}</code><button type="button" disabled={locked} onClick={() => {if(locked)return;onChange(current=>removeContextSourceFromBuffer(current,buffer,session,slot.code,source));}}>이 원문 선택 해제</button></li>)}</ul>
@@ -124,7 +125,7 @@ export function WorkspaceContextPreparation({ client, confirmed, session, buffer
   {opened && bound && sameTarget ? <section aria-label="저장 맥락 metadata"><p>이번 조회 원문 대조: {opened.currentCheck.state} · {opened.observedAt} · 실행 준비 판정 아님</p><p>필수 누락: {opened.manifest.missingRequired.join(', ') || '당시 metadata상 없음 · 의미/예산 미검증'}</p><ul>{opened.manifest.items.map(item => <li key={item.itemId}>{labels[item.category as keyof typeof labels]} · 당시 {item.includedState} · {item.reason}{item.includedState==='INCLUDED'&&opened.manifest.sourceBindings.find(b=>b.itemId===item.itemId)?.selection?<button type="button" disabled={busy} onClick={()=>setOriginal(o=>({itemId:item.itemId,contextId:opened.ref.id,kind:opened.manifest.sourceBindings.find(b=>b.itemId===item.itemId)!.selection!.kind,nonce:(o?.nonce??0)+1}))}>선택 {opened.manifest.sourceBindings.find(b=>b.itemId===item.itemId)?.selection?.kind==='KNOWLEDGE_VERSION'?'지식':opened.manifest.sourceBindings.find(b=>b.itemId===item.itemId)?.selection?.kind==='DOCUMENT_VERSION'?'문서':'지시'} 원문 보기: {item.itemId}</button>:null}</li>)}</ul><p>계획 부분 {opened.manifest.deliveryPlan.parts.length}개 · 실제 전달0</p><ul>{opened.manifest.unverified.map(issue => <li key={issue}>{issue}</li>)}</ul>
    <ContextDeliveryParts parts={opened.manifest.deliveryPlan.parts} />
    {original?.contextId===opened.ref.id?<ContextKnowledgeOriginal key={opened.ref.contentHash+':'+original.nonce} client={client} projectId={confirmed.projectId} contextRef={opened.ref} assignmentRef={confirmed.ref} itemId={original.itemId} kind={original.kind} onClose={()=>setOriginal(null)} onFailure={error=>run(async()=>{throw error;})}/>:null}
-   <button disabled={busy||!owner||!!buffer?.pending||!!buffer?.uncertain} onClick={()=>run(()=>reuse(opened.ref))}>이 후보의 선택·한도로 새 입력</button><p className="meta">원 저장본은 유지하며 새 준비 이유를 입력해 별도로 저장합니다. 현재 원문 효력·예산·실행 준비가 확인되는 것은 아닙니다.</p>
+   <button disabled={busy||!owner||!!buffer?.pending||!!buffer?.uncertain} onClick={()=>run(()=>reuse(opened.ref))}>이 후보의 선택·한도로 새 입력</button><Help showLabel>원 저장본은 유지하며 새 준비 이유를 입력해 별도로 저장합니다. 현재 원문 효력·예산·실행 준비가 확인되는 것은 아닙니다.</Help>
   </section> : null}
   {page && bound && sameTarget ? <><ul>{page.items.map(item => <li key={item.ref.id}>{item.ref.id} · {item.currentCheck.state} · 누락 {item.missingRequired.length}개<button disabled={busy} onClick={() => run(() => read(item.ref))}>이 후보 정확 재조회</button></li>)}</ul>{page.hasMore ? <p>이전 후보가 더 있습니다 · 최근50건만 조회, 전체 이력 조회 아님</p> : null}</> : null}
  </section>;

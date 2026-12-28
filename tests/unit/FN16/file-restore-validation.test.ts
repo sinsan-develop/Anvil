@@ -1,4 +1,5 @@
 import test,{type TestContext} from 'node:test';
+import {windowsTest} from '../../support/windows-test.ts';
 import {constants,type BigIntStats} from 'node:fs';
 import {canonicalJson,contentHash,parseWireJson} from '../../../contracts/canonical.ts';
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ async function bundle(f:Fixture,selections=[selection('data.bin')]):Promise<File
   assert.equal((await createFileBundle({source,manifest,baseline,destinationParent:f.backupParent,destinationName:'bundle'})).complete,true);
   return {bundleRoot:path.join(f.backupParent,'bundle'),baseline,limits,maxMetadataBytes:8192,validationParent:f.validationParent,validationName:'restored'};
 }
-test('원 source 삭제 뒤 보관본만으로 BOM·CRLF·binary를 새 위치에 검증복원한다',async()=>{
+windowsTest('원 source 삭제 뒤 보관본만으로 BOM·CRLF·binary를 새 위치에 검증복원한다',async()=>{
   await withRestoreFixture(async f=>{
     const bytes=Buffer.from([239,187,191,65,13,10,0,255]);await f.put('data.bin',bytes);const input=await bundle(f);await f.removeSource();
     input.limits.maxTotalBytes=bytes.length;input.limits.maxFileBytes=bytes.length;
@@ -31,7 +32,7 @@ test('원 source 삭제 뒤 보관본만으로 BOM·CRLF·binary를 새 위치�
   });
 });
 
-test('독립 기준 부재는 파일 읽기·목적지 생성 전에 거절한다',async t=>{
+windowsTest('독립 기준 부재는 파일 읽기·목적지 생성 전에 거절한다',async t=>{
   await withRestoreFixture(async f=>{
     await f.put('data.bin','original');const input=await bundle(f);input.baseline.expectedManifestHash='';
     const original=fs.open;let opens=0;const spy=t.mock.method(fs,'open',async(...args:Parameters<typeof fs.open>)=>{opens++;return original(...args);});
@@ -40,7 +41,7 @@ test('독립 기준 부재는 파일 읽기·목적지 생성 전에 거절한�
   });
 });
 for(const scenario of ['json','truncated','oversize','hash','version','missing','tampered','extra-root','extra-payload','excluded','directory','link'] as const) {
-  test(`보관본 ${scenario} 불일치의 내용/미지 경로를 채택하지 않는다`,async t=>{
+  windowsTest(`보관본 ${scenario} 불일치의 내용/미지 경로를 채택하지 않는다`,async t=>{
     await withRestoreFixture(async f=>{
       await f.put('data.bin','original');const secret={...selection('secret.bin'),required:false,classification:'secret' as const};
       const input=await bundle(f,[selection('data.bin'),secret]);const metadata=path.join(input.bundleRoot,'manifest.json'),payload=path.join(input.bundleRoot,'payload');
@@ -70,7 +71,7 @@ for(const scenario of ['json','truncated','oversize','hash','version','missing',
   });
 }
 
-test('기존 빈 목적지·보관본 중첩·목적지 junction을 보존한다',async()=>{
+windowsTest('기존 빈 목적지·보관본 중첩·목적지 junction을 보존한다',async()=>{
   await withRestoreFixture(async f=>{
     await f.put('data.bin','original');const input=await bundle(f),dest=path.join(f.validationParent,'restored');
     await fs.mkdir(dest);await f.record(dest);
@@ -82,7 +83,7 @@ test('기존 빈 목적지·보관본 중첩·목적지 junction을 보존한다
   });
 });
 
-test('첫 await 전에 입력을 고정하며 외부 Signal 교체는 채택하지 않는다',async t=>{
+windowsTest('첫 await 전에 입력을 고정하며 외부 Signal 교체는 채택하지 않는다',async t=>{
   await withRestoreFixture(async f=>{
     await f.put('data.bin','original');const input=await bundle(f);const controller=new AbortController();input.signal=controller.signal;
     const original=fs.lstat;let hit=false;
@@ -96,7 +97,7 @@ test('첫 await 전에 입력을 고정하며 외부 Signal 교체는 채택하�
 });
 
 for(const late of ['metadata-change','payload-change','cancel','deadline','close-error'] as const) {
-  test(`새 복사 후 ${late}는 성공으로 반환하지 않고 검증복사 보존을 명시한다`,async t=>{
+  windowsTest(`새 복사 후 ${late}는 성공으로 반환하지 않고 검증복사 보존을 명시한다`,async t=>{
     await withRestoreFixture(async f=>{
       await f.put('data.bin','original');const input=await bundle(f);const controller=new AbortController();input.signal=controller.signal;
       const metadata=path.join(input.bundleRoot,'manifest.json');const original=fs.open;let metadataReads=0,handles=0,closes=0,clock=0;
@@ -123,7 +124,7 @@ for(const late of ['metadata-change','payload-change','cancel','deadline','close
   });
 }
 
-test('제외된 민감 경로를 허용 하위 경로의 디렉터리로 재해석하지 않는다',async t=>{
+windowsTest('제외된 민감 경로를 허용 하위 경로의 디렉터리로 재해석하지 않는다',async t=>{
   await withRestoreFixture(async f=>{
     await f.put('nested/data.bin','original');const excluded={...selection('nested'),required:false,classification:'secret' as const};
     const input=await bundle(f,[selection('nested/data.bin'),excluded]);
@@ -133,7 +134,7 @@ test('제외된 민감 경로를 허용 하위 경로의 디렉터리로 재해�
   });
 });
 
-test('복사 쓰기 실패·unknown으로 인한 소유 정리 실패를 부분 결과에 보존한다',async t=>{
+windowsTest('복사 쓰기 실패·unknown으로 인한 소유 정리 실패를 부분 결과에 보존한다',async t=>{
   await withRestoreFixture(async f=>{
     await f.put('data.bin','original');const input=await bundle(f);const dest=path.join(f.validationParent,'restored');const original=fs.open;
     const spy=t.mock.method(fs,'open',async(...args:Parameters<typeof fs.open>)=>{
@@ -152,7 +153,7 @@ test('복사 쓰기 실패·unknown으로 인한 소유 정리 실패를 부분 
   });
 });
 
-test('하위 복사 실패의 정리 중 원 Signal 취소도 원 실패와 함께 반환한다',async t=>{
+windowsTest('하위 복사 실패의 정리 중 원 Signal 취소도 원 실패와 함께 반환한다',async t=>{
   await withRestoreFixture(async f=>{
     await f.put('data.bin','original');const input=await bundle(f);const controller=new AbortController();input.signal=controller.signal;
     const dest=path.join(f.validationParent,'restored');const open=fs.open,rmdir=fs.rmdir;
@@ -165,7 +166,7 @@ test('하위 복사 실패의 정리 중 원 Signal 취소도 원 실패와 함�
 });
 
 
-test('metadata 실제 읽기 실패와 뒤이은 close 실패를 둘 다 보존한다',async t=>{
+windowsTest('metadata 실제 읽기 실패와 뒤이은 close 실패를 둘 다 보존한다',async t=>{
   await withRestoreFixture(async f=>{
     await f.put('data.bin','original');const input=await bundle(f),metadata=path.join(input.bundleRoot,'manifest.json');const open=fs.open;let handles=0,closes=0;
     const spy=t.mock.method(fs,'open',async(...args:Parameters<typeof fs.open>)=>{
@@ -182,7 +183,7 @@ test('metadata 실제 읽기 실패와 뒤이은 close 실패를 둘 다 보존�
 
 
 for(const race of ['grow','truncate'] as const) {
-  test(`metadata 열린 뒤 ${race} 경합에서 bounded read와 handle 종료를 확인한다`,async t=>{
+  windowsTest(`metadata 열린 뒤 ${race} 경합에서 bounded read와 handle 종료를 확인한다`,async t=>{
     await withRestoreFixture(async f=>{
       await f.put('data.bin','original');const input=await bundle(f),metadata=path.join(input.bundleRoot,'manifest.json');input.maxMetadataBytes=(await fs.stat(metadata)).size;
       const open=fs.open;let opened=0,closed=0,changed=false;
@@ -204,7 +205,7 @@ for(const race of ['grow','truncate'] as const) {
   });
 }
 
-test('metadata와 bundle root의 junction을 따라가지 않는다',async()=>{
+windowsTest('metadata와 bundle root의 junction을 따라가지 않는다',async()=>{
   await withRestoreFixture(async f=>{
     await f.put('data.bin','original');const input=await bundle(f);const metadata=path.join(input.bundleRoot,'manifest.json');
     await fs.unlink(metadata);await fs.symlink(f.source,metadata,'junction');await f.record(metadata);
@@ -215,7 +216,7 @@ test('metadata와 bundle root의 junction을 따라가지 않는다',async()=>{
   });
 });
 
-test('builder 성공 뒤 새 목적지 metadata만 손상되어도 완료로 채택하지 않는다',async t=>{
+windowsTest('builder 성공 뒤 새 목적지 metadata만 손상되어도 완료로 채택하지 않는다',async t=>{
   await withRestoreFixture(async f=>{
     await f.put('data.bin','original');const input=await bundle(f);
     const originalMetadata=path.join(input.bundleRoot,'manifest.json');

@@ -4,7 +4,7 @@ import {ProjectCheckpoints} from '../../../apps/server/modules/checkpoints/proje
 import {ProjectCheckpointPreparation} from '../../../apps/server/modules/checkpoints/project-checkpoint-preparation.ts';
 import fs,{constants as fsConstants} from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
-import {dirname,join} from 'node:path';
+import {dirname,join,sep} from 'node:path';
 import {draftArtifactFixture,draftId} from '../../support/draft-artifact-fixture.ts';
 import {DraftArtifacts} from '../../../apps/server/modules/projects/draft-artifacts.ts';
 import {ProjectsRepository} from '../../../apps/server/modules/projects/repository.ts';
@@ -216,11 +216,11 @@ class NamespaceMemoryFS{
  readonly root:string;dirs=new Set<string>();files=new Map<string,Buffer>();inodes=new Map<string,number>();nextInode=1;openHandles=0;calls:string[]=[];beforeIO:(()=>void)|null=null;
  constructor(root:string){this.root=root;this.dirs.add(root);}
  error(code:string){return Object.assign(Error('MEMORY_FS_'+code),{code});}
- stat(p:string){if(!this.dirs.has(p)&&!this.files.has(p))throw this.error('ENOENT');return {isDirectory:()=>this.dirs.has(p),isFile:()=>this.files.has(p),isSymbolicLink:()=>false,nlink:1,size:this.files.get(p)?.length??0,uid:0,mode:this.dirs.has(p)?0o40700:0o100600,dev:1,ino:this.inodes.get(p)??0};}
+ stat(p:string){if(!this.dirs.has(p)&&!this.files.has(p))throw this.error('ENOENT');return {isDirectory:()=>this.dirs.has(p),isFile:()=>this.files.has(p),isSymbolicLink:()=>false,nlink:1,size:this.files.get(p)?.length??0,uid:process.getuid?.()??0,mode:this.dirs.has(p)?0o40700:0o100600,dev:1,ino:this.inodes.get(p)??0};}
  install(t:TestContext){
   const api=fs.promises as any,keys=['lstat','realpath','mkdir','open','readdir','copyFile','unlink','rmdir'],old=new Map(keys.map(k=>[k,api[k]]));
   t.after(()=>{for(const [k,v] of old)api[k]=v;syncBuiltinESMExports();assert.equal(this.openHandles,0);});
-  const observe=(kind:string,p:string)=>{if(p!==this.root&&!p.startsWith(this.root+'\\'))throw Error('MEMORY_FS_OUTSIDE_REGISTERED_ROOT');this.beforeIO?.();this.calls.push(kind+':'+p);};
+  const observe=(kind:string,p:string)=>{if(p!==this.root&&!p.startsWith(this.root+sep))throw Error('MEMORY_FS_OUTSIDE_REGISTERED_ROOT');this.beforeIO?.();this.calls.push(kind+':'+p);};
   api.lstat=async(p:string)=>{observe('stat',p);return this.stat(p);};api.realpath=async(p:string)=>{observe('realpath',p);this.stat(p);return p;};
   api.mkdir=async(p:string)=>{observe('mkdir',p);if(this.dirs.has(p)||this.files.has(p))throw this.error('EEXIST');if(!this.dirs.has(dirname(p)))throw this.error('ENOENT');this.dirs.add(p);};
   api.readdir=async(p:string)=>{observe('readdir',p);if(!this.dirs.has(p))throw this.error('ENOENT');return [...new Set([...this.dirs,...this.files.keys()].filter(x=>x!==p&&dirname(x)===p).map(x=>x.slice(p.length+1)))];};

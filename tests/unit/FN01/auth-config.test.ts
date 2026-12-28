@@ -8,5 +8,7 @@ test('독립 서버 보호 key·설치ID·정확 HTTPS Origin만 인증 실행 �
   assert.equal(result.installationId, sample.installationId);
   assert.equal(result.key.length, 32);
   assert.equal(result.origin, 'https://localhost:3830');
+  assert.equal(validateAuthConfig({ ...sample, origin: 'https://anvil.example' }, 'https://anvil.example').origin, 'https://anvil.example');
+  assert.throws(() => validateAuthConfig(sample, 'https://anvil.example'), /AUTH_CONFIG_INVALID/);
   for (const input of [{ ...sample, origin: 'http://localhost:3830' }, { ...sample, origin: 'https://other.invalid' }, { ...sample, fingerprintKey: 'weak' }, { ...sample, bootstrapSecret: 'not a runtime field' }, { ...sample, installationId: '-'.repeat(36) }]) assert.throws(() => validateAuthConfig(input), /AUTH_CONFIG_INVALID/);
 });

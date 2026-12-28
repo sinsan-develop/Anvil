@@ -83,7 +83,7 @@ async function mount(initial=sourceRoute,mode:'OK'|'CROSS'|'OVERFLOW'='OK'){
  const nodes=(node:MemoryNode=container):MemoryNode[]=>[node,...node.childNodes.flatMap(c=>nodes(c))];
  const button=(label:string)=>nodes().find(n=>n.tagName==='BUTTON'&&(n.textContent===label||n.getAttribute('aria-label')===label));
  const flush=async()=>ui.React.act(async()=>{await new Promise(resolve=>setImmediate(resolve));});
- const until=async(condition:()=>boolean)=>{const end=Date.now()+2000;while(!condition()&&Date.now()<end)await flush();assert(condition(),container.textContent);};
+ const until=async(condition:()=>boolean)=>{const end=Date.now()+10000;while(!condition()&&Date.now()<end)await flush();assert(condition(),container.textContent);};
  const click=async(label:string)=>{const node=button(label);assert(node&&!node.disabled,label);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0,bubbles:true}));};
  // 실제 브라우저처럼 직전 주소와 새 주소를 담은 hashchange 이벤트를 전달한다.
  let announcedHash=location.hash;

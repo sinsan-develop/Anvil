@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -42,8 +43,11 @@ async function fixture(){
  const nodes=(n=container):MemoryNode[]=>[n,...n.childNodes.flatMap((c:MemoryNode)=>nodes(c))],button=(label:string)=>{const v=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===label);assert.equal(v.length,1,label);return v[0]!;};
  const render=async(p=props)=>{props=p;await ui.React.act(async()=>root.render(ui.React.createElement(ui.BackupPolicyPanel,props)));};
  props.onChange=(expected:any,next:any)=>{if(buffer!==expected)return false;buffer=next;props={...props,buffer:next};root.render(ui.React.createElement(ui.BackupPolicyPanel,props));return true;};
- const click=async(label:string)=>{const n=button(label);assert(!n.disabled,label);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0,bubbles:true}));};
- const change=async(label:string,value:string|boolean)=>{const n=nodes().find(n=>n.getAttribute('aria-label')===label)!;assert(n,label);const key=Object.keys(n).find(k=>k.startsWith('__reactProps'))!;await ui.React.act(async()=>((n as any)[key].onChange({target:{value,checked:value}})));};
+ const locked=(n:any):boolean=>{for(let at=n;at;at=at.parentNode)if(at===n?at.disabled:at.tagName==='FIELDSET'&&at.disabled)return true;return false;};
+ /** 실제 화면은 조회 중 초안 입력을 잠근다. 잠긴 동안에는 다음 조작을 하지 않는다. */
+ const unlocked=async(find:()=>any)=>{for(const within=waitLimit();locked(find())&&within();)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});};
+ const click=async(label:string)=>{await unlocked(()=>button(label));const n=button(label);assert(!n.disabled,label);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0,bubbles:true}));};
+ const change=async(label:string,value:string|boolean)=>{await unlocked(()=>nodes().find(n=>n.getAttribute('aria-label')===label));const n=nodes().find(n=>n.getAttribute('aria-label')===label)!;assert(n,label);const key=Object.keys(n).find(k=>k.startsWith('__reactProps'))!;await ui.React.act(async()=>((n as any)[key].onChange({target:{value,checked:value}})));};
  const submitFixed=async()=>{const form=nodes().find(n=>n.tagName==='FORM');assert(form);await ui.React.act(async()=>form.dispatchEvent({type:'submit',bubbles:true}));};
  await render();return{root,api,calls,responses,nodes,lost:()=>lost,render,seed:async(value:any)=>{buffer=value;await render({...props,buffer:value});},props:()=>props,button,click,change,submitFixed,buffer:()=>buffer,text:()=>container.textContent,close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }
@@ -131,7 +135,7 @@ test('UI08 실제 요청저장→전체원문표시→별도결정은 정책 명
  pageBuffer={projectId:pid,ownerUserId:session.user.id,ownerClientId:session.clientId,selectedId:null,request,decision:null};
  const render=async()=>{await ui.React.act(async()=>root.render(ui.React.createElement(ui.ApprovalsPage,props)));};
  props={client:api,projectId:pid,session,buffer:pageBuffer,backupPolicyBuffer:backup,candidate:null,onCandidateChange:()=>{throw Error('UNRELATED_CANDIDATE');},onAuthenticationLost:()=>{throw Error('AUTH_LOST');},onChange:(change:any)=>{pageBuffer=typeof change==='function'?change(pageBuffer):change;props={...props,buffer:pageBuffer};root.render(ui.React.createElement(ui.ApprovalsPage,props));}};
- const nodes=(n=container):MemoryNode[]=>[n,...n.childNodes.flatMap((c:MemoryNode)=>nodes(c))],button=(label:string)=>{const n=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===label);assert.equal(n.length,1,label);return n[0]!;},click=async(label:string)=>{assert(!button(label).disabled,label);await ui.React.act(async()=>button(label).dispatchEvent({type:'click',button:0,bubbles:true}));},settle=async(check:()=>boolean)=>{const end=Date.now()+2000;while(!check()&&Date.now()<end)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});assert(check(),container.textContent);};
+ const nodes=(n=container):MemoryNode[]=>[n,...n.childNodes.flatMap((c:MemoryNode)=>nodes(c))],button=(label:string)=>{const n=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===label);assert.equal(n.length,1,label);return n[0]!;},click=async(label:string)=>{assert(!button(label).disabled,label);await ui.React.act(async()=>button(label).dispatchEvent({type:'click',button:0,bubbles:true}));},settle=async(check:()=>boolean)=>{const end=Date.now()+10000;while(!check()&&Date.now()<end)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});assert(check(),container.textContent);};
  try{
   await render();await click('승인 요청 저장');await settle(()=>container.textContent.includes('수동 백업 정책 전체 후보')||container.textContent.includes('수동 백업 정책 저장 승인'));
   assert.equal(calls.length,1);assert.equal(calls[0]!.operation,'requestApproval');assert.deepEqual(calls[0]!.body.payload.candidatePayload,backup.pending.command.payload);assert.match(container.textContent,/정확 합성 정책 원명령/);
@@ -159,11 +163,11 @@ test('새 작성은 실제 보호 GET 검산·명시 선택만 받고 전체 프
   await f.click('새 수동 정책 작성');assert.equal(calls.length,0);
   for(const [n,field]of ui.policyApi.policyFields.entries()){
    await f.change('정책 보호참조 종류',field);await f.click('정책 보호참조 목록 조회');
-   const label=refs[n].snapshot.displayName+' · v1 정확 선택';const end=Date.now()+1500;while(!f.text().includes(label)&&Date.now()<end)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});
+   const label=refs[n].snapshot.displayName+' · v1 정확 선택';const end=Date.now()+10000;while(!f.text().includes(label)&&Date.now()<end)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});
    await f.click(label);await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
   }
   await f.change('수동 정책 이유','정확 정책 범위');await f.change('수동 정책 한도 bytes','1024');await f.change('수동 정책 범위 확인',true);await f.click('수동 정책 원명령 준비');
-  const end=Date.now()+1500;while(!f.text().includes('BACKUP_POLICY_COVERAGE_UNAVAILABLE')&&Date.now()<end)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});
+  const end=Date.now()+10000;while(!f.text().includes('BACKUP_POLICY_COVERAGE_UNAVAILABLE')&&Date.now()<end)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});
   assert.match(f.text(),/BACKUP_POLICY_COVERAGE_UNAVAILABLE/);assert.equal(f.buffer().pending,null);assert(calls.every(c=>c.method==='GET'));assert.equal(calls.filter(c=>c.path.includes('/versions/')).length,8);
  }finally{await f.close();}
 });
@@ -364,6 +368,7 @@ test('기존 정책 원문 조회의 인증 분기는 유지하고 다른 route�
   try{
    f.responses.next=()=>gate.promise;await f.change('정책 ID',data.policy.ref.id);await f.submitFixed();assert.equal(f.calls.length,1);
    location.hash='#/projects/'+pid+'/workspace';await ui.React.act(async()=>{gate.resolve(status===200?Response.json(data.policy):Response.json({code:'AUTH_REQUIRED'},{status:401}));await new Promise(r=>setImmediate(r));});
+   for(const within=waitLimit();!(status===200?f.text().includes('보관 정책 v1'):f.lost()===1)&&within();)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});
    await f.render();location.hash='#/projects/'+pid+'/settings';await f.render();assert.equal(f.text().includes('보관 정책 v1'),status===200,'기존 정책 상세 조회 의미 유지');assert(!f.text().includes('TARGET 고정 참조 원문 보기'));assert.equal(f.lost(),status===401?1:0,'기존 원문 인증 오류 의미 유지');assert.equal(f.calls.length,1);
   }finally{gate.resolve(Response.json({}));await f.close();}
  }}finally{if(descriptor)Object.defineProperty(globalThis,'location',descriptor);else Reflect.deleteProperty(globalThis,'location');}

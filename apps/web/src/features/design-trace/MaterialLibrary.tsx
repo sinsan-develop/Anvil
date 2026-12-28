@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { getPinnedForm, listForms, type FormSummary, type FormVersion } from '../methodologies/forms-api.ts';
@@ -197,7 +198,7 @@ export function MaterialLibrary({ client, projectId, session, canPrepare, onPrep
       if (accessCurrent()) onPrepared(value);
     } catch (e) { if (accessCurrent()) failed(e); } finally { running.current = false; onBusy(false); if (mounted.current) setBusy(false); }
   }
-  return <section className="status-card" aria-label="보관한 후보·제안"><h2>보관한 후보·제안</h2><p className="meta">목록은 저장 당시 상태입니다. 원문을 열 때 파일을 다시 확인하며, 보기만 해서는 문서를 변경하지 않습니다.</p>
+  return <section className="status-card" aria-label="보관한 후보·제안"><div className="title-row"><h2>보관한 후보·제안</h2><Help><span>목록은 저장 당시 상태입니다.</span><span>원문을 열 때 파일을 다시 확인하며, 보기만 해서는 문서를 변경하지 않습니다.</span></Help></div>
     <button disabled={busy || importLoading || proposalLoading} onClick={() => { deniedScope.current = null; setError(null); setImportCursor(null); setProposalCursor(null); setReload(n => n + 1); }}>보관 자료 새로고침</button>
     {error ? <p role="alert">{error.message} · {error.code}</p> : null}
     <label htmlFor="stored-import-status">보관 후보 상태</label><select id="stored-import-status" disabled={busy || deniedScope.current === scope} value={importStatus} onChange={e => { setImports(null); setImportCursor(null); setImportStatus(e.target.value); }}><option value="">모두</option><option value="READY">본문 확인 가능</option><option value="UNSUPPORTED">형식 미지원</option><option value="FAILED">본문 확인 실패</option></select>
@@ -220,7 +221,7 @@ export function MaterialLibrary({ client, projectId, session, canPrepare, onPrep
         {visibleCoverage?.error ? <p role="alert">필수 항목 확인 불가 · {visibleCoverage.error.code}</p> : null}
         {visibleCoverage?.value ? <section aria-label="제안의 필수 항목 구조">
           <p>고정 양식 {visibleCoverage.value.formCode} v{visibleCoverage.value.formRef.version} · 필수 항목 {visibleCoverage.value.total}개 중 {visibleCoverage.value.missing.length}개 누락</p>
-          <p>원문 위치와 구간의 공백 여부를 확인했습니다. 내용 검토·확정 판단은 별도입니다.</p>
+          <p>원문 위치와 구간의 공백 여부를 확인했습니다. <Help>내용 검토·확정 판단은 별도입니다.</Help></p>
           {visibleCoverage.value.missing.length ? <ul>{visibleCoverage.value.missing.map(item => <li key={item.itemId}>{item.itemId} · {item.title}</li>)}</ul> : null}
         </section> : null}
       </> : null}

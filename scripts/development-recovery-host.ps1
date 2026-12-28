@@ -609,6 +609,82 @@ function Read-DevelopmentRecoveryQaPartialPinFailureSnapshot([string]$RunId,[str
 function Invoke-DevelopmentRecoveryQaOwnedHost([string]$CaseId,[string]$RunId,[string]$Commit,[datetime]$IssuedAt,[datetime]$ExpiresAt,[string]$ExpectedAssemblySha256) {
  # 실제 assembly 출처와 실행 승인이 연결되기 전에는 타입 조회·factory 호출보다 먼저 거절한다.
  throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'
+ if($CaseId -ceq 'PARTIAL_PIN_FAILURE'){
+  # These functions and effect ports are local to the gated invocation. Tests extract the coordinator only.
+  function Invoke-DevelopmentRecoveryQaOriginalLifecycle($OwnedHost,[string]$RunId,[string]$Commit){
+   $observation=$null;$cleanup=$null;$returned=$false;$status='QA_PARTIAL_PIN_FAILURE_UNKNOWN'
+   try{$observation=$OwnedHost.Execute();$returned=$true}catch{}
+   finally{try{$cleanup=$OwnedHost.Cleanup()}catch{$returned=$false}}
+   if($returned){$status=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $RunId $Commit $cleanup}
+   return [pscustomobject]@{ownedHost=$OwnedHost;observation=$observation;cleanup=$cleanup;state=$status;osVerified=$false;executionAuthorized=$false}
+  }
+  function Invoke-DevelopmentRecoveryQaPartialPinPipeline([hashtable]$Context,[hashtable]$Ports,[hashtable]$State){
+   $result=[pscustomobject]@{ownedHost=$State.ownedHost;observation=$null;cleanup=$null;state='QA_PARTIAL_PIN_ATTEMPT_ALREADY_STARTED';osVerified=$false;executionAuthorized=$false}
+   # The registered owner must retain this state for the life of its single owner-thread attempt.
+   if($State.started){return $result}
+   $State.started=$true
+   $result.state='QA_PARTIAL_PIN_APPROVAL_REJECTED'
+   try{
+    $ownerThread=[Environment]::CurrentManagedThreadId
+    $binding=$Context.binding.Clone()
+    $ledgerSpki=$Context.ledgerSpki.Clone();$ledgerPin=$Context.ledgerPin
+    $now=& $Ports.Current
+    if($now -isnot [datetimeoffset] -or $ledgerSpki.Length -ne 91 -or $ledgerPin -ceq $Context.issuerPin -or
+       [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($ledgerSpki)).ToLowerInvariant() -cne $ledgerPin){return $result}
+    $approved=Read-DevelopmentRecoveryQaPartialPinSignedApproval $binding $Context.attempt $now $Context.approval $Context.approvalSignature $Context.issuerSpki $Context.issuerPin
+    if(!$approved){return $result}
+
+    $result.state='QA_PARTIAL_PIN_CONSUMPTION_UNCONFIRMED'
+    $ack=& $Ports.Consume ($approved.bytes.Clone()) ($approved.signature.Clone()) $approved.decisionId $approved.attempt
+    if($ack -isnot [hashtable] -or $ack.Count -ne 2 -or @($ack.Keys|Where-Object{$_ -cnotin @('bytes','signature')}).Count -or
+       $ack.bytes -isnot [byte[]] -or $ack.bytes.Length -gt 512 -or $ack.signature -isnot [byte[]] -or $ack.signature.Length -ne 64){return $result}
+    $ackBytes=$ack.bytes.Clone();$ackSignature=$ack.signature.Clone()
+    $afterConsume=& $Ports.Current
+    if($afterConsume -isnot [datetimeoffset] -or $afterConsume -lt $now -or
+       !(Test-DevelopmentRecoveryQaPartialPinSignedConsumption $approved $afterConsume $ackBytes $ackSignature $ledgerSpki $ledgerPin)){return $result}
+
+    $result.state='QA_PARTIAL_PIN_ARTIFACT_REJECTED'
+    $acquired=& $Ports.ReadArtifact
+    if($acquired -isnot [byte[]] -or $acquired.Length -lt 1 -or $acquired.Length -gt 4194304){return $result}
+    $bytes=[byte[]]$acquired.Clone()
+    $digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    if($digest -cne $binding.artifactSha256){return $result}
+    $null=& $Ports.Inspect $bytes $binding.commit
+    if([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne $digest){return $result}
+
+    $result.state='QA_PARTIAL_PIN_CURRENTNESS_UNCONFIRMED'
+    $beforeLoad=& $Ports.Current
+    if([Environment]::CurrentManagedThreadId -ne $ownerThread -or $beforeLoad -isnot [datetimeoffset] -or
+       $beforeLoad -lt $afterConsume -or $beforeLoad.Offset -ne [timespan]::Zero -or $beforeLoad -ge $approved.expiresAt){return $result}
+    if([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -cne $digest){return $result}
+
+    $result.state='QA_PARTIAL_PIN_HOST_UNCONFIRMED'
+    $State.image=& $Ports.Load $bytes
+    if($null -eq $State.image){return $result}
+    $State.ownedHost=& $Ports.Create $State.image $binding.runId $binding.commit ([datetimeoffset]$binding.issuedAt).UtcDateTime $approved.expiresAt.UtcDateTime
+    if($null -eq $State.ownedHost){return $result}
+    return Invoke-DevelopmentRecoveryQaOriginalLifecycle $State.ownedHost $binding.runId $binding.commit
+   }catch{return $result}
+  }
+
+  # No deployed issuer/ledger or admitted native factory exists yet. No CLI or caller can set these.
+  $registeredPartialPinAdapter=$null
+  $registeredNativeFactory=$null
+  if($null -eq $registeredPartialPinAdapter -or $null -eq $registeredNativeFactory){throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'}
+  $context=$registeredPartialPinAdapter.context
+  if($context.binding.runId -cne $RunId -or $context.binding.commit -cne $Commit -or
+     ([datetimeoffset]$context.binding.issuedAt).UtcDateTime -ne $IssuedAt -or ([datetimeoffset]$context.binding.expiresAt).UtcDateTime -ne $ExpiresAt -or
+     $context.binding.artifactSha256 -cne $ExpectedAssemblySha256.ToLowerInvariant()){throw 'DEVELOPMENT_RECOVERY_QA_BINDING_INVALID'}
+  $ports=@{
+   Current=$registeredPartialPinAdapter.current
+   Consume=$registeredPartialPinAdapter.consumeOnce
+   ReadArtifact=$registeredPartialPinAdapter.readOwnedArtifact
+   Inspect={param([byte[]]$Bytes,[string]$ApprovedCommit) Assert-DevelopmentRecoveryQaRole3Metadata $Bytes $ApprovedCommit}
+   Load={param([byte[]]$Bytes) [Reflection.Assembly]::Load($Bytes)}
+   Create=$registeredNativeFactory
+  }
+  return Invoke-DevelopmentRecoveryQaPartialPinPipeline $context $ports $registeredPartialPinAdapter.ownedAttemptState
+ }
  if($CaseId -ceq 'CHILD_PIN_LIFETIME'){
   $ownedHost=New-DevelopmentRecoveryQaStandaloneLauncherFromAssembly $RunId $Commit $IssuedAt $ExpiresAt $ExpectedAssemblySha256
  }else{
@@ -625,10 +701,6 @@ function Invoke-DevelopmentRecoveryQaOwnedHost([string]$CaseId,[string]$RunId,[s
   if($hostState -ceq 'QA_HOST_RETURNED_NOT_OS_VALIDATED'){
    $hostState=Read-DevelopmentRecoveryQaJobMembershipSnapshot $RunId $Commit $cleanup
   }else{$hostState='QA_JOB_MEMBERSHIP_UNKNOWN'}
- }elseif($CaseId -ceq 'PARTIAL_PIN_FAILURE'){
-  if($hostState -ceq 'QA_HOST_RETURNED_NOT_OS_VALIDATED'){
-   $hostState=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot $RunId $Commit $cleanup
-  }else{$hostState='QA_PARTIAL_PIN_FAILURE_UNKNOWN'}
  }
  # 오류/정리 불명도 원 host를 반환해 동일 원목록 참조를 잃지 않는다. 이 객체는 실행 허가가 아니다.
  return [pscustomobject]@{ownedHost=$ownedHost;observation=$observation;cleanup=$cleanup;state=$hostState;osVerified=$false;executionAuthorized=$false}

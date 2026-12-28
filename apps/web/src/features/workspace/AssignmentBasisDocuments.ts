@@ -1,3 +1,4 @@
+import {Help} from '../../shell/Help.ts';
 import { createElement as h, useEffect, useRef, useState } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import type { WorkPlanView } from '../design-trace/work-plan-api.ts';
@@ -22,8 +23,8 @@ export function AssignmentBasisDocuments({ client, projectId, plan, busy, run }:
  }
  const shown = opened?.binding === binding ? opened.value : null;
  return h('section', { 'aria-label': '임무 기준 문서 원문' },
-  h('h5', null, '임무 기준 문서 원문'),
-  h('p', { className: 'meta' }, '선택 계획에 고정된 문서를 읽습니다. 현재 확정 유효성·소스 접근·실행 허가 확인이 아님. 입력과 미확인 저장 명령을 변경하지 않습니다.'),
+  h('div',{className:'title-row'},h('h5', null, '임무 기준 문서 원문'),h(Help,null,'선택 계획에 고정된 문서를 읽습니다. 현재 확정 유효성·소스 접근·실행 허가 확인이 아님. 입력과 미확인 저장 명령을 변경하지 않습니다.')),
+  null,
   h('p', null, '작업계획서 v' + plan.documentRef.version + ' · ' + plan.documentRef.contentHash),
   h('button', { disabled: busy, onClick: () => run(() => open('PLAN_DOCUMENT')) }, '작업계획서 고정 원문 열기'),
   h('p', null, '설계서 v' + plan.designRef.version + ' · ' + plan.designRef.contentHash),

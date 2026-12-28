@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {test,after,before} from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -44,7 +45,7 @@ test('인계 메뉴는 기존 제어 조회를 제공하되 열기만으로 조�
  const html=await render('11111111-1111-4111-8111-111111111111');
  for(const text of ['작업 권한 인계','선택 프로젝트 제어·준비 상태 조회','명시적으로 수락합니다','조회는 인수 요청·수락·새 권한 발급이 아닙니다'])assert.ok(html.includes(text),text);
  // UI12 adds explicit FN15 queries and a preserved SELF form; opening still sends nothing.
- assert.equal((html.match(/<button/g)??[]).length,6);
+ assert.equal((html.match(/<button(?! type="button" class="help-tip-trigger)/g)??[]).length,6);
  assert.equal((html.match(/<textarea/g)??[]).length,1);assert.equal((html.match(/<input/g)??[]).length,1);assert.doesNotMatch(html,/<form/);
  for(const label of ['현재 제어 조회','인수 요청 이유','요청 만료 시각','내 요청 목록 조회','현재 제어자 요청 목록 조회','인수 수락 명령 보존','실제 보호 근거가 없으면 수락할 수 없습니다.']) assert.ok(html.includes(label),label);
  assert.match(html,/<button[^>]*disabled[^>]*>인수 수락 명령 보존<\/button>/);
@@ -65,7 +66,7 @@ test('요약 30초 기한 경과와 원요청 20분 기한 내를 서버 관측�
 
 
 const allNodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(allNodes)];
-async function settleUi(check:()=>boolean){for(let i=0;i<40;i++){if(check())return;await ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});}assert.fail('유한 React 정착 누락');}
+async function settleUi(check:()=>boolean){for(const within=waitLimit();within();){if(check())return;await ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});}assert.fail('유한 React 정착 누락');}
 const fixedIds={project:'11111111-1111-4111-8111-111111111111',actor:'44444444-4444-4444-8444-444444444444',client:'55555555-5555-4555-8555-555555555555'};
 /** 검산 가능한 합성 wire이며 실제 보호 관측/권한 생산의 증거가 아니다. */
 async function protectedDisplayWire(ready=false){
@@ -254,3 +255,50 @@ for(const transition of ['같은 문맥','session','csrf','transport','sessionAB
   }finally{await f.close();Date.now=savedNow;}
  });
 }
+
+const takeoverProject='11111111-1111-4111-8111-111111111111',takeoverClient='33333333-3333-4333-8333-333333333333',takeoverUser='44444444-4444-4444-8444-444444444444',nextCsrf='n'.repeat(43);
+const takeoverStatus=(over:Record<string,unknown>={})=>({projectId:takeoverProject,observedAt:'2026-12-22T00:00:00.000Z',state:'AVAILABLE',reason:null,control:{generation:1,version:1},previousDevice:{label:'회사 PC',lastSeenAt:'2026-12-21T09:00:00.000Z',sessionActive:true},approvalsToRepeat:2,...over});
+async function takeoverFixture(reply:(path:string,init:RequestInit)=>Response|Promise<Response>){
+ const container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container),calls:{path:string;init:RequestInit}[]=[],sessions:any[]=[];let lost=0;
+ const props:any={client:new ui.ApiClient(async(path:string,init:RequestInit)=>{calls.push({path,init});return reply(path,init);}),projectId:takeoverProject,session:{user:{id:takeoverUser,displayName:'소유자'},clientId:takeoverClient,csrfToken:'c'.repeat(43)},onSession:(value:any)=>{sessions.push(value);props.session={...props.session,csrfToken:value.csrfToken};root.render(ui.React.createElement(ui.ControlAccessPage,props));},onAuthenticationLost:()=>{lost++;}};
+ await ui.React.act(async()=>root.render(ui.React.createElement(ui.ControlAccessPage,props)));
+ const find=(ok:(n:any)=>boolean)=>allNodes(container).find(ok) as any;
+ const props$=(n:any)=>n[Object.keys(n).find(k=>k.startsWith('__reactProps$'))!];
+ const check=async()=>{const n=find(x=>x.tagName==='BUTTON'&&x.textContent==='이어받기 상태 확인');assert.ok(n);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0}));};
+ const password=async(value:string)=>{const n=find(x=>x.tagName==='INPUT'&&(x.getAttribute('type')??x.type)==='password');assert.ok(n);await ui.React.act(async()=>props$(n).onChange({target:{value}}));};
+ const end=async()=>{const n=find(x=>x.tagName==='INPUT'&&(x.getAttribute('type')??x.type)==='checkbox'&&(x.getAttribute('name')??x.name)==='end-previous-session');assert.ok(n);await ui.React.act(async()=>props$(n).onChange({target:{checked:true}}));};
+ const submitButton=()=>find(x=>x.tagName==='BUTTON'&&x.textContent==='이 기기에서 이어서 작업');
+ const submit=async()=>{const n=find(x=>x.tagName==='FORM');assert.ok(n);await ui.React.act(async()=>props$(n).onSubmit({preventDefault(){}}));};
+ const close=async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);};
+ return{container,calls,sessions,check,password,end,submit,submitButton,close,text:()=>container.textContent as string,lost:()=>lost};
+}
+const posted=(init:RequestInit)=>JSON.parse(String(init.body));
+const reauthenticated=()=>Response.json({user:{id:takeoverUser,displayName:'소유자'},clientId:takeoverClient,csrfToken:nextCsrf,reauthUntil:new Date(Date.now()+300_000).toISOString()});
+const applied=(init:RequestInit)=>{const q=posted(init);return Response.json({operationId:takeoverUser,commandId:q.commandId,projectId:takeoverProject,status:'APPLIED',targetId:takeoverUser,version:1,data:{ref:{id:takeoverUser,version:1,contentHash:'a'.repeat(64)},previousControl:{actorId:takeoverUser,clientId:takeoverUser,generation:1,version:1},nextControl:{actorId:takeoverUser,clientId:takeoverClient,generation:2,version:2},endedSessions:1},evidenceRefs:[],warnings:[],serverReceivedAt:'2026-12-22T00:00:01.000Z'});};
+
+test('이어받기는 상태를 확인하고 비밀번호와 옛 로그인 끝내기를 거쳐 한 번만 보낸다',async()=>{
+ let moved=false;const f=await takeoverFixture((path,init)=>{if(path.endsWith('/auth/reauthenticate'))return reauthenticated();if(init.method==='POST'){moved=true;return applied(init);}return Response.json(moved?takeoverStatus({state:'CURRENT',control:{generation:2,version:2},previousDevice:null,approvalsToRepeat:0}):takeoverStatus());});
+ try{
+  assert.equal(f.calls.length,0,'화면을 여는 것만으로 조회하지 않는다');await f.check();await settleUi(()=>f.text().includes('회사 PC'));
+  assert.ok(f.text().includes('2건'));assert.ok(f.text().includes('PC 연결은 그대로 이어집니다'));assert.ok(f.text().includes('10분 안에 멈출 수 있고'));assert.ok(f.text().includes('다음 임무는 시작하지 않습니다'));assert.equal(f.submitButton().disabled,true);await f.password('test-password-value');assert.equal(f.submitButton().disabled,true,'옛 로그인 끝내기를 선택해야 한다');await f.end();assert.equal(f.submitButton().disabled,false);
+  await f.submit();await settleUi(()=>f.text().includes('이제 이 기기에서 저장할 수 있습니다'));
+  const posts=f.calls.filter(c=>c.init.method==='POST');assert.deepEqual(posts.map(c=>c.path),['/api/v1/auth/reauthenticate','/api/v1/projects/'+takeoverProject+'/control/takeover']);
+  const sent=posted(posts[1]!.init);assert.deepEqual(Object.keys(sent).sort(),['clientId','commandId','endPreviousSession','expectedGeneration','expectedVersion','reason','schemaVersion']);assert.equal(sent.clientId,takeoverClient);assert.equal(sent.expectedGeneration,1);assert.equal(sent.endPreviousSession,true);
+  assert.equal((posts[1]!.init.headers as any)['X-Anvil-CSRF'],nextCsrf,'재인증으로 바뀐 값을 쓴다');assert.equal(f.sessions.length,1);assert.equal(f.sessions[0].csrfToken,nextCsrf);
+  assert.equal(JSON.stringify(sent).includes('test-password-value'),false);assert.equal(f.lost(),0);
+ }finally{await f.close();}
+});
+test('이어받을 수 없는 이유를 보여 주고 요청 단추를 만들지 않는다',async()=>{
+ for(const [reason,text] of [['CONTROL_TAKEOVER_EXECUTION_PRESENT','실행 기록이 있는 프로젝트'],['CONTROL_TAKEOVER_EXECUTION_PRESENT','이전 브라우저에서 쓰기 권한을 회수'],['CONTROL_TAKEOVER_NOT_ALLOWED','다른 사용자'],['PROJECT_ARCHIVED','보관된 프로젝트']]){const f=await takeoverFixture(()=>Response.json(takeoverStatus({state:'UNAVAILABLE',reason,previousDevice:null})));try{await f.check();await settleUi(()=>f.text().includes(text!));assert.equal(f.submitButton(),undefined);}finally{await f.close();}}
+});
+test('비밀번호가 틀리면 이어받기를 보내지 않고 로그인 화면으로 보내지 않는다',async()=>{
+ const f=await takeoverFixture(path=>path.endsWith('/auth/reauthenticate')?Response.json({code:'AUTH_REQUIRED'},{status:401}):Response.json(takeoverStatus({previousDevice:{label:'회사 PC',lastSeenAt:null,sessionActive:false}})));
+ try{await f.check();await settleUi(()=>f.text().includes('회사 PC'));await f.password('wrong-password');await f.submit();await settleUi(()=>f.text().includes('비밀번호가 맞지 않습니다'));assert.equal(f.calls.filter(c=>c.path.endsWith('/control/takeover')&&c.init.method==='POST').length,0);assert.equal(f.lost(),0);}finally{await f.close();}
+});
+test('응답을 받지 못하면 다시 보내지 않고 현재 상태로 결과를 확인한다',async()=>{
+ let sent=0;const f=await takeoverFixture((path,init)=>{if(path.endsWith('/auth/reauthenticate'))return reauthenticated();if(init.method==='POST'){sent++;throw Error('연결 끊김');}return Response.json(sent?takeoverStatus({state:'CURRENT',control:{generation:2,version:2},previousDevice:null,approvalsToRepeat:0}):takeoverStatus({previousDevice:{label:'회사 PC',lastSeenAt:null,sessionActive:false}}));});
+ try{await f.check();await settleUi(()=>f.text().includes('회사 PC'));await f.password('test-password-value');await f.submit();await settleUi(()=>f.text().includes('이제 이 기기에서 저장할 수 있습니다'));assert.equal(sent,1);}finally{await f.close();}
+});
+test('상태 응답 형식이 다르거나 서버에 기능이 없으면 이어받기를 열지 않는다',async()=>{
+ for(const reply of [()=>Response.json({...takeoverStatus(),projectId:takeoverUser}),()=>Response.json(takeoverStatus({extra:1})),()=>Response.json({code:'STORAGE_FAILED'},{status:503})]){const f=await takeoverFixture(reply);try{await f.check();await settleUi(()=>f.text().includes('이어받기 상태를 확인하지 못했습니다'));assert.equal(f.submitButton(),undefined);}finally{await f.close();}}
+});

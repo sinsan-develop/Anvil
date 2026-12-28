@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {build} from 'vite';
@@ -45,8 +46,8 @@ function appCode(){
       configFile:false,envDir:false,publicDir:false,logLevel:'silent',
       define:{'process.env.NODE_ENV':JSON.stringify('development')},
       build:{write:false,minify:false,lib:{entry:'virtual:project-shell-access',name:'ProjectShellAccessTest',formats:['iife']},rolldownOptions:{output:{codeSplitting:false}}},
-      plugins:[{name:'project-shell-memory-entry',resolveId(id){if(id.endsWith('virtual:project-shell-access'))return '\\0project-shell-access';},
-        load(id){if(id==='\\0project-shell-access')return "import * as React from 'react';import{createRoot}from'react-dom/client';import{App}from"+JSON.stringify(app)+";import{AppShell}from"+JSON.stringify(shell)+";import{ApiClient}from"+JSON.stringify(api)+";export{React,createRoot,App,AppShell,ApiClient};";}}],
+      plugins:[{name:'project-shell-memory-entry',resolveId(id){if(id.endsWith('virtual:project-shell-access'))return '\0project-shell-access';},
+        load(id){if(id==='\0project-shell-access')return "import * as React from 'react';import{createRoot}from'react-dom/client';import{App}from"+JSON.stringify(app)+";import{AppShell}from"+JSON.stringify(shell)+";import{ApiClient}from"+JSON.stringify(api)+";export{React,createRoot,App,AppShell,ApiClient};";}}],
     });
     return (Array.isArray(result)?result[0]:result).output.find((o:any)=>o.type==='chunk').code+';return ProjectShellAccessTest;';
   });
@@ -105,7 +106,7 @@ async function mount(controlUnknown=false,mobile=false){
   const header=()=>nodes().find(n=>n.tagName==='HEADER'&&n.getAttribute('class')==='topbar')!;
   const flush=()=>ui.React.act(async()=>{await new Promise(resolve=>setImmediate(resolve));});
   const wait=async(check:()=>boolean)=>{
-    for(let n=0;n<80&&!check();n++)await flush();
+    for(const within=waitLimit();!check()&&within();)await flush();
     assert(check(),header().textContent);
   };
   const click=async(label:string,scope:MemoryNode=header())=>{

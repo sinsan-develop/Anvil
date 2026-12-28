@@ -1,0 +1,29 @@
+-- 0073의 fn15_storage_complete()에서 PL/pgSQL 변수 x·z와 표 별칭 x·z가 겹쳐 42702가 나고,
+-- 마지막 예외 처리가 이를 false로 바꿔 모든 새 프로젝트가 용량 무결성 실패로 거절되는 결함을 고친다.
+-- 별칭만 src·res로 바꾸며 검사 조건은 같다.
+CREATE OR REPLACE FUNCTION anvil.fn15_storage_complete(p uuid) RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE x record;z anvil.fn15_storage_anchors;r anvil.fn15_storage_reservations;item jsonb;part jsonb;actual_rows jsonb;actual_bytes numeric;n bigint;
+BEGIN
+ FOR x IN SELECT * FROM anvil.fn15_legacy_projection(p) LOOP
+  SELECT * INTO z FROM anvil.fn15_storage_anchors WHERE project_id=p AND table_name=x.table_name AND row_identity=x.row_identity;
+  IF z.project_id IS NULL OR z.source_bytes<>anvil.fn15_cost_bytes(x.projection) OR z.content_hash<>anvil.fn01_hash(z.basis_json) OR z.anchor_bytes<>anvil.fn15_cost_bytes(anvil.fn15_physical_projection(to_jsonb(z))) THEN RETURN false;END IF;
+  IF x.table_name<>'project_control' AND(z.basis_json->>'initialHash' IS DISTINCT FROM anvil.fn01_hash(x.projection) OR z.owner_command_id IS DISTINCT FROM x.owner_command_id OR z.owner_kind<>'LEGACY_SOURCE_COMMAND') THEN RETURN false;END IF;
+ END LOOP;
+ IF EXISTS(SELECT 1 FROM anvil.fn15_storage_anchors a WHERE a.project_id=p AND NOT EXISTS(SELECT 1 FROM anvil.fn15_legacy_projection(p) src WHERE src.table_name=a.table_name AND src.row_identity=a.row_identity)) THEN RETURN false;END IF;
+ IF EXISTS(SELECT 1 FROM anvil.control_handoff_acceptance_commands c WHERE c.project_id=p AND NOT anvil.fn15_command_complete(p,c.command_id)) THEN RETURN false;END IF;
+ IF EXISTS(SELECT 1 FROM anvil.control_handoff_acceptance_commands c WHERE c.project_id=p AND NOT EXISTS(SELECT 1 FROM anvil.fn15_storage_reservations res WHERE res.project_id=p AND res.command_id=c.command_id AND res.phase='SETTLED'))
+ OR EXISTS(SELECT 1 FROM anvil.control_handoff_protected_summaries s WHERE s.project_id=p AND NOT EXISTS(SELECT 1 FROM anvil.control_handoff_acceptance_commands c WHERE c.project_id=p AND c.command_id=s.source_command_id)) THEN RETURN false;END IF;
+ FOR r IN SELECT * FROM anvil.fn15_storage_reservations WHERE project_id=p LOOP
+  IF r.plan_hash<>anvil.fn01_hash(r.plan_json) OR r.command_ref<>r.plan_json->'commandRef' OR r.command_ref->>'id'<>r.command_id::text OR r.plan_json->>'projectId'<>p::text OR r.plan_json->>'purpose'<>'CONTROL_STORAGE_PLAN' OR jsonb_typeof(r.plan_json->'rows')<>'array' OR jsonb_array_length(r.plan_json->'rows') NOT BETWEEN 1 AND 10 THEN RETURN false;END IF;
+  IF (SELECT count(DISTINCT((e->>'table')||':'||(e->>'id'))) FROM jsonb_array_elements(r.plan_json->'rows') e)<>jsonb_array_length(r.plan_json->'rows') THEN RETURN false;END IF;
+  IF r.metadata_bytes<>(SELECT sum((e->>'bytes')::numeric) FROM jsonb_array_elements(r.plan_json->'rows') e) OR r.reservation_bytes<>anvil.fn15_cost_bytes(anvil.fn15_physical_projection(to_jsonb(r))) THEN RETURN false;END IF;
+  actual_rows=anvil.fn15_control_storage_actual(p,r.command_id);actual_bytes=0;
+  FOR item IN SELECT value FROM jsonb_array_elements(actual_rows) LOOP
+   SELECT e INTO part FROM jsonb_array_elements(r.plan_json->'rows') e WHERE e->>'table'=item->>'table' AND e->>'id'=item->>'id';
+   IF part IS NULL OR part->>'projectionHash' IS DISTINCT FROM anvil.fn01_hash(item->'projection') OR (part->>'bytes')::numeric<>anvil.fn15_cost_bytes(item->'projection') THEN RETURN false;END IF;actual_bytes=actual_bytes+(part->>'bytes')::numeric;
+  END LOOP;
+  IF actual_bytes+r.reservation_bytes>r.reserved_bytes THEN RETURN false;END IF;
+  IF r.phase='SETTLED' AND(jsonb_array_length(actual_rows)<>jsonb_array_length(r.plan_json->'rows') OR actual_bytes<>r.metadata_bytes OR r.settled_bytes<>r.reserved_bytes) THEN RETURN false;END IF;
+ END LOOP;
+ RETURN anvil.fn15_storage_actual(p)+anvil.fn15_storage_future(p)<=10737418240;
+EXCEPTION WHEN OTHERS THEN RETURN false;END;$$;

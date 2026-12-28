@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {windowsTest} from '../../support/windows-test.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -11,7 +12,7 @@ function assertPayloadHash(result:{complete:boolean;entries:unknown[];issues:unk
   assert.equal(result.manifestHash,createHash('sha256').update(payload).digest('hex'));
 }
 
-test('실제 선택 파일의 바이트·제외·독립 재검증 경계', async t => {
+windowsTest('실제 선택 파일의 바이트·제외·독립 재검증 경계', async t => {
   let engine: typeof import('../../../apps/server/modules/backups/file-manifest.ts') | undefined;
   try { engine = await import('../../../apps/server/modules/backups/file-manifest.ts'); } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ERR_MODULE_NOT_FOUND') throw error;
@@ -116,7 +117,7 @@ test('실제 선택 파일의 바이트·제외·독립 재검증 경계', async
   });
 });
 
-test('파일 handle 종료 지연도 전체 시간 한도에 포함한다', async t => {
+windowsTest('파일 handle 종료 지연도 전체 시간 한도에 포함한다', async t => {
   const {createFileManifest}=await import('../../../apps/server/modules/backups/file-manifest.ts');
   await withFixture(async (root,put)=>{
     await put('close.dat','abc');
@@ -139,7 +140,7 @@ test('파일 handle 종료 지연도 전체 시간 한도에 포함한다', asyn
   });
 });
 
-test('실제 junction과 민감 분류 미접근·취소 경계', async t=>{
+windowsTest('실제 junction과 민감 분류 미접근·취소 경계', async t=>{
   const {createFileManifest}=await import('../../../apps/server/modules/backups/file-manifest.ts');
   await withFixture(async(root,put)=>{
     await put('source.dat','abc');
@@ -169,7 +170,7 @@ test('실제 junction과 민감 분류 미접근·취소 경계', async t=>{
   });
 });
 
-test('전체 제외 선택과 최종 지문 계산도 시간 한도를 지킨다', async t=>{
+windowsTest('전체 제외 선택과 최종 지문 계산도 시간 한도를 지킨다', async t=>{
   const {createFileManifest}=await import('../../../apps/server/modules/backups/file-manifest.ts');
   await withFixture(async(root,put)=>{
     await put('excluded.dat','excluded-original');
@@ -208,7 +209,7 @@ test('전체 제외 선택과 최종 지문 계산도 시간 한도를 지킨다
   });
 });
 
-test('재검증 중 호출자가 manifest를 바꿔도 최초 독립 지문에 결박한다',async t=>{
+windowsTest('재검증 중 호출자가 manifest를 바꿔도 최초 독립 지문에 결박한다',async t=>{
   const {createFileManifest,verifyFileManifest}=await import('../../../apps/server/modules/backups/file-manifest.ts');
   await withFixture(async(root,put)=>{
     await put('mutable.dat','version-one');

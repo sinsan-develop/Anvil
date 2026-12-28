@@ -20,7 +20,7 @@ test('저장된 두 검토의 기준·정확 대상·판정·이유·작성 정�
  const view=await validateKnowledgeView(after,comparisonProject,after.ref),before=structuredClone(view),html=renderToStaticMarkup(createElement(KnowledgeStoredReviewDetails,{view}));
  for(const text of ['보관 내용 검토','검토 ID','총 이유 2','총 이유 1','적합','재작업','차단','미실행',after.ref.id,after.ref.contentHash,comparisonUser,'2026-10-20T00:00:02.123Z','같음','다름','기준 버전','서버 순번'])assert.ok(html.includes(text),text);
  for(let n=1;n<=5;n++){assert.equal(html.split(`보관 기준 ${n}`).length-1,2);assert.ok(html.includes(`항목${n} &lt;script&gt;unsafe()&lt;/script&gt;`));}
- assert.equal((html.match(/<details/g)||[]).length,2);assert.doesNotMatch(html,/<details[^>]*\bopen|<script|<button|<input|<form|<textarea/);assert.ok(html.indexOf('총 이유 2')<html.indexOf('총 이유 1'));assert.deepEqual(view,before);
+ assert.equal((html.match(/<details/g)||[]).length,2);assert.doesNotMatch(html,/<details[^>]*\bopen|<script|<button(?! type="button" class="help-tip-trigger)|<input|<form|<textarea/);assert.ok(html.indexOf('총 이유 2')<html.indexOf('총 이유 1'));assert.deepEqual(view,before);
  const row=html.match(/<li[^>]*>.*?<\/li>/)?.[0]??'';assert.ok(row.includes('보관 기준 1'));assert.ok(row.includes('항목1'));assert.ok(row.includes('적합'));
 });
 test('검토 목록 없음과 검토 메타데이터 미제공을 구분한다',async()=>{

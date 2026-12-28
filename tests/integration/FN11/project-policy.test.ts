@@ -7,11 +7,13 @@ import { validateDevelopmentDbConfig } from '../../../apps/server/storage/develo
 import { AccessRepository } from '../../../apps/server/modules/access/repository.ts';
 import { hashPassword } from '../../../apps/server/modules/access/service.ts';
 import { buildApp } from '../../../apps/server/app.ts';
+import {createQaProject,requireDisposableDb,simulateControl} from '../support/disposable-db.ts';
 
 test('프로젝트 자료 정책은 현재 OWNER/client/세대·최근 재인증과 명시 저장만 허용하고 옛 권한 replay를 거절한다', async () => {
   if (!process.env.ANVIL_DB_CONFIG || !process.env.ANVIL_MIGRATOR_CONFIG) throw Error('ACTUAL_PROTECTED_DB_REQUIRED_NOT_SKIP');
   const pool = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_DB_CONFIG, 'utf8')), 'app'));
   const admin = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG, 'utf8')), 'migrator'));
+  await requireDisposableDb(pool, admin);
   const users = [randomUUID(), randomUUID()], projects = [randomUUID(), randomUUID()], owned: string[] = [];
   const access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) });
   const app = buildApp({}, undefined, { repository: access, origin: 'https://localhost:3830' });
@@ -24,10 +26,8 @@ test('프로젝트 자료 정책은 현재 OWNER/client/세대·최근 재인증
     let own = await access.login('qa-project-policy-' + users[0], password, '정책 QA', 'qa-project-policy-' + users[0]);
     const other = await access.login('qa-project-policy-' + users[1], password, '격리 QA', 'qa-project-policy-' + users[1]);
     const sibling = await access.login('qa-project-policy-' + users[0], password, '다른 기기 QA', 'qa-project-policy-' + users[0]);
-    for (const [project, user, client] of [[projects[0], users[0], own.clientId], [projects[1], users[1], other.clientId]]) {
-      await admin.query("INSERT INTO anvil.projects(id,name,purpose,desired_outcome) VALUES($1,'정책 합성 QA','자료 변경 제어','명시 허가')", [project]);
-      await admin.query("INSERT INTO anvil.project_members(project_id,user_id,participation) VALUES($1,$2,'OWNER')", [project, user]);
-      await admin.query('INSERT INTO anvil.project_control(project_id,actor_id,client_id,generation) VALUES($1,$2,$3,1)', [project, user, client]);
+    for (const [index, session] of [own, other].entries()) {
+      projects[index] = await createQaProject(access, session, {name:'정책 합성 QA',purpose:'자료 변경 제어',desiredOutcome:'명시 허가'});
     }
     const headers = (session = own) => ({ host: 'localhost:3830', origin: 'https://localhost:3830', cookie: '__Host-anvil.sid=' + session.token, 'x-anvil-csrf': session.csrfToken });
     const path = '/api/v1/projects/' + projects[0];
@@ -56,34 +56,14 @@ test('프로젝트 자료 정책은 현재 OWNER/client/세대·최근 재인증
     const updated = await send(revision); assert.equal(updated.statusCode, 200, updated.body); assert.equal(updated.json().data.ref.version, 2);
     assert.equal((await send({ ...revision, commandId: randomUUID() })).statusCode, 409);
     await assert.rejects(pool.query('UPDATE anvil.permission_policy_versions SET reason=$2 WHERE project_id=$1', [projects[0], '변조']), (error: unknown) => (error as { code: string }).code === '42501');
-    await admin.query('UPDATE anvil.project_control SET generation=2 WHERE project_id=$1', [projects[0]]);
+    await simulateControl(admin, projects[0]!, { generation: 2 });
     assert.equal((await send(body)).statusCode, 409, '옛 세대는 이미 성공한 명령도 재조회하지 못한다');
     const audit = (await pool.query('SELECT outcome,reason_code FROM anvil.audit_events WHERE project_id=$1 ORDER BY server_sequence', [projects[0]])).rows;
-    assert.equal(audit.filter(row => row.outcome === 'APPLIED').length, 2);
+    assert.equal(audit.filter(row => row.outcome === 'APPLIED').length, 3, '프로젝트 생성 1건과 정책 저장 2건');
     assert.ok(audit.some(row => row.outcome === 'DENIED' && row.reason_code === 'CONTROL_GENERATION_CONFLICT'));
     assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.delivery_outbox WHERE project_id=ANY($1::uuid[])', [projects])).rows[0].n, 0);
   } finally {
-    await app.close(); const db = await admin.connect();
-    try {
-      await db.query('BEGIN'); await db.query('SET CONSTRAINTS ALL DEFERRED');
-      await db.query('DELETE FROM anvil.audit_events WHERE project_id=ANY($1::uuid[])', [projects]);
-      // ON DELETE RESTRICT는 DEFERRABLE여도 즉시 검사한다. 이 QA transaction에서만 head 순환을 먼저 끊는다.
-      await db.query('UPDATE anvil.permission_policies SET head_version=head_version+1 WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.permission_policy_versions WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.permission_policies WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('UPDATE anvil.commands SET authorization_receipt_id=NULL WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.authorization_receipts WHERE scope_kind=\'PROJECT\' AND scope_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.commands WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.project_control WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.project_members WHERE project_id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.projects WHERE id=ANY($1::uuid[])', [projects]);
-      await db.query('DELETE FROM anvil.auth_audit_events WHERE subject_ref=ANY($1::uuid[])', [owned]);
-      await db.query('DELETE FROM anvil.auth_sessions WHERE user_id=ANY($1::uuid[])', [owned]);
-      await db.query('DELETE FROM anvil.clients WHERE user_id=ANY($1::uuid[])', [owned]);
-      await db.query('DELETE FROM anvil.password_credentials WHERE user_id=ANY($1::uuid[])', [owned]);
-      await db.query('DELETE FROM anvil.users WHERE id=ANY($1::uuid[])', [owned]);
-      await db.query('COMMIT');
-    } catch (error) { await db.query('ROLLBACK'); throw error; }
-    finally { db.release(); await pool.end(); await admin.end(); }
+    // 자료는 일회용 DB와 함께 버린다.
+    await app.close(); await pool.end(); await admin.end();
   }
 });

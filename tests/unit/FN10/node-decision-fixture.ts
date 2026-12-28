@@ -43,10 +43,10 @@ export async function nodeDecisionTransport(f:Awaited<ReturnType<typeof nodeDeci
 }
 import {documentReceiptRows,seedDocumentReceipt,stageProofQuery} from '../FN03/document-stage-receipt-fixture.ts';
 export {memoryFS as installNodeDecisionMemoryFS};
-export async function nodeDecisionFixture(){
+export async function nodeDecisionFixture(options:{sessionMs?:number}={}){
  await memoryFS();const {ProjectDocuments}=await import('../../../apps/server/modules/documents/project-documents.ts'),{ArtifactStore}=await import('../../../apps/server/storage/artifact-store.ts'),{AccessRepository}=await import('../../../apps/server/modules/access/repository.ts'),{workPlanReviewCriteria}=await import('../../../apps/server/modules/traceability/work-plan-reviews.ts');
  const pid=randomUUID(),uid=id(2),cid=id(3),sessionId=id(4),token='a'.repeat(43),csrf='b'.repeat(43),at=new Date();let clock=at.getTime(),active=false,tx=0;
- const parent=new Date(clock+60000),actor={actorId:uid,clientId:cid,credentialGeneration:3,serverOwner:false,reauthUntil:null,authSession:{id:sessionId,idleExpiresAt:parent.toISOString(),absoluteExpiresAt:parent.toISOString()}};
+ const parent=new Date(clock+(options.sessionMs??600000)),actor={actorId:uid,clientId:cid,credentialGeneration:3,serverOwner:false,reauthUntil:null,authSession:{id:sessionId,idleExpiresAt:parent.toISOString(),absoluteExpiresAt:parent.toISOString()}};
  const state={member:true,participation:'OWNER',quarantined:false,current:true,commit:'NORMAL',settle:'NORMAL',readAllowed:true,hook:null as null|((sql:string)=>void),unsupported:[] as string[],effects:[] as string[],transactions:[] as string[]};
  const seeds:{sql:string;args:unknown[]}[]=[];
  const docRows=new Map<string,any>(),forms=new Map<string,any>();dirs.add(join(root,'blobs',pid));
@@ -99,6 +99,7 @@ export async function nodeDecisionFixture(){
   if(sql.startsWith('SELECT content_hash FROM anvil.node_decision_versions'))return{rows:versions.filter(v=>v.project_id===args[0]&&v.stream_id===args[1]&&v.version===args[2])};
   if(sql.startsWith('SELECT v.*,c.result_ref'))return{rows:versions.filter(v=>v.project_id===args[0]&&v.stream_id===args[1]&&v.version===args[2]).map(v=>{const c=commands.get(v.server_command_id),r=receipts.get(v.server_command_id),a=audits.get(v.server_command_id),res=reservations.get(v.server_command_id);return{...v,result_ref:c.result_ref,request_hash:c.request_hash,command_actor_id:c.actor_id,command_client_id:c.client_id,external_command_id:c.command_id,operation:c.operation,control_generation:c.control_generation,policy_ref:c.policy_ref,command_state:c.state,authorization_receipt_id:c.authorization_receipt_id,subject_ref:r.subject_ref,scope_digest:r.scope_digest,receipt_command_id:r.command_id,event_id:a.event_id,target_ref:a.target_ref,audit_scope_digest:a.scope_digest,audit_outcome:a.outcome,reservation_state:res.phase,plan_json:res.plan_json};})};
   if(sql.startsWith('SELECT stream_id,version,recorded_at,server_command_id'))return{rows:versions.filter(v=>v.project_id===args[0]&&canonicalJson(v.snapshot_json.nodeRef)===args[1]).filter(v=>!args[2]||v.recorded_at.toISOString()>args[2]||v.recorded_at.toISOString()===args[2]&&v.server_command_id>args[3]).sort((a,b)=>a.recorded_at.getTime()-b.recorded_at.getTime()||a.server_command_id.localeCompare(b.server_command_id)).slice(0,args[4])};
+  if(sql.startsWith('SELECT anvil.plan_task_current'))return{rows:[{valid:false}]};
   state.unsupported.push(sql);throw Error('UNSUPPORTED_NODE_DECISION_SQL '+sql);
  }};
  const access=new AccessRepository({connect:async()=>db}as any,{installationId:id(1),key:Buffer.alloc(32,7)}),documents=new ProjectDocuments(undefined,new ArtifactStore(root));

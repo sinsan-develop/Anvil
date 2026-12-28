@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useId } from 'react';
 import type { MethodologyDocumentItem, MethodologyNode } from '../../../../../contracts/methodologies.ts';
 import type { FormSummary } from '../methodologies/forms-api.ts';
@@ -16,7 +17,7 @@ export function NodeDocumentFields({ node, nodes, forms, onChange,formAccess }: 
     for (let suffix = 1; used.has(itemId); suffix++) itemId = `${base}-${suffix}`;
     onChange({ [side]: [...node[side], { itemId, formRef: first.ref, required: true, reviewCriteria: [] }] });
   }
-  return <details><summary>단계의 입력·산출 문서 양식</summary><p className="meta">양식 ID/버전/hash를 고정합니다. 선택만으로 문서·검토·실제 작업을 생성하지 않습니다.</p>
+  return <details><summary>단계의 입력·산출 문서 양식</summary><Help showLabel>양식 ID/버전/hash를 고정합니다. 선택만으로 문서·검토·실제 작업을 생성하지 않습니다.</Help>
     {(['inputs', 'outputs'] as const).map(side => <section key={side}><h4>{side === 'inputs' ? '입력 문서' : '산출 문서'}</h4><button disabled={!forms.length || node[side].length >= 200} onClick={() => add(side)}>{side === 'inputs' ? '입력 문서 추가' : '산출 문서 추가'}</button>
       {node[side].map((item, index) => <div className="graph-fields" key={item.itemId}><p className="meta">{item.itemId}</p><label htmlFor={`${id}-${side}-${index}-form`}>{side === 'inputs' ? '입력' : '산출'} {index + 1} 양식</label><select id={`${id}-${side}-${index}-form`} value={refKey(item.formRef)} onChange={event => { const selected = forms.find(form => refKey(form.ref) === event.target.value); if (selected) patch(side, item.itemId, { formRef: selected.ref }); }}>
         {!forms.some(form => refKey(form.ref) === refKey(item.formRef)) ? <option value={refKey(item.formRef)}>기존 고정 양식 {item.formRef.id} / v{item.formRef.version} · 현재 목록에서 미확인</option> : null}{forms.map(form => <option key={refKey(form.ref)} value={refKey(form.ref)}>{form.formCode} {form.name} / v{form.ref.version}</option>)}

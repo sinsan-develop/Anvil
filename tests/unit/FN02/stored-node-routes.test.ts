@@ -21,7 +21,7 @@ function render(value: MethodologyGraph, nodeId: string) { assert.equal(typeof m
 test('선택 단계의 실제 연결만 종류·대상·이유·복합 조건 원문과 함께 읽기 표시한다', () => {
  const value = graph(), before = JSON.stringify(value), html = render(value, 'A');
  for (const text of ['A-B', 'B', '내용 검토', '검토 단계로 이동', '조건 분기', 'REVIEW_OUTCOME', 'ACCEPTED', 'REWORK']) assert.ok(html.includes(text), text);
- assert.equal(html.includes('B-A'), false); assert.doesNotMatch(html, /<(button|input|select|textarea)\b/); assert.equal(JSON.stringify(value), before);
+ assert.equal(html.includes('B-A'), false); assert.doesNotMatch(html, /<(button(?! type="button" class="help-tip-trigger)|input|select|textarea)\b/); assert.equal(JSON.stringify(value), before);
 });
 test('재작업의 저장된 유한 횟수·같은실패 집계·소진행동을 표시하고 실행으로 해석하지 않는다', () => {
  const html = render(graph(), 'B');

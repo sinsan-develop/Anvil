@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {documentControl,type DocumentSession} from '../design-trace/editor-api.ts';
@@ -24,7 +25,7 @@ export function CriteriaDraftFiles({client,assignment,session,draft,canImport,ca
   }catch(cause){if(live.current){const error=cause instanceof ApiError?cause:new ApiError('RESULT_CRITERIA_DRAFT_INVALID');setFailure(error.code);if([401,403,404].includes(error.status))onAccessUnavailable(error.code);if(error.status===401)onAuthenticationLost();}}
   finally{working.current=false;if(live.current)setBusy(false);}
  }
- return <section aria-label="검수 기준 입력 파일"><p className="meta">입력만 사용자 파일로 보존합니다. 파일은 서버 보호 밖에 있으며 작성자 진위·저장·명령·실행 허가가 아닙니다. 명령/인증정보는 포함하지 않고 같은 확정 임무의 빈 입력에만 복원합니다.</p>
+ return <section aria-label="검수 기준 입력 파일"><Help showLabel>입력만 사용자 파일로 보존합니다. 파일은 서버 보호 밖에 있으며 작성자 진위·저장·명령·실행 허가가 아닙니다. 명령/인증정보는 포함하지 않고 같은 확정 임무의 빈 입력에만 복원합니다.</Help>
   {canExport?<button type="button" disabled={disabled||busy} onClick={()=>void perform()}>기준 입력 파일로 저장</button>:null}
   <label>기준 입력 파일 불러오기<input type="file" accept=".json,application/json" disabled={disabled||busy||!canImport} onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void perform(file);}}/></label>
   {failure?<p role="alert">{failure} · 기존 입력/명령은 변경하지 않았습니다.</p>:null}{busy?<p role="status">기준 입력 파일 대조 중</p>:null}

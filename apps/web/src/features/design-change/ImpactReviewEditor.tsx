@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useLayoutEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {documentControl,documentDraftHash,type DocumentSession,type DocumentContent} from '../design-trace/editor-api.ts';
@@ -71,10 +72,10 @@ export function ImpactReviewEditor({client,projectId,session,page,buffer,onChang
    if(!sent&&unsent)onChange(current=>current===unsent.value&&ordered(current)===unsent.fingerprint?buffer:current);
   }
  }
- return<section aria-label="사람 영향 검토 입력"><h3>사람 영향 검토</h3><p className="meta">판단·이유·문서 근거를 새 이력으로 보존합니다. 미확인을 자동 무영향으로 바꾸지 않으며 검토 저장은 변경 승인·기준 적용·계획 개정·작업 재개가 아닙니다.</p>
+ return<section aria-label="사람 영향 검토 입력"><div className="title-row"><h3>사람 영향 검토</h3><Help><span>판단·이유·문서 근거를 새 이력으로 보존합니다.</span><span>미확인을 자동 무영향으로 바꾸지 않으며 검토 저장은 변경 승인·기준 적용·계획 개정·작업 재개가 아닙니다.</span></Help></div>
   {error?<p role="alert">{error.code} · 입력·미확인 명령은 자동 재발행하지 않습니다.</p>:null}
   <button disabled={busy||reading||!page||!!buffer||!canPrepare} onClick={()=>void perform(prepare)}>사람 영향 검토 준비</button>{!canPrepare?<p>변경 요청 입력/미확인 명령을 먼저 마무리하거나 미전송 입력을 닫으세요.</p>:null}
-  {buffer&&bound?<><p className="meta">검토 대상 요청 {buffer.change.ref.id} · 영향 v{buffer.base.ref.version} · {buffer.base.ref.contentHash}</p><p>새 입력은 모두 미확인으로 시작합니다. 각 판단 이유를 직접 작성하고 공백을 그대로 보존합니다.</p>
+  {buffer&&bound?<><p className="meta">검토 대상 요청 {buffer.change.ref.id} · 영향 v{buffer.base.ref.version} · {buffer.base.ref.contentHash}</p><Help showLabel>새 입력은 모두 미확인으로 시작합니다. 각 판단 이유를 직접 작성하고 공백을 그대로 보존합니다.</Help>
    <button disabled={locked} onClick={()=>void perform(()=>list(null))}>검토 근거 문서 목록 조회</button>
    {documents?<><ul>{documents.items.map(d=><li key={d.id}><button disabled={locked} onClick={()=>void perform(()=>inspect(d.id,d.headVersion))}>검토 근거 원문: {d.title} v{d.headVersion}</button></li>)}</ul>{documents.hasMore?<button disabled={locked} onClick={()=>{const cursor=documents.nextCursor;void perform(()=>list(cursor));}}>검토 근거 문서 다음 목록</button>:null}</>:null}
    {evidence?<details open><summary>선택한 문서 근거 · 자동 영향 없음 판정 아님</summary><p>{evidence.document.id} · v{evidence.document.version} · {evidence.document.contentHash}</p><pre aria-label="선택한 검토 근거 원문">{evidence.body}</pre></details>:null}

@@ -3,14 +3,20 @@ import type {InstallationKeyLeaseRegistry} from '../backups/installation-resourc
 import type {InstallationResourceCatalogPort} from '../backups/installation-resource-catalog.ts';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { AuthFailure } from './failure.ts';
 import { hashPassword, verifyPassword, sessionIsActive } from './service.ts';
 
-export class AuthFailure extends Error {
-  statusCode: number;
-  constructor(code: string, status = 401) { super(code); this.statusCode = status; }
-}
+export { AuthFailure };
 interface SafeUser { id: string; displayName: string; serverOwner: boolean }
 interface SessionView { user: SafeUser; clientId: string; csrfToken: string; expiresAt: string; absoluteExpiresAt: string; reauthUntil: string | null }
+/** IPv6는 한 회선이 주소를 수없이 바꿔 쓸 수 있어 앞 64비트까지를 한 접속자로 본다. */
+function sourceKey(address: string): string {
+  const mapped = address.replace(/^::ffff:(?=\d+\.)/i, '');
+  if (!mapped.includes(':')) return mapped;
+  const [head = '', tail] = address.split('%')[0]!.split('::'), left = head ? head.split(':') : [], right = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return groups.slice(0, 4).map(v => parseInt(v, 16).toString(16)).join(':') + '::/64';
+}
 type Result<T> = { value: T } | { failure: string; status: number };
 interface AttemptBucket { kind: string; key: string; count: number; start: Date }
 export interface AuthenticatedIdentity { actorId: string; clientId: string; serverOwner: boolean; credentialGeneration: number; reauthUntil: Date | null;
@@ -35,6 +41,19 @@ export class AccessRepository {
   }
   #hmac(value: string) { return createHmac('sha256', this.#key).update(value).digest('hex'); }
   #csrf(token: string) { return createHmac('sha256', this.#key).update('csrf:' + token).digest('base64url'); }
+  /** 이름을 사용자별로 나눠 한 브라우저를 쓰는 두 사용자가 서로의 값을 덮지 않게 한다. */
+  #deviceCookieName(userId: string) { return '__Host-anvil.device.' + this.#hmac('client-device-name:v1:' + userId).slice(0, 16); }
+  #deviceSignature(userId: string, clientId: string) { return this.#hmac('client-device:v1:' + userId + ':' + clientId); }
+  /** 로그인에 성공한 응답에만 싣는다. 이 값만으로는 로그인하거나 조회할 수 없다. */
+  deviceCookie(userId: string, clientId: string) { return this.#deviceCookieName(userId) + '=' + clientId + '.' + this.#deviceSignature(userId, clientId); }
+  /** 서명과 DB의 소유자·회수 상태가 모두 맞는 기기만 돌려준다. 비밀번호를 확인한 뒤에만 부른다. */
+  async #knownDevice(db: PoolClient, userId: string, cookieHeader: string): Promise<string | null> {
+    const prefix = this.#deviceCookieName(userId) + '=';
+    const values = cookieHeader.split(';').map(item => item.trim()).filter(item => item.startsWith(prefix));
+    const found = values.length === 1 ? /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([0-9a-f]{64})$/.exec(values[0]!.slice(prefix.length)) : null;
+    if (!found || !same(found[2]!, this.#deviceSignature(userId, found[1]!))) return null;
+    return (await db.query('SELECT id FROM anvil.clients WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR SHARE', [found[1], userId])).rows[0]?.id ?? null;
+  }
   signProjectCursor(encoded: string): string { return this.#hmac('project-list-cursor:v1:' + encoded); }
   signMethodCursor(encoded: string): string { return this.#hmac('method-list-cursor:v1:' + encoded); }
   signProviderClaimCursor(encoded: string): string { return this.#hmac('provider-claim-history-page:v1:' + encoded); }
@@ -91,7 +110,9 @@ export class AccessRepository {
   }
   async #attempts(db: PoolClient, normalized: string, source: string): Promise<AttemptBucket[] | null> {
     const now = new Date(), buckets: AttemptBucket[] = [];
-    for (const [kind, value] of [['ACCOUNT', normalized], ['SOURCE', source]]) {
+    // 끝난 기록을 남겨 두면 아래 한도가 차서 아무도 로그인하지 못한다.
+    await db.query('DELETE FROM anvil.auth_attempt_windows WHERE window_start<$1::timestamptz-interval \'15 minutes\' AND (blocked_until IS NULL OR blocked_until<=$1)', [now]);
+    for (const [kind, value] of [['ACCOUNT', normalized], ['SOURCE', sourceKey(source)]]) {
       const key = this.#hmac(kind + ':' + value);
       const row = (await db.query('SELECT * FROM anvil.auth_attempt_windows WHERE bucket_kind=$1 AND bucket_key=$2 ORDER BY updated_at DESC LIMIT 1 FOR UPDATE', [kind, key])).rows[0];
       if (row?.blocked_until && row.blocked_until > now) return null;
@@ -144,7 +165,8 @@ export class AccessRepository {
       return { value: { user, recoverySecret } };
     });
   }
-  async login(loginName: string, password: string, label: string, source: string): Promise<SessionView & { token: string }> {
+  /** 같은 사용자가 같은 브라우저로 돌아오면 이전 기기(client)를 이어 쓴다. 작업 권한이 기기에 묶여 있기 때문이다. */
+  async login(loginName: string, password: string, label: string, source: string, cookieHeader = ''): Promise<SessionView & { token: string }> {
     const normalized = normalizeName(loginName);
     if (typeof password !== 'string' || password.length > 256 || typeof label !== 'string' || !label.trim() || label.length > 120 || typeof source !== 'string' || source.length > 128) throw new AuthFailure('INPUT_INVALID', 400);
     return this.#transaction<SessionView & { token: string }>(async db => {
@@ -158,9 +180,12 @@ export class AccessRepository {
         await this.#failedAttempts(db, buckets);
         await this.#audit(db, 'LOGIN', 'DENIED', 'AUTH_REQUIRED'); return { failure: 'AUTH_REQUIRED', status: 401 };
       }
-      const token = randomBytes(32).toString('base64url'), csrfToken = this.#csrf(token), clientId = randomUUID();
+      const token = randomBytes(32).toString('base64url'), csrfToken = this.#csrf(token), known = await this.#knownDevice(db, row.id, cookieHeader), clientId = known ?? randomUUID();
       const expiresAt = new Date(now.getTime() + 30 * 60_000).toISOString(), absoluteExpiresAt = new Date(now.getTime() + 12 * 60 * 60_000).toISOString();
-      await db.query('INSERT INTO anvil.clients(id,user_id,label) VALUES($1,$2,$3)', [clientId, row.id, label]);
+      if (known) {
+        const ended = await db.query('UPDATE anvil.auth_sessions SET revoked_at=$2 WHERE client_id=$1 AND revoked_at IS NULL RETURNING id', [clientId, now]);
+        for (const session of ended.rows) this.installationKeyRegistry?.invalidateSession(session.id);
+      } else await db.query('INSERT INTO anvil.clients(id,user_id,label) VALUES($1,$2,$3)', [clientId, row.id, label]);
       await db.query('INSERT INTO anvil.auth_sessions(id,token_digest,user_id,client_id,credential_generation,csrf_digest,idle_expires_at,absolute_expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [randomUUID(), digest(token), row.id, clientId, row.credential_generation, digest(csrfToken), expiresAt, absoluteExpiresAt]);
       await this.#audit(db, 'LOGIN', 'APPLIED', 'SESSION_CREATED', row.id, clientId);
       return { value: { user: { id: row.id, displayName: row.display_name, serverOwner: row.server_owner }, clientId, token, csrfToken, expiresAt, absoluteExpiresAt, reauthUntil: null } };
@@ -194,8 +219,8 @@ export class AccessRepository {
       const expiresAt = new Date(Math.min(row.absolute_expires_at.getTime(), now.getTime() + 30 * 60_000)).toISOString();
       const reauthUntil = new Date(Math.min(row.absolute_expires_at.getTime(), now.getTime() + 5 * 60_000)).toISOString();
       this.installationKeyRegistry?.invalidateSession(row.id);
-      await db.query('UPDATE anvil.auth_sessions SET revoked_at=$2 WHERE id=$1', [row.id, now]);
-      await db.query('INSERT INTO anvil.auth_sessions(id,token_digest,user_id,client_id,credential_generation,csrf_digest,idle_expires_at,absolute_expires_at,reauth_until) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)', [randomUUID(), digest(nextToken), row.uid, row.client_id, row.current_generation, digest(csrfToken), expiresAt, row.absolute_expires_at, reauthUntil]);
+      // 같은 로그인이므로 세션 번호는 유지하고 로그인 값만 바꾼다. 번호가 바뀌면 이 로그인으로 등록한 PC가 끊겨 쓰기 권한을 회수할 수 없다.
+      await db.query('UPDATE anvil.auth_sessions SET token_digest=$2,csrf_digest=$3,last_seen_at=$4,idle_expires_at=$5,reauth_until=$6 WHERE id=$1', [row.id, digest(nextToken), digest(csrfToken), now, expiresAt, reauthUntil]);
       await this.#audit(db, 'REAUTHENTICATE', 'APPLIED', 'SESSION_ROTATED', row.uid, row.client_id);
       return { value: { user: { id: row.uid, displayName: row.display_name, serverOwner: row.server_owner }, clientId: row.client_id, token: nextToken, csrfToken, expiresAt, absoluteExpiresAt: row.absolute_expires_at.toISOString(), reauthUntil } };
     });

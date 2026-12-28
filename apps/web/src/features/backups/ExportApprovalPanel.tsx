@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentSession} from '../design-trace/editor-api.ts';
@@ -19,7 +20,7 @@ export function ExportApprovalPanel({client,session,buffer,disabled,onChange,onA
  async function send(){if(!w?.pending||w.resultId||busy||disabled||lock.current)return;const p={...buffer,approvalRequest:{...w,uncertain:true,failure:null}};if(!change(buffer,p))return;lock.current=true;setBusy(true);setError(null);try{const result=await sendApprovalCommand(client,w.pending,session);if(current(p))change(p,{...p,approvalRequest:{...w,resultId:result.targetId,uncertain:false,failure:null}});}catch(e){const a=e instanceof ApiError?e:new ApiError('RESPONSE_INVALID');if(current(p)){const known=[400,403,404,409,412,422].includes(a.status)&&!['RESPONSE_INVALID','REQUEST_FAILED'].includes(a.code);change(p,{...p,approvalRequest:{...w,uncertain:w.uncertain||!known,failure:{code:a.code,status:a.status}}});if(a.status===401)onAuthenticationLost();}}finally{lock.current=false;if(alive.current)setBusy(false);}}
  async function bind(){if(busy||disabled||lock.current)return;const p=buffer,id=w?.resultId??lookup;lock.current=true;setBusy(true);setError(null);try{const next=await bindExportApproval(client,p,id,session,()=>current(p));if(current(p))change(p,next);}catch(e){fail(e,p);}finally{lock.current=false;if(alive.current)setBusy(false);}}
  if(buffer.dispatchState!=='REQUIRED'&&buffer.dispatchState!=='BOUND')return null;
- return <section aria-label="반출 일회 승인"><h3>반출 일회 승인</h3><p>원명령 {buffer.command.commandId}의 선택·이유를 보존합니다. 요청·결정·결박은 반출 실행과 별개입니다.</p><details><summary>원 선택·반출 이유</summary><pre>{JSON.stringify(buffer.command.payload,null,2)}</pre></details>
+ return <section aria-label="반출 일회 승인"><div className="title-row"><h3>반출 일회 승인</h3><Help><span>원명령 {buffer.command.commandId}의 선택·이유를 보존합니다.</span><span>요청·결정·결박은 반출 실행과 별개입니다.</span></Help></div><details><summary>원 선택·반출 이유</summary><pre>{JSON.stringify(buffer.command.payload,null,2)}</pre></details>
  {buffer.dispatchState==='BOUND'?<p role="status">승인 결박 확인 · 같은 반출 명령을 별도로 실행하세요.</p>:<>
  {!w?<button disabled={busy||disabled} onClick={begin}>반출 승인 요청 작성</button>:<section aria-label="반출 승인 요청 작성">
  <fieldset disabled={busy||disabled||!!w.pending||!!w.resultId}><label>반출 승인 요청 이유<textarea value={w.details.reason} onChange={e=>edit({...w,dirty:true,details:{...w.details,reason:e.target.value}})}/></label>

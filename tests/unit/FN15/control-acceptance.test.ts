@@ -7,7 +7,7 @@ function fixture(){
   if(['BEGIN','ROLLBACK'].includes(sql))return{rows:[],rowCount:0};if(sql==='COMMIT'){if(commitLost){commitLost=false;throw Error('COMMIT_REPLY_LOST');}return{rows:[],rowCount:0};}
   if(sql.includes('to_regclass'))return{rows:[{ready:true}],rowCount:1};
   if(sql.includes('schema_migrations')){
-   if(args[0]==='0041_control_handoff_source')return{rows:[{id:args[0],checksum:'c6bd081fc7a70f8eaa68ac673cce6f8e41549d98f2c3e5bb3c22833874b0e522'}],rowCount:1};
+   if(args[0]==='0041_control_handoff_source')return{rows:[{id:args[0],checksum:'6d4ff443936004655c6eb4bbc478fce55c87f763074a0570df303526fd5c7ec3'}],rowCount:1};
    const m=await load();assert.equal(args[0],m.controlAcceptanceMigration);return{rows:[{id:m.controlAcceptanceMigration,checksum:m.controlAcceptanceChecksum}],rowCount:1};
   }
   if(sql.includes('FROM anvil.projects'))return{rows:[{id:projectId,archived_at:null}],rowCount:1};

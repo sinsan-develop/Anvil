@@ -7,7 +7,7 @@ const root=process.env.ANVIL_UI05_STAGE_START_APPROVAL_DIST;
 if(root!=='D:/tmp/anvil-v3-stage-b/ui05-stage-start-approval-20261027-01/dist')throw Error('STAGE_START_APPROVAL_QA_PATH_INVALID');
 async function installWorkspaceBundle(page:Page){
  const files=new Map<string,{body:Buffer;contentType:string}>();files.set('/',{body:await readFile(root+'/index.html'),contentType:'text/html'});
- for(const name of await readdir(root+'/assets')){if(!/^index-[A-Za-z0-9_-]+\.(js|css)$/.test(name))throw Error('STAGE_START_APPROVAL_QA_ASSET_INVALID');files.set('/assets/'+name,{body:await readFile(root+'/assets/'+name),contentType:name.endsWith('.js')?'text/javascript':'text/css'});}
+ for(const name of await readdir(root+'/assets')){if(!/^(?:index-[A-Za-z0-9_-]+\.(?:js|css)|PretendardVariable-[A-Za-z0-9_-]+\.woff2)$/.test(name))throw Error('STAGE_START_APPROVAL_QA_ASSET_INVALID');files.set('/assets/'+name,{body:await readFile(root+'/assets/'+name),contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.woff2')?'font/woff2':'text/css'});}
  await page.route(/^https:\/\/localhost:3830\/(?:$|assets\/)/,r=>{const f=files.get(new URL(r.request().url()).pathname);return r.request().method()==='GET'&&f?r.fulfill({status:200,...f}):r.abort();});
 }
 

@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useState} from 'react';
 import {ApiError} from '../../api/client.ts';
 import type {WorkPlanBuffer} from './work-plan-api.ts';
@@ -13,5 +14,5 @@ export function PlanTaskCodeRename({state,index,locked,onApply}:{state:WorkPlanB
   try{const next=renamePlanTaskCode(state,index,nextCode,true);if(next!==state)onApply(next);setError(null);}
   catch(cause){setError(cause instanceof ApiError?cause:new ApiError('WORK_PLAN_CODE_RENAME_INVALID'));}
  }
- return <div className="status-card" aria-label={'업무 '+(index+1)+' 코드 연결 변경'}><label>업무 {index+1} 새 코드<input maxLength={64} value={nextCode} disabled={frozen} onChange={event=>{setNextCode(event.target.value);setError(null);}}/></label><p className="meta">현재 {target.taskCode||'미입력'} · 같은 초안의 착수 참조 {starts}건·검수 참조 {acceptances}건. 직접 코드 편집은 참조를 바꾸지 않으며, 아래 변경은 정확 일치하는 선행 코드만 함께 바꿉니다. 유효성 합격·기준 적용·실행은 아닙니다.</p><button type="button" disabled={frozen||!nextCode} onClick={apply}>업무 {index+1} 코드·선행 함께 변경</button>{error?<p role="alert">{error.message} · {error.code}</p>:null}</div>;
+ return <div className="status-card" aria-label={'업무 '+(index+1)+' 코드 연결 변경'}><label>업무 {index+1} 새 코드<input maxLength={64} value={nextCode} disabled={frozen} onChange={event=>{setNextCode(event.target.value);setError(null);}}/></label><p className="meta">현재 {target.taskCode||'미입력'} · 같은 초안의 착수 참조 {starts}건·검수 참조 {acceptances}건. 직접 코드 편집은 참조를 바꾸지 않으며, 아래 변경은 정확 일치하는 선행 코드만 함께 바꿉니다. <Help>유효성 합격·기준 적용·실행은 아닙니다.</Help></p><button type="button" disabled={frozen||!nextCode} onClick={apply}>업무 {index+1} 코드·선행 함께 변경</button>{error?<p role="alert">{error.message} · {error.code}</p>:null}</div>;
 }

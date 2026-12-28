@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useLayoutEffect,useMemo,useRef,useState,type MouseEvent} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {documentVersionHref} from '../../shell/routes.ts';
@@ -78,7 +79,7 @@ export function ReportedEvidenceTrace({client,detail,evidence,result,session,isS
  return <section aria-label="시험 근거의 설계 위치">
   {!shown?<button type="button" onClick={open}>시험 근거에서 원 설계 위치 확인</button>:<>
    <button type="button" onClick={close}>시험 근거 설계 위치 닫기</button>
-   <p>등록 원문에서 고정 계획 업무와 설계 위치의 저장 연결을 조회합니다. 시험 수행·명령과 종료 코드·출처·완료는 미검증입니다.</p>
+   <Help showLabel>등록 원문에서 고정 계획 업무와 설계 위치의 저장 연결을 조회합니다. 시험 수행·명령과 종료 코드·출처·완료는 미검증입니다.</Help>
    {shown.pending?<p role="status">저장 연결 조회 중</p>:null}
    {shown.error?<p role="alert">{shown.error} · 저장 연결 확인 불가</p>:null}
    {shown.page?.state==='MORE'?<>
@@ -98,7 +99,7 @@ export function ReportedEvidenceTrace({client,detail,evidence,result,session,isS
       <p>산출물→업무 {match.artifactEdgeId} · SHA256 {match.artifactEdgeHash}</p>
       <p>업무→원 위치 {match.targetEdgeId} · SHA256 {match.targetEdgeHash}</p>
      </li>)}</ul>
-    </>:<p>조회한 페이지에서 확인된 연결이 없습니다. 미연결 여부는 미확인입니다.</p>}
+    </>:<p>조회한 페이지에서 확인된 연결이 없습니다. <Help>미연결 여부는 미확인입니다.</Help></p>}
    </>:null}
   </>}
  </section>;

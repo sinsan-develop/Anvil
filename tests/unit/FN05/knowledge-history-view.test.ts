@@ -11,7 +11,7 @@ test('정정·제외 이력의 이유·작성자·시각과 앞 고정 버전을
  const view=await validateKnowledgeView(after,comparisonProject,after.ref),original=structuredClone(view);
  const html=renderToStaticMarkup(createElement(KnowledgeHistory,{view}));
  for(const text of ['정정','사용 제외','새 관측으로 정정','새 지시로 사용 제외 &lt;보존&gt;',comparisonUser,'2026-10-20T00:02:00.000Z',before.ref.contentHash,'v1','v2','이 버전의 기록만 표시','원문 삭제가 아닙니다'])assert.ok(html.includes(text),text);
- assert.equal(html.includes('<보존>'),false);assert.deepEqual(view,original);assert.doesNotMatch(html,/<button|<input|<form/);
+ assert.equal(html.includes('<보존>'),false);assert.deepEqual(view,original);assert.doesNotMatch(html,/<button(?! type="button" class="help-tip-trigger)|<input|<form/);
 });
 test('대체된 과거 버전과 제안본에 현재 확정·헌법 준수를 합성하지 않는다',async()=>{
  const {KnowledgeHistory}=await import(path),{before,after}=knowledgeVersionPair();

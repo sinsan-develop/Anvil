@@ -1,0 +1,14 @@
+-- 도구 경계 준비 승인 요청은 서버와 승인 사용 검사가 '기준 = 대상 하나'를 요구하는데 요청 저장 검사만 빈 기준을 요구해 저장할 수 없다.
+-- 요청 저장 검사에서 prepareNativeBoundary만 대상 하나와 정확히 같은 기준을 요구하도록 고친다. 다른 작업의 조건은 그대로다.
+-- 원문 해시나 바꿀 문장의 수가 다르면 아무것도 바꾸지 않고 멈춘다.
+DO $fix$
+DECLARE body text;definition text;
+ old_text constant text='(v_scope->>''operation''<>''activateDesignChange'' AND v_scope->''baselineRefs'' IS DISTINCT FROM ''[]''::jsonb)';
+ new_text constant text='(v_scope->>''operation'' NOT IN(''activateDesignChange'',''prepareNativeBoundary'') AND v_scope->''baselineRefs'' IS DISTINCT FROM ''[]''::jsonb) OR (v_scope->>''operation''=''prepareNativeBoundary'' AND v_scope->''baselineRefs'' IS DISTINCT FROM jsonb_build_array(v_scope->''targetRef''))';
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'NATIVE_BASELINE_MIGRATOR_REQUIRED';END IF;
+ SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid='anvil.guard_one_time_approval_request()'::pg_catalog.regprocedure;
+ IF pg_catalog.md5(body)<>'1049544cf9f4c694fefbe446a7363389' OR pg_catalog.strpos(definition,'AS $function$'||body)=0 OR pg_catalog.length(body)-pg_catalog.length(pg_catalog.replace(body,old_text,''))<>pg_catalog.length(old_text)
+  THEN RAISE EXCEPTION 'NATIVE_BASELINE_SOURCE_CHANGED';END IF;
+ EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||pg_catalog.replace(body,old_text,new_text));
+END;$fix$;

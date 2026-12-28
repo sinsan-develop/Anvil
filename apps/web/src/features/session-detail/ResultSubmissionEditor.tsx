@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {documentControl,type DocumentSession} from '../design-trace/editor-api.ts';
@@ -95,7 +96,7 @@ export function ResultSubmissionEditor({client,assignment,session,storage,onStor
   if(!owns()||!confirm(rejected?'이 명령의 미적용 거절을 확인했습니다. 원 입력은 보존하고 다시 준비할까요?':'이 화면의 결과 준비 입력을 비울까요? 원래 선택 파일과 서버 보관 자료는 삭제하지 않습니다.')||!owns())return;
   storage.onChange(key,value=>value===chosen&&owns()?(rejected?{...value,pending:null,failure:null}:null):value);
  }
- return <section aria-label="결과 제출 파일 등록"><h4>결과 보고 등록</h4><p className="meta">화면 작성 또는 기존 scope·manifest JSON 파일을 읽고 별도 저장합니다. 최대 2MiB UTF-8. 등록 준비 원문과 해시는 화면 메모리에 보존하며 서버에는 정규화된 제출 내용만 저장합니다. 파일의 실행·시험·출처·COMPLETED는 제출자 주장이고 실제 실행·검수 합격이 아닙니다.</p>
+ return <section aria-label="결과 제출 파일 등록"><div className="title-row"><h4>결과 보고 등록</h4><Help><span>화면 작성 또는 기존 scope·manifest JSON 파일을 읽고 별도 저장합니다.</span><span>최대 2MiB UTF-8. 등록 준비 원문과 해시는 화면 메모리에 보존하며 서버에는 정규화된 제출 내용만 저장합니다.</span><span>파일의 실행·시험·출처·COMPLETED는 제출자 주장이고 실제 실행·검수 합격이 아닙니다.</span></Help></div>
   {error?<p role="alert">{error} · 원문·미확인 명령을 자동 교체하지 않습니다.</p>:null}
   {storage.manual?<ManualResultReportForm client={client} assignment={assignment} session={session} storage={storage.manual} occupied={busy||!!buffer} onPrepared={value=>{if(!currentScope()||latest.current!==null||flight.current)return;storage.onChange(key,old=>old??value);}} onAuthenticationLost={onAuthenticationLost}/>:null}
   <label>결과 제출 JSON 파일<input type="file" accept=".json,application/json" disabled={busy||!!buffer} onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void run(active=>choose(file,active));}}/></label>

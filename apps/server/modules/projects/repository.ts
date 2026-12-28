@@ -131,9 +131,21 @@ export class ProjectsRepository {
       return writeDraftReview(db, identity, draft, request, result => this.#draftCommand(db, identity, draftId, request.operation, request, result));
     });
   }
+  /** 저장 공간을 예약하기 전과 실제 생성 때 같은 입력 검사를 쓴다. 예약 뒤의 실패는 결과 불명으로만 안내할 수 있다. */
+  async #creationMethod(db: PoolClient, identity: AuthenticatedIdentity, draft: any, input: Omit<DraftInput, 'methodologySelection'> & { methodologySelection?: Awaited<ReturnType<typeof selectDraftMethodology>> }) {
+    if (![input.name, input.purpose, input.desiredOutcome].every(value => typeof value === 'string' && !!value.trim())) throw new AuthFailure('PROJECT_PURPOSE_REQUIRED', 422);
+    const selected = input.methodologySelection;
+    if (!selected) throw new AuthFailure('METHODOLOGY_CONFIRMATION_REQUIRED', 422);
+    const dedicated = selected.kind === 'NEW_PROJECT_DRAFT' ? await requireDraftConfirmation(db, draft) : null;
+    const ref = selected.kind === 'CONFIRMED_REFERENCE' ? selected.versionRef : { id: randomUUID(), version: 1, contentHash: dedicated!.ref.contentHash };
+    const method = selected.kind === 'NEW_PROJECT_DRAFT' ? { name: selected.name, purpose: selected.purpose, graph_json: selected.graph } : (await db.query('SELECT name,purpose,graph_json FROM anvil.methodology_versions WHERE definition_id=$1 AND version=$2 AND content_hash=$3', [ref.id, ref.version, ref.contentHash])).rows[0];
+    if (!method) throw new AuthFailure('METHODOLOGY_SOURCE_NOT_READY', 422);
+    await requirePreparedForms(db, identity.actorId, method.graph_json);
+    return { selected, dedicated, ref, method };
+  }
   async createProject(token: string, csrf: string, raw: ProjectCreate) {
     const request=JSON.parse(canonicalJson(raw)) as ProjectCreate;
-    const creation = await this.artifacts.prepareCreation(token, csrf, request);
+    const creation = await this.artifacts.prepareCreation(token, csrf, request, async (db, identity, draft) => { await this.#creationMethod(db, identity, draft, await this.#draftInput(db, identity, draft.input_json as DraftInput, readDraftArtifactRefs(draft.input_json.artifactRefs ?? []))); });
     if (creation.state === 'COMMITTED') {const result=creation.result_json as any;if(result?.setupCopyRefs!==undefined)await this.#access.authenticated(token,csrf,(db,identity)=>readProjectSetupCopyRefs(db,identity,result.id,result.setupCopyRefs));return result;}
     const created = await this.#access.authenticated(token, csrf, async (db, identity) => {
       await this.artifacts.lockOwner(db, identity);
@@ -152,14 +164,7 @@ export class ProjectsRepository {
       const input = await this.#draftInput(db, identity, draft.input_json, creation.refs_json);
       const declaration=input.sourceMode==='EXISTING'?await readSourceDeclarationRecord(db,draft.id,integer(draft.version)):null;
       if(declaration&&canonicalJson(declaration.declaration)!==canonicalJson(input.sourceDeclaration))throw new AuthFailure('SOURCE_DECLARATION_INTEGRITY_FAILED',503);
-      if (![input.name, input.purpose, input.desiredOutcome].every(value => typeof value === 'string' && !!value.trim())) throw new AuthFailure('PROJECT_PURPOSE_REQUIRED', 422);
-      const selected = input.methodologySelection;
-      if (!selected) throw new AuthFailure('METHODOLOGY_CONFIRMATION_REQUIRED', 422);
-      const dedicated = selected.kind === 'NEW_PROJECT_DRAFT' ? await requireDraftConfirmation(db, draft) : null;
-      const ref = selected.kind === 'CONFIRMED_REFERENCE' ? selected.versionRef : { id: randomUUID(), version: 1, contentHash: dedicated!.ref.contentHash };
-      const method = selected.kind === 'NEW_PROJECT_DRAFT' ? { name: selected.name, purpose: selected.purpose, graph_json: selected.graph } : (await db.query('SELECT name,purpose,graph_json FROM anvil.methodology_versions WHERE definition_id=$1 AND version=$2 AND content_hash=$3', [ref.id, ref.version, ref.contentHash])).rows[0];
-      if (!method) throw new AuthFailure('METHODOLOGY_SOURCE_NOT_READY', 422);
-      await requirePreparedForms(db, identity.actorId, method.graph_json);
+      const { selected, dedicated, ref, method } = await this.#creationMethod(db, identity, draft, input);
       const projectId = creation.target_project_id, applicationId = randomUUID(), commandId = randomUUID(), receiptId = randomUUID(), operationId = randomUUID();
       const snapshot = { name: method.name, purpose: method.purpose, graph: method.graph_json, sourceRef: ref, ...(dedicated ? { draftConfirmationRef: { draftRef: dedicated.ref, confirmationId: dedicated.confirmation!.id } } : {}) };
       const snapshotHash = contentHash(canonicalJson(snapshot));

@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useId, useState, useMemo, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { writeCommonCommand, type MethodCommand } from '../methodology-editor/common-api.ts';
@@ -79,7 +80,7 @@ export function FormReviewPanel({ client, session, source, buffer, onChange, onV
   }
   if (source.definition.scope !== 'USER_COMMON' || buffer.ownerUserId && buffer.ownerUserId !== session.user.id) return null;
   return <section className="status-card definition-editor" aria-label="양식 내용 검토·확정"><h3>내용 검토와 사용자 확정</h3>
-    <p className="meta">버전 {source.ref.version} · {source.ref.contentHash}. 실제 내용을 직접 읽고 판단하세요. 시험 실행·파일 근거를 자동 확인하는 기능은 아닙니다.</p>
+    <p className="meta">버전 {source.ref.version} · {source.ref.contentHash}. 실제 내용을 직접 읽고 판단하세요. <Help>시험 실행·파일 근거를 자동 확인하는 기능은 아닙니다.</Help></p>
     <button disabled={!criteria || locked} onClick={start}>이 양식 내용 검토 시작</button>
     {work && !matches ? <p role="alert">다른 양식 버전의 검토 입력이 남아 있습니다. 현재 버전에 자동 적용하지 않습니다.</p> : null}
     {matches && work ? <fieldset disabled={locked}>
@@ -119,7 +120,7 @@ export function FormReviewPanel({ client, session, source, buffer, onChange, onV
           <p>확정 당시 판정: {Object.hasOwn(labels, reviewRef.outcome) ? labels[reviewRef.outcome] : '알 수 없는 판정'}</p>
         </li>)}</ul>
       </details>
-      <p className="meta">이 확정 이력은 현재 실행 권한이나 Agent 허가를 부여하지 않습니다.</p>
+      <Help showLabel>이 확정 이력은 현재 실행 권한이나 Agent 허가를 부여하지 않습니다.</Help>
     </> : <p>이 버전의 사용자 확정 이력 없음</p>}
     {pending ? <p role="status">검토·확정 저장과 재조회를 확인하고 있습니다.</p> : null}
     {work?.pending && !pending ? <><p role="alert">{work.receiptEvent?'검토·확정 저장 확인 · 원문 사건 조회 미확인':'검토·확정 결과 미확인 · 같은 명령만 다시 확인하세요.'}</p><button disabled={!matches || work.pending.clientId !== session.clientId || !!work.receiptEvent && !matchesReviewReceipt(work.receiptEvent,work.pending,source.ref,work.criteriaVersion,session.user.id,project)} onClick={() => { void execute(work.pending!); }}>{work.receiptEvent?'저장된 검토·확정 사건 다시 조회':'같은 검토·확정 명령 결과 확인'}</button></> : null}

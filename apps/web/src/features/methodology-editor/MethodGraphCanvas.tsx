@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect,useId,useRef,useState,type PointerEvent } from 'react';
 import type { MethodologyGraph } from '../../../../../contracts/methodologies.ts';
 
@@ -23,7 +24,7 @@ export function MethodGraphCanvas({ graph, selectedId, onSelect, onMove, label =
   function dragDelta(event:PointerEvent<SVGGElement>){const d=gesture.current;if(!d||d.pointerId!==event.pointerId)return null;if(d.source!==latest.current.graph||!latest.current.onMove){cancelDrag();return null;}const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(d.inverse),dx=Math.round(p.x-d.startX),dy=Math.round(p.y-d.startY);if(!Number.isFinite(dx)||!Number.isFinite(dy)){cancelDrag();return null;}return{d,dx,dy};}
   function previewDrag(event:PointerEvent<SVGGElement>){const v=dragDelta(event);if(v)setGhost(p=>p?.source===v.d.source&&p.nodeId===v.d.nodeId?{...p,dx:v.dx,dy:v.dy}:p);}
   function finishDrag(event:PointerEvent<SVGGElement>){const v=dragDelta(event);if(!v)return;const move=latest.current.onMove,changed=Math.hypot(event.clientX-v.d.clientX,event.clientY-v.d.clientY)>=3;cancelDrag();if(move&&changed&&(v.dx||v.dy))move(v.d.nodeId,v.dx,v.dy);}
-  if (graph.nodes.length > 200) return <p role="status">200단계를 넘는 그래프는 목록에서 편집하세요. 공간 미리보기만 제한하며 저장된 단계는 생략하거나 변경하지 않습니다.</p>;
+  if (graph.nodes.length > 200) return <p role="status">200단계를 넘는 그래프는 목록에서 편집하세요. <Help>공간 미리보기만 제한하며 저장된 단계는 생략하거나 변경하지 않습니다.</Help></p>;
   const points = graph.nodes.map(node => ({ ...node, x: previewCoordinate(node.position.x), y: previewCoordinate(node.position.y) }));
   const byId = new Map(points.map(node => [node.nodeId, node]));
   const activeGhost=ghost?.source===graph?ghost:null,renderPoints=points.map(node=>activeGhost?.nodeId===node.nodeId?{...node,x:node.x+activeGhost.dx,y:node.y+activeGhost.dy}:node),renderById=new Map(renderPoints.map(node=>[node.nodeId,node]));

@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useRef, useState } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import type { DocumentBuffer, DocumentSession } from './editor-api.ts';
@@ -39,7 +40,7 @@ export function WorkPlanApprovalEditor({client,session,buffer,disabled,update,on
   if(disabled||busy||lock.current||!s.approval||w?.uncertain||s.sent||w?.resultId||w?.pending&&!isKnownDocumentRejection(w.failure))return;
   if(confirm('전송 전이거나 명확히 거절된 요청입니다. 원 입력과 후보 이력을 보존해 새 명령으로 다시 준비할까요?'))update(v=>v.approval&&v.approval===s.approval?{...v,pending:null,approval:undefined,approvalHistory:[...v.approvalHistory??[],v.approval],failure:null}:v);
  }
- return <section aria-label="작업계획 일회 승인"><h3>작업계획 저장 일회 승인</h3><p>준비·요청·별도 결정·저장은 서로 다른 행동입니다. 승인은 계획 확정이나 Agent 실행이 아닙니다.</p>
+ return <section aria-label="작업계획 일회 승인"><div className="title-row"><h3>작업계획 저장 일회 승인</h3><Help><span>준비·요청·별도 결정·저장은 서로 다른 행동입니다.</span><span>승인은 계획 확정이나 Agent 실행이 아닙니다.</span></Help></div>
  {!w?<button type="button" disabled={disabled||busy||!!s.result||!!s.sent||s.uncertain} onClick={begin}>작업계획 저장 승인 준비</button>:<>
   <p>고정 후보 {w.candidate.commandId}</p><details><summary>저장할 정확 입력</summary><pre>{JSON.stringify(w.candidate,null,2)}</pre></details>
   <fieldset disabled={disabled||busy||!!w.pending||!!w.resultId}><legend>초안 저장 승인 요청</legend>

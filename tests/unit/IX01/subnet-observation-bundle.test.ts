@@ -1,10 +1,10 @@
 import test from 'node:test';
+import {subnetObservationSource} from '../../support/subnet-observation-source.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {Script,createContext} from 'node:vm';
-import {readFileSync} from 'node:fs';
 
 const head='5c7e889ffabe3e4d0e13800d8999e2cda1f0407c';
 const expected=[
@@ -102,7 +102,7 @@ test('subnet async bundle: 별도 exact closure·지문이며 메모리 평가�
 
 test('subnet native bundle: 세 번째 exact closure·import 효과0와 이전 두 출력 보존',async()=>{
  const m=await import('../../../scripts/qa-ix01-subnet-observation-bundle.ts');assert.equal(typeof m.buildSubnetObservationNativeBundle,'function');
- const calls:string[]=[],read=(path:string)=>{calls.push(path);return readFileSync(new URL('../../../'+path,import.meta.url));};
+ const calls:string[]=[],read=(path:string)=>{calls.push(path);return subnetObservationSource(path);};
  const a=await m.buildSubnetObservationNativeBundle(read),b=await m.buildSubnetObservationNativeBundle(read);
  assert.equal(a.sourceHead,null);assert.equal(a.baselineHead,'80f4c8506989e998c727b5a84dc8e6f7c86f0baf');assert.equal(a.sources.length,9);assert.deepEqual(a.bytes,b.bytes);
  assert.equal(a.sha256,hash(a.bytes));assert.equal(a.sha256,'da375f17e1ccfbc4a1bd85af108ee82c0a8398a061dced888427725223bb6d8d');assert.equal(a.byteLength,59073);

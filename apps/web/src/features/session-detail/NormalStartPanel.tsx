@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentSession} from '../design-trace/editor-api.ts';
@@ -64,7 +65,7 @@ export function NormalStartPanel({client,session,assignment,selected,selectionId
    },signal);
   },()=>current()&&!normalStartPreparationRejected(packet));
  }
- return <section aria-label="정상 START 접수"><h3>정상 START 접수 <span tabIndex={0} title="선택한 원자료의 고정 실행 ID로 접수 저장만 요청합니다. 실행 허가와 시작 완료는 별도입니다.">ⓘ</span></h3>
+ return <section aria-label="정상 START 접수"><h3>정상 START 접수 <Help>선택한 원자료의 고정 실행 ID로 접수 저장만 요청합니다. 실행 허가와 시작 완료는 별도입니다.</Help></h3>
   {selected&&!selectedBuffer?<button type="button" disabled={busy} onClick={()=>void prepare()}>정상 START 접수 준비</button>:null}
   {buffers.map(buffer=>{const packet=buffer.packet,status=normalStartStatus(packet)??buffer.phase,fresh=status==='PREPARED',preparationRejected=normalStartPreparationRejected(packet),chosen=!!selected&&same(packet.source.originRef,selected.ref)&&same(packet.source.reservationRef,selected.reservation.ref);return <article key={packet.id} aria-label="정상 START 접수 원명령">
    <p>고정 실행 {packet.source.executionId} · 세대 {packet.source.executionGeneration} · 원 명령 {packet.command.commandId}</p>

@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {sessionDetailHref} from '../../shell/routes.ts';
@@ -46,7 +47,7 @@ function ReportedResultIssueContent({client,session,projectId,selection,onClose,
  useEffect(()=>{if(!selection||!attempt)return;let live=true;const selected=structuredClone(selection),active=()=>live&&current();
   readAssignmentResult(client,projectId,selected.assignmentRef,selected.item,active).then(value=>{if(active()&&value)setLoaded({key,value,error:null});}).catch(cause=>{if(!active())return;const e=cause instanceof ApiError?cause:new ApiError('RESULT_RESPONSE_INVALID');setLoaded({key,value:null,error:/^[A-Z_]{1,80}$/.test(e.code)?e.code:'RESULT_RESPONSE_INVALID'});if(e.status===401)lost.current();});return()=>{live=false;};
  },[client,projectId,selection,attempt,key]);
- return <section className="status-card" aria-label="선택 보고의 문제 원문"><h3>보고된 문제·미확인 원문</h3><p>실제 원인·현재 실행 상태는 미확인입니다. 수행자 보고를 오류 원인 확정·검수 합격·정식 실패 횟수로 계산하지 않습니다.</p>
+ return <section className="status-card" aria-label="선택 보고의 문제 원문"><div className="title-row"><h3>보고된 문제·미확인 원문</h3><Help><span>실제 원인·현재 실행 상태는 미확인입니다.</span><span>수행자 보고를 오류 원인 확정·검수 합격·정식 실패 횟수로 계산하지 않습니다.</span><span>조회는 승인·보완 요청·Agent 교체·새 실행을 하지 않습니다.</span><span>실제 원인 분류와 조치 실행은 아직 연결 전입니다.</span></Help></div>
   {selection?<><p>선택 제출 {selection.item.ref.id} · v{selection.item.ref.version} · SHA256 {selection.item.ref.contentHash}</p><button type="button" disabled={attempt>0&&!shown} onClick={()=>{if(!current())return;invalidate();setAttempt(n=>n+1);}}>{attempt?'선택 보고 원문 다시 확인':'선택 보고 원문 확인'}</button><button type="button" onClick={()=>{if(!current())return;invalidate();setAttempt(0);onClose();}}>선택 보고 닫기</button><a href={sessionDetailHref(projectId,selection.returnDraftRef)} onClick={event=>{if(!current()){event.preventDefault();return;}invalidate();setAttempt(0);}}>원 임무 상세로 돌아가기</a>{attempt&&!shown?<p role="status">정확 보고 원문 조회 중 · 이전 원문 숨김</p>:null}{shown?.error?<p role="alert">{shown.error} · 보고 원문 미확인. 다른 보고로 대체하지 않습니다.</p>:null}{shown?.value?<>
    <ResultContent value={shown.value}/>
    <ResultArtifactTexts key={'artifacts:'+key} client={client} result={shown.value} onAccessUnavailable={hideUnavailable} onAuthenticationLost={authenticationLost}/>
@@ -55,7 +56,6 @@ function ReportedResultIssueContent({client,session,projectId,selection,onClose,
    <StoredObservationJournal key={'observations:'+key} client={client} result={shown.value} isCurrent={current} onUnavailable={onHistoryUnavailable}/>
    <StoredStopRequests key={'stop-requests:'+key} client={client} result={shown.value} session={session} isCurrent={current} onUnavailable={onHistoryUnavailable}/>
    <ReportedIssueAssignment key={JSON.stringify([shown.value.ref,selection.returnDraftRef])} client={client} result={shown.value} draftRef={selection.returnDraftRef} isCurrent={current} onUnavailable={hideUnavailable} onAuthenticationLost={authenticationLost}/>
-  </>:null}</>:<p>단계책임자·실행 상세에서 제출 원문을 확인한 뒤 이 화면으로 가져오세요. 보고가 없다고 정상·완료로 판단하지 않습니다.</p>}
-  <p>조회는 승인·보완 요청·Agent 교체·새 실행을 하지 않습니다. 실제 원인 분류와 조치 실행은 아직 연결 전입니다.</p>
+  </>:null}</>:<p>단계책임자·실행 상세에서 제출 원문을 확인한 뒤 이 화면으로 가져오세요. <Help>보고가 없다고 정상·완료로 판단하지 않습니다.</Help></p>}
  </section>;
 }

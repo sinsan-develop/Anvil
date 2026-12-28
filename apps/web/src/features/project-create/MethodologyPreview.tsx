@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useState } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { getMethod, type MethodSummary, type MethodVersion } from '../methodology-editor/api.ts';
@@ -26,12 +27,11 @@ export async function readMethodologyPreview(client: ApiClient, selected: Method
 
 export function MethodologyPreviewDefinition({ source, nodeId, onSelect }: { source: MethodVersion; nodeId: string; onSelect: (id: string) => void }) {
  const node = source.graph.nodes.find(item => item.nodeId === nodeId);
- return <section aria-label="생성 전 방법론 원본 미리보기"><h4>{source.name}</h4><p>{source.purpose}</p>
+ return <section aria-label="생성 전 방법론 원본 미리보기"><div className="title-row"><h4>{source.name}</h4><Help><span>목록에서 선택한 원본의 읽기 미리보기입니다.</span><span>생성 초안에 연결·복사·저장하지 않습니다.</span><span>확정·적용·도구/환경 준비와 실제 실행은 별도입니다.</span></Help></div><p>{source.purpose}</p>
   <p className="meta" style={{ overflowWrap: 'anywhere' }}>{source.ref.id} · v{source.ref.version} · {source.ref.contentHash}</p>
-  <p className="meta">목록에서 선택한 원본의 읽기 미리보기입니다. 생성 초안에 연결·복사·저장하지 않습니다. 확정·적용·도구/환경 준비와 실제 실행은 별도입니다.</p>
   <MethodGraphCanvas graph={source.graph} selectedId={nodeId} onSelect={onSelect} label="생성 전 방법론 흐름도" />
   <div role="group" aria-label="미리보기 단계 선택">{source.graph.nodes.map(item => <button type="button" key={item.nodeId} aria-label={'미리보기 단계 ' + item.nodeId} aria-pressed={item.nodeId === nodeId} onClick={() => onSelect(item.nodeId)}>{item.name}</button>)}</div>
-  {node ? <><StoredNodeDefinition node={node} /><StoredNodeRoutes graph={source.graph} nodeId={node.nodeId} /></> : <p role="status">선택 단계 미확인 · 다른 단계를 대신 표시하지 않습니다.</p>}
+  {node ? <><StoredNodeDefinition node={node} /><StoredNodeRoutes graph={source.graph} nodeId={node.nodeId} /></> : <p role="status">선택 단계 미확인 <Help>다른 단계를 대신 표시하지 않습니다.</Help></p>}
   <details><summary>원본의 구조 검사 · 실제 실행 검증 아님</summary><StoredMethodValidation graph={source.graph} validation={source.validation} onSelect={onSelect} /></details>
  </section>;
 }

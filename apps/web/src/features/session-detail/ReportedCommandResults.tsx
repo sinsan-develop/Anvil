@@ -1,10 +1,11 @@
+import { Help } from '../../shell/Help.ts';
 import {useId,useState} from 'react';
 import {inspectReportedCommands} from './reported-command-output.ts';
 import type {PlanRef} from '../design-trace/work-plan-api.ts';
 export function ReportedCommandResults({commands,executionRef}:{commands:unknown;executionRef:PlanRef}){
  const id=useId(),[finished,setFinished]=useState('ALL'),[query,setQuery]=useState('');
  const inspected=inspectReportedCommands(commands),term=query.trim().toLowerCase(),rows=inspected.rows.filter(({value})=>(finished==='ALL'||(value.finishedAt===null?'UNREPORTED':'REPORTED')===finished)&&(!term||[value.profileRef.id,...value.argv].some(s=>s.toLowerCase().includes(term))));
- return <section aria-label="제출 명령 보고 탐색"><h4>제출 명령 보고 탐색</h4><p className="meta">시각·exit·인자·출처는 제출자 선언입니다. 실제 수행·성공·원인·현재 권한을 판정하거나 명령을 실행하지 않습니다.</p>
+ return <section aria-label="제출 명령 보고 탐색"><div className="title-row"><h4>제출 명령 보고 탐색</h4><Help><span>시각·exit·인자·출처는 제출자 선언입니다.</span><span>실제 수행·성공·원인·현재 권한을 판정하거나 명령을 실행하지 않습니다.</span></Help></div>
  {inspected.listInvalid?<p role="alert">명령 보고 목록 형식·범위 미확인 · 전체 제출 원문을 확인하세요.</p>:<>
  {inspected.invalidIndices.length?<p>명령 형식 미확인 {inspected.invalidIndices.length}건 · 원문 위치 {inspected.invalidIndices.map(i=>i+1).join(', ')} · 정상 보고로 보정하지 않음</p>:null}
  <label htmlFor={id+'-finished'}>종결 시각 보고</label><select id={id+'-finished'} value={finished} onChange={e=>setFinished(e.target.value)}><option value="ALL">전체</option><option value="REPORTED">종결 시각 보고됨</option><option value="UNREPORTED">종결 시각 미보고</option></select><label htmlFor={id+'-query'}>명령 프로필·인자 찾기</label><input type="search" id={id+'-query'} value={query} onChange={e=>setQuery(e.target.value)}/>

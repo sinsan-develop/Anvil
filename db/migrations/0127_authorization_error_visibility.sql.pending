@@ -1,0 +1,65 @@
+-- 검사 함수가 권한 누락(42501)·없는 함수·표·열 오류까지 '아니오'로 바꾸어 승인 거절처럼 보이는 문제를 고친다.
+-- 검사 함수 30개와 그 결과를 다시 거절 문구로 바꾸는 저장 검사 13개의 오류 처리에 두 줄만 넣는다. 검사 조건은 바꾸지 않는다.
+-- 제품의 의도한 거절도 42501을 쓰지만 문구가 언제나 대문자 이름이다. 그 경우와 잘못된 입력은 지금처럼 거절한다.
+-- 함수의 실행 주체·소유자·실행 권한과 표 권한은 바꾸지 않는다. 원문 해시가 다르면 아무것도 바꾸지 않고 멈춘다.
+DO $fix$
+DECLARE item record;body text;definition text;action text;changed text;fixed integer=0;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'AUTHORIZATION_VISIBILITY_MIGRATOR_REQUIRED';END IF;
+ FOR item IN SELECT * FROM (VALUES
+  ('anvil.check_execution_grant_revocation(uuid,uuid,jsonb)','006420d9afc65006d30b31ff0719d2e1'),
+  ('anvil.check_initial_execution_graph_pre0083(uuid,uuid)','a6ccfe45f23096047a0b8282654e544d'),
+  ('anvil.check_recovery_grant(uuid,uuid,jsonb)','3fb04165371df8caf1c71911f7a8146c'),
+  ('anvil.check_stop_command_pre0098(uuid,uuid,jsonb,boolean)','bf19b140623d5ad62f280590351e95f1'),
+  ('anvil.connection_candidate_approval_target_before_membership(uuid,jsonb)','337816e03074b942d6db282ffc3cb716'),
+  ('anvil.context_preparation_manifest_valid(uuid,jsonb)','26bd47a95dae64bf4a04c7ae450abc1c'),
+  ('anvil.execution_queue_authorized_pre0083(uuid,uuid)','fc566c39aef061e3cb1bc79a68a2ab2f'),
+  ('anvil.fn05_context_approval_execution_valid(uuid,uuid,uuid,boolean)','040d4b9ed8e0f0bff6f0a75e557d358b'),
+  ('anvil.fn06_capability_complete(uuid)','67c848f126a386d793b53980bdb9b1fc'),
+  ('anvil.fn06_definition_report_complete(uuid)','f75af23dbf4b37acfa172c06051536a7'),
+  ('anvil.fn08_start_material_complete(uuid,uuid)','b3d8a9f79eae6f0d7cba510b815a64be'),
+  ('anvil.fn09_prepare_approval_execution_valid(uuid,uuid,uuid,boolean)','af985b3454e3eba46a49b56e47f14741'),
+  ('anvil.fn09_responsible_approval_execution_valid(uuid,uuid,uuid,boolean)','635673b6b4879a919fad07c7b138a3f2'),
+  ('anvil.fn09_understanding_approval_valid(uuid,uuid,uuid,boolean)','7a95a15277de2284488fa21a94c8c713'),
+  ('anvil.fn09_understanding_candidate_valid(uuid,uuid)','edd87d3581a2d8586c0594c48abce19b'),
+  ('anvil.fn10_limit_policy_approval_execution_valid(uuid,uuid,uuid,boolean)','bccb51dd0b76e9dddaaf5f9e9d722e2a'),
+  ('anvil.fn10_stage_start_approval_execution_valid(uuid,uuid,uuid,boolean)','3f217afb81e0eecb909f536a288ba308'),
+  ('anvil.guard_execution_acknowledgement()','12272a48da9d9e4de86fcbca60dc3729'),
+  ('anvil.guard_execution_challenge()','341dffeedb5d3030d3db0e6efccc4079'),
+  ('anvil.guard_execution_observation()','b0cd36a3c6ba7a9a6e3b9b72545affbe'),
+  ('anvil.guard_execution_observation_result()','54231417aaf7800af26cdb97ef1dddc8'),
+  ('anvil.guard_execution_start_permit()','61fa2020d1f4fb3622179edb3999250f'),
+  ('anvil.guard_initial_execution_row()','5713c74ba243f5c7593f2b108a8ea759'),
+  ('anvil.guard_instruction_permit()','66b7eca5ed8078d17362a3e68ea15743'),
+  ('anvil.guard_normal_execution_observation()','9358595b45ca219b91f1178834940c8e'),
+  ('anvil.guard_normal_instruction_permit()','2e5be01e3819bc6547b6d85ed1d0cb85'),
+  ('anvil.guard_provider_session_claim()','807151f0853292983c290c82fce3847d'),
+  ('anvil.guard_synthetic_credential_reservation()','c38c30f640f859d4485390ece07f1aa0'),
+  ('anvil.guard_synthetic_execution_receipt()','a5d4a99f98288e87cffe4f0e51ea42fe'),
+  ('anvil.guard_understanding_review()','17e44ab95f28c97f1e11a1dd56e4c8ca'),
+  ('anvil.material_registration_complete_send_0062(uuid,uuid)','eb652da82e06f4930d95d9d08da2a665'),
+  ('anvil.normal_initial_graph(uuid,uuid)','d4de9a25c519a3d94a899f2bed9194be'),
+  ('anvil.normal_instruction_authorized(uuid,uuid)','bf2f77d8d8a56841dc98500361efe731'),
+  ('anvil.normal_instruction_graph(uuid,uuid)','374c18d488e1fa2722b7aaa69c863e9a'),
+  ('anvil.normal_instruction_permit_receipt_valid(anvil.execution_receipts)','4edbda997b823a35c399adcf85d1823f'),
+  ('anvil.normal_queue_authorized(uuid,uuid)','e3beb036f21bf0a6aa3a6dc8f0b41d03'),
+  ('anvil.normal_start_material_complete(uuid,uuid)','c1562046ac77102e4bafd7715e9dd5a7'),
+  ('anvil.normal_stop_graph(uuid,uuid,jsonb,boolean)','f88b69ed6ca9ad6e4a261a8982916b02'),
+  ('anvil.one_time_consumption_command_before_membership(uuid,uuid,uuid)','806332644d19c2ad23b50de4913c177b'),
+  ('anvil.one_time_consumption_command_before_source(uuid,uuid,uuid)','efd94a39eaa527d10c0b55ee62eee7da'),
+  ('anvil.result_rework_plan_current(uuid,jsonb,text,text)','25f05d4af42f230d8e38cebfa6e9c057'),
+  ('anvil.synthetic_grant_deadline(uuid,uuid,bigint,text)','b4860581bcd892884039b95ed67d1d86'),
+  ('anvil.synthetic_material_binding_complete(uuid,uuid)','0217898e4c0c118d37c47def295f6eef')
+ ) AS expected(signature,source_md5) LOOP
+  SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid=item.signature::pg_catalog.regprocedure AND NOT p.prosecdef;
+  action=pg_catalog.substring(body,'EXCEPTION\s+WHEN OTHERS THEN (RETURN false|RETURN NULL|RAISE EXCEPTION ''[A-Z0-9_]+'' USING ERRCODE=''42501'');\s*END;\s*$');
+  IF pg_catalog.md5(body)<>item.source_md5 OR pg_catalog.strpos(definition,'AS $function$'||body)=0 OR action IS NULL OR pg_catalog.regexp_count(body,'WHEN\s+OTHERS',1,'i')<>1
+   THEN RAISE EXCEPTION 'AUTHORIZATION_VISIBILITY_SOURCE_CHANGED: %',item.signature;END IF;
+  changed=pg_catalog.replace(body,'WHEN OTHERS THEN ','WHEN insufficient_privilege THEN IF SQLERRM ~ ''^[A-Z][A-Z0-9_]+$'' THEN '||action||';END IF;RAISE;
+ WHEN undefined_function OR undefined_table OR undefined_column THEN RAISE;
+ WHEN OTHERS THEN ');
+  EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);
+  fixed=fixed+1;
+ END LOOP;
+ IF fixed<>43 THEN RAISE EXCEPTION 'AUTHORIZATION_VISIBILITY_COUNT_CHANGED';END IF;
+END;$fix$;

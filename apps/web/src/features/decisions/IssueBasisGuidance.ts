@@ -1,3 +1,4 @@
+import {Help} from '../../shell/Help.ts';
 import {createElement as h} from 'react';
 import type {StoredIssueBasis} from './issue-basis-api.ts';
 
@@ -18,8 +19,8 @@ export function IssueBasisGuidance({value}:{value:StoredIssueBasis}){
  return h('section',{'aria-label':'문제 근거의 미확인·다음 확인'},
   h('h6',null,'확인하지 못한 사항'),
   h('ul',null,...c.unknowns.map(code=>h('li',{key:code},unknownLabels[code]??'미확인 항목',` · ${code}`))),
-  h('h6',null,'다음 확인 선택'),
+  h('div',{className:'title-row'},h('h6',null,'다음 확인 선택'),h(Help,null,'위 선택은 확인 방향입니다. 재시도·Agent 교체·중지·권한 회수는 자동으로 수행하지 않습니다.')),
   h('ul',null,...c.nextChoices.map(code=>h('li',{key:code},choiceLabels[code]??'정의되지 않은 확인 선택',` · ${code}`))),
-  h('p',null,'위 선택은 확인 방향입니다. 재시도·Agent 교체·중지·권한 회수는 자동으로 수행하지 않습니다.'),
+  null,
  );
 }

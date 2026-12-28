@@ -34,6 +34,13 @@ export async function readCurrentActivation(client:ApiClient,pid:string,active:(
 export async function readFixedActivation(client:ApiClient,pid:string,selected:PlanRef,active:()=>boolean):Promise<FixedActivation|null>{
  if(!activationUuid(pid)||!activationRef(selected))fail('CLIENT_PATH_INVALID');const transport=client.transport,wanted=structuredClone(selected),current=()=>active()&&transport===client.transport;if(!current())return null;try{const v=await client.get<FixedActivation>(`/api/v1/projects/${pid}/baseline-activations/${wanted.id}/versions/${wanted.version}`);if(!current())return null;if(!exact(v,['projectId','ref','snapshot','currentActivationRef','isCurrent','observedAt','executionAuthorized','dispatchPerformed'])||v.projectId!==pid||!activationSame(v.ref,wanted)||!activationRef(v.currentActivationRef)||typeof v.isCurrent!=='boolean'||v.isCurrent!==activationSame(v.ref,v.currentActivationRef)||v.currentActivationRef.version<v.ref.version||(v.currentActivationRef.version===v.ref.version&&!activationSame(v.ref,v.currentActivationRef))||!instant(v.observedAt)||v.executionAuthorized!==false||v.dispatchPerformed!==false)fail();await validRecord(v);if(!current())return null;if(v.snapshot.projectId!==pid)fail();return structuredClone(v);}catch(e){if(!current())return null;throw e;}
 }
+const refusals:Record<string,string>={
+ DESIGN_ACTIVATION_REVIEW_REQUIRED:'사람이 정한 영향 검토가 없습니다. 바뀐 설계가 각 업무에 주는 영향을 직접 정한 뒤 다시 적용하세요.',
+ DESIGN_ACTIVATION_IMPACT_UNKNOWN:'영향을 모르는 업무가 남아 있습니다. 영향 검토에서 업무마다 영향이 있는지 없는지 정하세요.',
+ DESIGN_ACTIVATION_MISSION_OPEN:'영향받는 업무를 Agent가 실행하고 있습니다. 실행이 끝나거나 중지된 뒤 다시 적용하세요.',
+};
+/** 적용이 거절된 이유와 다음에 할 일. 정해 두지 않은 코드는 그대로 보인다. */
+export const activationRefusal=(code:string)=>refusals[code]??code;
 export function activationOwned(b:ActivationBuffer,s:DocumentSession,client=b.api){if(b.ownerUserId!==s.user.id||b.ownerClientId!==s.clientId||b.csrfToken!==s.csrfToken||b.api!==client||b.transport!==client.transport||!activationUuid(b.projectId)||!activationUuid(b.bindingId)||!/^[A-Za-z0-9_-]{43}$/.test(s.csrfToken)||!Number.isSafeInteger(b.controlGeneration)||b.controlGeneration<1)fail('DESIGN_ACTIVATION_BINDING_INVALID');}
 export function readActivationInput(value:any):ActivationInput{if(!exact(value,['changeRef','impactRef','approvedDesignRef','confirmedPlanRef','reason'])||![value.changeRef,value.impactRef,value.approvedDesignRef,value.confirmedPlanRef].every(activationRef)||typeof value.reason!=='string'||!value.reason.trim()||!value.reason.isWellFormed()||value.reason.length>20000||value.reason.includes('\u0000'))fail('DESIGN_ACTIVATION_INPUT_INVALID');return structuredClone(value);}
 /** 메모리 작성 버퍼이며 유효한 확정/승인/실제 안전의 증명이 아니다. */

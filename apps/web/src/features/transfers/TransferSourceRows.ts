@@ -1,8 +1,9 @@
+import {Help} from '../../shell/Help.ts';
 import {createElement as h} from 'react';
 import type {ContextPreparationView} from '../workspace/context-api.ts';
 type Items=ContextPreparationView['manifest']['items'];
 export function TransferSourceRows({items,pending,onRead}:{items:Items;pending:boolean;onRead:(id:string)=>void}){
- return h('div',null,h('p',{className:'meta'},'보관 맥락의 수집 항목입니다. 현재 효력·이해 대조·재개 확인이 아닙니다.'),
+ return h('div',null,h(Help,{showLabel:true,children:'보관 맥락의 수집 항목입니다. 현재 효력·이해 대조·재개 확인이 아닙니다.'}),
   h('table',null,h('caption',null,'인계 원문 선택과 고정 참조'),
    h('thead',null,h('tr',null,...['항목·수집 상태','고정 원문','선택 이유·누락','원문 조회'].map(label=>h('th',{key:label,scope:'col'},label)))),
    h('tbody',null,...items.map(item=>{const ref=item.sourceRef,disabled=pending||item.includedState!=='INCLUDED';return h('tr',{key:item.itemId},

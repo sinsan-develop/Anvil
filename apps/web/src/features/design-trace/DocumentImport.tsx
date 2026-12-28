@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {ImportUploadApprovalEditor} from './ImportUploadApprovalEditor.tsx';
 import {matchesImportApprovalInput,importApprovalInputKey} from './import-upload-approval.ts';
 import{QuarantinedOriginalNotice}from'./QuarantinedOriginalNotice.tsx';
@@ -76,10 +77,10 @@ function UploadedDocumentImport({ client, session, buffer, onChange, onAuthentic
         <p role="status">가져오기 후보 {state.candidate.status} · {state.candidate.id}</p><p className="meta">원본 SHA256 {state.candidate.originalRef.contentHash} · {state.candidate.parserVersion ?? '지원 파서 없음'}</p>
         {state.candidate.issues.map((issue, i) => <p key={i}>{issue.code} · {issue.message}</p>)}
         <a href={`/api/v1/projects/${buffer.projectId}/files/${state.candidate.originalRef.artifactId}`} download>보관한 원본 다운로드</a>
-        {preview !== null ? <><pre className="document-original" aria-label="가져오기 후보 원문">{preview}</pre><label><input type="checkbox" disabled={busy} checked={acknowledged} onChange={e => setAcknowledged(e.target.checked)} />원문을 확인했고 현재 편집 본문을 이 후보로 바꾸겠습니다</label><button disabled={busy || !acknowledged} onClick={() => { void adopt(); }}>이 후보로 초안 준비</button></> : <p>본문 반영 불가입니다. 원본 보존을 문서 추출 성공으로 취급하지 않습니다.</p>}
+        {preview !== null ? <><pre className="document-original" aria-label="가져오기 후보 원문">{preview}</pre><label><input type="checkbox" disabled={busy} checked={acknowledged} onChange={e => setAcknowledged(e.target.checked)} />원문을 확인했고 현재 편집 본문을 이 후보로 바꾸겠습니다</label><button disabled={busy || !acknowledged} onClick={() => { void adopt(); }}>이 후보로 초안 준비</button></> : <p>본문 반영 불가입니다. <Help>원본 보존을 문서 추출 성공으로 취급하지 않습니다.</Help></p>}
         {state.candidate.status==='UNSUPPORTED'&&state.candidate.originalRef.mediaType==='image/png'?<ImportedPngAttachment key={state.upload.commandId+':'+state.candidate.id} client={client} session={session} buffer={buffer} disabled={disabled||busy} onChange={onChange} onAuthenticationLost={onAuthenticationLost}/>:null}
       </>}
-      {rejectedDocumentImport(state) ? <p>서버가 현재 명령을 거절했습니다. 가져오기만 닫아 기존 편집 입력으로 돌아갈 수 있습니다. 이미 보관된 원본은 삭제하지 않으며 다음 작업은 현재 권한/제어를 다시 확인해야 합니다.</p> : null}
+      {rejectedDocumentImport(state) ? <p>서버가 현재 명령을 거절했습니다. 가져오기만 닫아 기존 편집 입력으로 돌아갈 수 있습니다. <Help>이미 보관된 원본은 삭제하지 않으며 다음 작업은 현재 권한/제어를 다시 확인해야 합니다.</Help></p> : null}
       {closeNotice?<p className="meta">{closeNotice}</p>:null}{!state.attempted || state.candidate || rejectedDocumentImport(state) ? <button disabled={closeBlocked} onClick={close}>후보 선택 닫기</button> : null}
     </>}
     {state?<ImportUploadApprovalEditor client={client} session={session} buffer={buffer} disabled={disabled||busy} onChange={approvalChange} onAuthenticationLost={onAuthenticationLost} onBusy={value=>{running.current=value;setApprovalBusy(value);}}/>:null}
@@ -147,15 +148,14 @@ function CreatedOriginalDocumentImport({client,session,buffer,onChange,onAuthent
   catch(cause){if(current(generation))invalidate(cause);}finally{flight.current=false;setBusy(false);}
  }
  let preview:string|null=null;if(shown?.candidate?.status==='READY'){try{preview=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(shown.bytes);}catch{/* 손실 변환하지 않는다. */}}
- return <section aria-label="생성 자료 문서 가져오기" className="status-card"><h3>프로젝트 생성 자료 가져오기</h3><p className="meta">원 파일명은 저장되지 않았습니다. 현재 보호 원문을 확인한 뒤 후보를 만들며, 본문 채택과 문서 저장은 각각 별도입니다.</p>
+ return <section aria-label="생성 자료 문서 가져오기" className="status-card"><div className="title-row"><h3>프로젝트 생성 자료 가져오기</h3><Help><span>원 파일명은 저장되지 않았습니다.</span><span>현재 보호 원문을 확인한 뒤 후보를 만들며, 본문 채택과 문서 저장은 각각 별도입니다.</span><span>브라우저 전체 새로고침은 미확인 명령을 복원하지 않습니다.</span><span>보관한 후보·제안에서 저장된 후보를 먼저 확인하세요.</span></Help></div>
   {!bound?<p>이전 편집·가져오기 입력을 보존했습니다. 원래 대상과 현재 양식·제어 상태를 확인한 뒤 이어가세요.</p>:!shown?<p>현재 보호 조회 전에는 보존한 원문 참조·본문·명령 결과를 표시하지 않습니다.</p>:null}
   <button type="button" disabled={disabled||busy||!bound||!!buffer.importCandidateRef||!!buffer.importPreparationId} onClick={()=>void read()}>기존 원문 다시 확인</button>
   {busy?<p role="status">현재 원문과 권한 확인 중</p>:null}
   {shown?<><p>프로젝트 생성 자료 · {shown.bytes.length} bytes · {String(shown.record.payload.fileRef&&(shown.record.payload.fileRef as {mediaType:string}).mediaType)}</p><p>원문 SHA256 {(shown.record.payload.fileRef as {contentHash:string}).contentHash}</p>
-   {!shown.candidate?<><button type="button" disabled={disabled||busy} onClick={()=>void create()}>{shown.attempted?'같은 가져오기 명령 결과 확인':'기존 원문으로 후보 만들기'}</button>{shown.attempted?<p>결과 확인 전에는 원 명령을 유지하며 새 후보 명령을 만들지 않습니다.</p>:null}</>:<><p role="status">가져오기 후보 {shown.candidate.status} · {shown.candidate.id}</p>{shown.candidate.issues.map((issue,i)=><p key={i}>{issue.code} · {issue.message}</p>)}{preview!==null?<><pre className="document-original" aria-label="생성 자료 후보 원문">{preview}</pre><label><input type="checkbox" disabled={disabled||busy} checked={ack} onChange={e=>setAck(e.target.checked)}/>원문을 확인했고 현재 편집 본문을 이 후보로 바꾸겠습니다</label><button type="button" disabled={disabled||busy||!ack} onClick={()=>void adopt()}>이 후보로 초안 준비</button></>:<p>본문 반영 불가입니다. 원문 보존을 문서 추출 성공으로 취급하지 않습니다.</p>}</>}
+   {!shown.candidate?<><button type="button" disabled={disabled||busy} onClick={()=>void create()}>{shown.attempted?'같은 가져오기 명령 결과 확인':'기존 원문으로 후보 만들기'}</button>{shown.attempted?<p>결과 확인 전에는 원 명령을 유지하며 새 후보 명령을 만들지 않습니다.</p>:null}</>:<><p role="status">가져오기 후보 {shown.candidate.status} · {shown.candidate.id}</p>{shown.candidate.issues.map((issue,i)=><p key={i}>{issue.code} · {issue.message}</p>)}{preview!==null?<><pre className="document-original" aria-label="생성 자료 후보 원문">{preview}</pre><label><input type="checkbox" disabled={disabled||busy} checked={ack} onChange={e=>setAck(e.target.checked)}/>원문을 확인했고 현재 편집 본문을 이 후보로 바꾸겠습니다</label><button type="button" disabled={disabled||busy||!ack} onClick={()=>void adopt()}>이 후보로 초안 준비</button></>:<p>본문 반영 불가입니다. <Help>원문 보존을 문서 추출 성공으로 취급하지 않습니다.</Help></p>}</>}
    {!shown.attempted||shown.candidate||rejectedDocumentImport(shown)?<button type="button" disabled={disabled||busy} onClick={()=>{const generation=++scope.generation;onChange(b=>current(generation)&&sameBuffer(b)&&b?.importState?.recordCommandId===shown.recordCommandId?issue({...b,importState:null}):b);setObservation(null);setAck(false);}}>후보 선택 닫기</button>:null}
   </>:null}
   {error?<p role="alert">{error.code} · 기존 입력과 원 명령은 보존했습니다.</p>:null}
-  <p className="meta">브라우저 전체 새로고침은 미확인 명령을 복원하지 않습니다. 보관한 후보·제안에서 저장된 후보를 먼저 확인하세요.</p>
  </section>;
 }

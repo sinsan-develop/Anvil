@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient} from '../../api/client.ts';
 import type {DocumentSession} from '../design-trace/editor-api.ts';
@@ -10,7 +11,7 @@ export function AssignmentBudgetSelection({client,buffer,session,locked,update,r
  const[ref,setRef]=useState({id:'',version:'',contentHash:''}),[policy,setPolicy]=useState<LimitPolicyRecord|null>(null);
  const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
  async function load(){setPolicy(null);const value=await readLimitPolicy(client,buffer.projectId,{id:ref.id,version:Number(ref.version),contentHash:ref.contentHash});if(alive.current)setPolicy(value);}
- return <section aria-label="임무 예산 정책 선택"><h5>임무 예산 정책 선택</h5><p>도구·환경 화면에서 작성한 프로젝트 정책의 정확 참조를 조회하세요. 보관 APPLIED도 현재 유효·사용량·실제 강제 확인이 아닙니다. 선택은 미저장 초안에만 반영합니다.</p>
+ return <section aria-label="임무 예산 정책 선택"><div className="title-row"><h5>임무 예산 정책 선택</h5><Help><span>도구·환경 화면에서 작성한 프로젝트 정책의 정확 참조를 조회하세요.</span><span>보관 APPLIED도 현재 유효·사용량·실제 강제 확인이 아닙니다.</span><span>선택은 미저장 초안에만 반영합니다.</span></Help></div>
   <label>선택 예산 정책 ID<input aria-label="선택 예산 정책 ID" disabled={locked} value={ref.id} onChange={e=>{setPolicy(null);setRef({...ref,id:e.target.value});}}/></label>
   <label>선택 예산 정책 버전<input aria-label="선택 예산 정책 버전" type="number" min="1" step="1" disabled={locked} value={ref.version} onChange={e=>{setPolicy(null);setRef({...ref,version:e.target.value});}}/></label>
   <label>선택 예산 정책 hash<input aria-label="선택 예산 정책 hash" disabled={locked} value={ref.contentHash} onChange={e=>{setPolicy(null);setRef({...ref,contentHash:e.target.value});}}/></label>

@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {blankPlanTask} from '../../../apps/web/src/features/design-trace/work-plan-api.ts';
 import assert from 'node:assert/strict';
 import type {PoolClient} from 'pg';
@@ -104,14 +105,14 @@ after(()=>{for(const c of ownedChannels){c.port1.close();c.port2.close();}for(co
 async function mountSourceUI(extra?: (url:string,init?:RequestInit)=>Response|Promise<Response>|undefined,withSession=true){
  const calls:{url:string;method:string}[]=[],session={user:{id:actor.actorId},clientId:actor.clientId,csrfToken:'C'.repeat(43)};
  const transport=async(input:string|URL|Request,init?:RequestInit)=>{const url=String(input);calls.push({url,method:init?.method??'GET'});const fixed=await extra?.(url,init);if(fixed)return fixed;if(url===`/api/v1/projects/${pid}/documents/${doc.id}/source-links?version=1&contentHash=${doc.contentHash}`)return Response.json({projectId:pid,documentRef:doc,items:[],hasMore:false,observedAt:'2026-11-03T00:00:00.000Z'});throw Error('UNALLOWED_SOURCE_UI_ENDPOINT');};
- const client=new ui.ApiClient(transport),container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container),state:{buffer:any}={buffer:null};let lost=0;
- function Harness(){const[buffer,setBuffer]=ui.React.useState(state.buffer);state.buffer=buffer;return ui.React.createElement(ui.DocumentSourceLinks,{client,projectId:pid,documentRef:doc,session:withSession?session:undefined,commandBuffer:buffer,onCommandChange:(change:Function)=>setBuffer((previous:any)=>change(previous)),onAuthenticationLost:()=>lost++});}
+ const client=new ui.ApiClient(transport),container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container),state:{buffer:any;set?:Function}={buffer:null};let lost=0;
+ function Harness(){const[buffer,setBuffer]=ui.React.useState(state.buffer);state.buffer=buffer;state.set=setBuffer;return ui.React.createElement(ui.DocumentSourceLinks,{client,projectId:pid,documentRef:doc,session:withSession?session:undefined,commandBuffer:buffer,onCommandChange:(change:Function)=>setBuffer((previous:any)=>change(previous)),onAuthenticationLost:()=>lost++});}
  const render=()=>ui.React.act(async()=>{root.render(ui.React.createElement(Harness));});await render();
  const nodes=():MemoryNode[]=>{const visit=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(visit)];return visit(container);};
  const flush=()=>ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});await flush();
  const click=async(text:string)=>{const node=nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===text);assert(node,`버튼 ${text}`);assert.equal(node.disabled,false);await ui.React.act(async()=>node.dispatchEvent({type:'click',button:0}));await flush();};
- const change=async(label:string,value:string)=>{const node=nodes().find(n=>n.getAttribute('aria-label')===label);assert(node,label);await ui.React.act(async()=>{node.value=value;node.dispatchEvent({type:'change'});});await flush();};
- const until=async(predicate:()=>boolean,label:string)=>{for(let n=0;n<40&&!predicate();n++)await flush();assert(predicate(),label);};
+ const change=async(label:string,value:string)=>{const node=nodes().find(n=>n.getAttribute('aria-label')===label);assert(node,label);await ui.React.act(async()=>{if(node.tagName==='INPUT'){(node as any)[Object.keys(node).find(k=>k.startsWith('__reactProps$'))!].onChange({target:{value}});return;}node.value=value;node.dispatchEvent({type:'change'});});await flush();};
+ const until=async(predicate:()=>boolean,label:string)=>{for(const within=waitLimit();!predicate()&&within();)await flush();assert(predicate(),label);};
  return{container,state,calls,client,session,nodes,click,change,flush,until,lost:()=>lost,close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }
 test('메모리 React 실제 소스 화면: 명시 새연결 준비는 원문 관측/POST를 자동 시작하지 않는다',async()=>{
@@ -119,6 +120,18 @@ test('메모리 React 실제 소스 화면: 명시 새연결 준비는 원문 �
 });
 
 
+test('소스 명령을 보낸 뒤 서버의 답을 화면 상태에 남긴다',async()=>{
+ const f=await mountSourceUI((url,init)=>url===`/api/v1/projects/${pid}`?Response.json({id:pid,participation:'OWNER',controlState:{actorId:actor.actorId,clientId:actor.clientId,generation:1,status:'HELD'}}):init?.method==='POST'?Response.json({code:'DOCUMENT_SOURCE_OBSERVATION_EXPIRED'},{status:409}):undefined);
+ try{
+  const draft=ui.sourceApi.changeSourceLinkDraft(ui.sourceApi.newSourceLinkCommand(f.client,f.session,pid,doc),{documentRef:doc,sourceRootId:id(8),relativePath:'a.md',sourceSnapshotRef:{...doc,id:id(70)},blobHash:'c'.repeat(64),reason:'연결'},true),prepared=await ui.sourceApi.prepareSourceLinkCommand(f.client,draft,f.session,()=>true);
+  await ui.React.act(async()=>f.state.set!(prepared));await f.click('소스 명령 명시 전송');await f.until(()=>f.nodes().some(n=>n.tagName==='BUTTON'&&n.textContent==='소스 준비 닫기'&&!n.disabled),'서버가 거절하면 닫고 다시 할 수 있다');
+  assert.equal(f.state.buffer.pending.state,'REJECTED');assert.equal(f.state.buffer.failure.code,'DOCUMENT_SOURCE_OBSERVATION_EXPIRED');
+ }finally{await f.close();}
+});
+test('보관 연결 목록·관측 이력 GET은 실제 서버의 query를 입력 오류로 거절하지 않는다',async()=>{
+ const repository=new SourceAppMemoryAccess(),app=buildApp({},undefined,{repository,origin:'https://anvil.invalid'}),base=`/api/v1/projects/${pid}/documents/${doc.id}/source-links`,query=`?version=1&contentHash=${doc.contentHash}`;
+ try{for(const url of[base+query,`${base}/${id(9)}/observations${query}`,`${base}/${id(9)}/observations${query}&limit=5`]){const r=await app.inject({method:'GET',url,headers:{host:'anvil.invalid'}});assert.notEqual(r.json().code,'DOCUMENT_SOURCE_LINK_INPUT_INVALID',url+' '+r.body);assert.notEqual(r.statusCode,400,r.body);}}finally{await app.close();}
+});
 test('보호 선택 준비 GET은 기본 공급자 부재412이며 기존 목록 GET과 구분한다',async()=>{
  const repository=new SourceAppMemoryAccess(),app=buildApp({},undefined,{repository,origin:'https://anvil.invalid'});
  try{const response=await app.inject({method:'GET',url:`/api/v1/projects/${pid}/documents/${doc.id}/source-links?view=options&version=1&contentHash=${doc.contentHash}&mode=LINK&rootId=${id(8)}`,headers:{host:'anvil.invalid'}});assert.equal(response.statusCode,412,response.body);assert.equal(response.json().code,'DOCUMENT_SOURCE_OBSERVATION_UNAVAILABLE');assert.equal(repository.writes,0);}finally{await app.close();}
@@ -173,6 +186,20 @@ test('메모리 React: 환경·경로·관측시각 선택은 exact refs/hash를
 });
 
 
+test('메모리 React: 경로를 적고 PC에서 읽기를 누르면 그 관측이 바로 선택되고 연결 명령은 보내지 않는다',async()=>{
+ const item=optionFixture(),s=item.record.snapshot,chosen={label:'PC에서 읽음',relativePath:s.scope.relativePath,observedSnapshotRef:s.sourceSnapshotRef,blobHash:s.blobHash,artifactRef:null,observedAt:s.observedAt,expiresAt:s.expiresAt},commands:any[]=[];
+ const f=await mountSourceUI((url,init)=>{
+  if(url===`/api/v1/projects/${pid}/source-roots?limit=50`)return Response.json({view:'SOURCE_ROOT_DECLARATIONS',items:[{ref:{...doc,id:id(8)},displayName:'개발 PC',status:'DECLARED',authority:'USER_DECLARED',readiness:'UNVERIFIED',executionAuthorized:false}],hasMore:false,nextCursor:null,observedAt:'2026-11-03T00:00:00.000Z'});
+  if(url===`/api/v1/projects/${pid}`)return Response.json({id:pid,participation:'OWNER',controlState:{status:'HELD',actorId:actor.actorId,clientId:actor.clientId,generation:1}});
+  if(url===`/api/v1/projects/${pid}/source-files`){const command=JSON.parse(String(init!.body));commands.push(command);return Response.json({operationId:id(9),commandId:command.commandId,projectId:pid,status:'APPLIED',targetId:id(5),version:1,data:{ref:{...doc,id:id(5)},status:'SOURCE_FILE_REQUESTED',expiresAt:s.expiresAt},serverReceivedAt:s.observedAt});}
+  if(url===`/api/v1/projects/${pid}/source-files/${id(5)}`)return Response.json({projectId:pid,requestId:id(5),expired:false,files:[{path:s.scope.relativePath,result:'READ',ref:s.sourceSnapshotRef}]});
+  if(url.includes('view=options'))return Response.json({view:'DOCUMENT_SOURCE_OPTIONS',projectId:pid,documentRef:doc,mode:'LINK',rootId:id(8),sourceLinkRef:null,items:[{...chosen,relativePath:'설계/다른.md',observedSnapshotRef:{...doc,id:id(72)}},chosen],hasMore:false,nextCursor:null});
+ });
+ try{await f.click('새 소스 연결 준비');await f.click('등록 환경 조회');await f.change('등록 환경',id(8));await f.change('작업 폴더 안의 파일',s.scope.relativePath);await f.click('PC에서 읽기');await f.until(()=>f.state.buffer.payload.blobHash===s.blobHash,'읽은 관측 선택');
+  assert.deepEqual(f.state.buffer.payload.sourceSnapshotRef,s.sourceSnapshotRef);assert.equal(f.state.buffer.payload.relativePath,s.scope.relativePath);assert.equal(f.state.buffer.payload.sourceRootId,id(8));assert.equal(f.state.buffer.pending,null);assert.deepEqual(commands.map(c=>c.operation),['requestSourceFile']);
+ }finally{await f.close();}
+});
+
 import {registrationRef,connectorRef} from '../../../apps/server/modules/connections/project-registrations.ts';
 import {sourceEventQuotaAccounting} from '../../../apps/server/modules/projects/project-storage-quota.ts';
 /** 인증 Tx·SQL 저장은 메모리 모델이다. 제품 App/원 source command/quota/receipt/고정reader를 그대로 소비한다.
@@ -218,7 +245,7 @@ class SourceCommandMemoryAccess extends SourceOptionsMemoryAccess{
   if(sql.startsWith('SELECT transaction_timestamp()'))return{rows:[{at:new Date(Date.parse('2026-11-03T00:00:00.000Z')+this.tx*1000)}]};
   if(sql.includes('FROM anvil.commands WHERE scope_kind')){const c=this.commandRow(String(args[2]));return{rows:c?[{operation:c.operation,request_hash:c.request_hash,result_ref:c.result_ref}]:[]};}
   if(sql.startsWith('SELECT v.*,r.head_version FROM anvil.source_roots')){this.rootQueries++;this.afterRoot?.(this.rootQueries);return{rows:[structuredClone(this.root)]};}
-  if(sql.includes('anvil.connector_basis_current(r.id,false)')){this.registrationQueries++;return{rows:[structuredClone(this.registration)]};}
+  if(sql.includes('anvil.writer_registration_state(r.id)=')){this.registrationQueries++;return{rows:[structuredClone(this.registration)]};}
   if(sql.includes('quota_existing')){const q=json(4),r=this.state.quota.find(r=>r.external_command_id===q.commandId);if(this.commandRow(q.commandId))return{rows:[{value:{replay:true}}]};if(r){if(r.phase!=='RESERVED')throw Error('PROJECT_STORAGE_QUOTA_OUTCOME_UNKNOWN');return{rows:[{value:r.plan_json}]};}return{rows:[{value:null}]};}
   if(sql.includes('quota_account'))return{rows:[{coverage_state:'VERIFIED',generation:'1',used_bytes:String(this.used),held_bytes:String(this.held)}]};
   if(sql.includes('quota_reserve')){const plan=json(4),part=plan.parts[0],r={id:id(84+this.state.quota.length),project_id:pid,actor_id:actor.actorId,client_id:actor.clientId,external_command_id:plan.request.commandId,operation:plan.request.operation,command_hash:plan.commandHash,plan_hash:plan.planHash,part_key:part.key,part_kind:part.kind,reserved_bytes:part.reservedBytes,phase:'RESERVED',start_fence:'0',generation:'1',plan_json:plan};this.state.quota.push(r);this.held+=BigInt(part.reservedBytes);return{rows:[{value:[structuredClone(r)]}]};}
@@ -391,7 +418,7 @@ test('실제 React App UI08 왕복과 응답유실은 원 소스 명령을 보�
  const container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);
  const nodes=():MemoryNode[]=>{const visit=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(visit)];return visit(container);};
  const flush=()=>ui.React.act(async()=>{await new Promise<void>(done=>setImmediate(done));});
- const wait=async(text:string)=>{for(let n=0;n<40&&!container.textContent.includes(text);n++)await flush();assert.deepEqual(failures,[]);assert(container.textContent.includes(text),container.textContent.slice(-1000));};
+ const wait=async(text:string)=>{for(const until=performance.now()+10000;!container.textContent.includes(text)&&performance.now()<until;)await flush();assert.deepEqual(failures,[]);assert(container.textContent.includes(text),container.textContent.slice(-1000));};
  const click=async(text:string)=>{const ns=nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===text);assert.equal(ns.length,1,text);assert.equal(ns[0]!.disabled,false,text);await ui.React.act(async()=>ns[0]!.dispatchEvent({type:'click',button:0}));await flush();};
  const change=async(label:string,value:string|boolean)=>{const n=nodes().find(n=>n.getAttribute('aria-label')===label);assert(n,label);const prop=Object.keys(n).find(k=>k.startsWith('__reactProps$'))!;await ui.React.act(async()=>(n as any)[prop].onChange({target:{value:typeof value==='string'?value:'',checked:typeof value==='boolean'?value:undefined}}));await flush();};
  const nav=async(value:string)=>{await ui.React.act(async()=>{appLocation.hash=value;});await flush();};
@@ -483,7 +510,7 @@ async function mountTraceUI(transport:typeof fetch){
  const props={client:new ui.ApiClient(transport),projectId:pid,designRef:traceDesignA,onAuthenticationLost:()=>lost++};
  const render=()=>ui.React.act(async()=>root.render(ui.React.createElement(ui.TraceViewer,props)));
  const flush=()=>ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});
- const until=async(predicate:()=>boolean)=>{for(let n=0;n<40&&!predicate();n++)await flush();assert(predicate(),'추적 UI 유한 정착');};
+ const until=async(predicate:()=>boolean)=>{for(const within=waitLimit();!predicate()&&within();)await flush();assert(predicate(),'추적 UI 유한 정착');};
  const click=async(label:string)=>{const visit=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(visit)];const button=visit(container).find(n=>n.tagName==='BUTTON'&&n.textContent===label);assert.ok(button,label);assert.equal(button.disabled,false);await ui.React.act(async()=>button.dispatchEvent({type:'click',button:0}));};
  await render();
  return {props,render,flush,until,click,container,lost:()=>lost,close:async()=>{await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
@@ -638,7 +665,7 @@ test('UI06 커밋되지 않은 추적 범위 렌더는 현재 화면의 조회�
   assert.doesNotMatch(container.textContent,/새 범위 대기/);
   assert.equal(calls.length,1);
   deliver(Response.json(a.page()));
-  for(let n=0;n<40&&!container.textContent.includes(a.reason);n++)await flush();
+  for(const until=performance.now()+10000;!container.textContent.includes(a.reason)&&performance.now()<until;)await flush();
   assert.match(container.textContent,new RegExp(a.reason));
   assert.equal(calls.length,1);
  }finally{

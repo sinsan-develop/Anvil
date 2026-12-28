@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {copyCommonSetupData} from '../../../../../contracts/runtime/user-common-setup-v1.ts';
 import {useId,useLayoutEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
@@ -13,8 +14,8 @@ export function CommonSetupDefinitionEditor({client,session,buffer,onChange,disa
  if(!owned||!editor)return null;
  const invalidOptions=editor.kind==='TOOL'&&editor.modelOptionsValid===false;
  const locked=disabled||pending||!!work&&work.phase!=='REJECTED'&&work.phase!=='APPLIED',definition=editor.definition as any;
- function patch(field:string,value:unknown){if(locked)return;onChange(p=>p.ownerUserId&&p.ownerUserId!==session.user.id||!p.commonSetupEditor?p:{...p,ownerUserId:session.user.id,commonSetupEditor:{...p.commonSetupEditor,definition:{...p.commonSetupEditor.definition,[field]:value}}});}
- function reason(value:string){if(locked)return;onChange(p=>!p.commonSetupEditor?p:{...p,ownerUserId:session.user.id,commonSetupEditor:{...p.commonSetupEditor,reason:value}});}
+ function patch(field:string,value:unknown){if(locked)return;setError(null);onChange(p=>p.ownerUserId&&p.ownerUserId!==session.user.id||!p.commonSetupEditor?p:{...p,ownerUserId:session.user.id,commonSetupEditor:{...p.commonSetupEditor,definition:{...p.commonSetupEditor.definition,[field]:value}}});}
+ function reason(value:string){if(locked)return;setError(null);onChange(p=>!p.commonSetupEditor?p:{...p,ownerUserId:session.user.id,commonSetupEditor:{...p.commonSetupEditor,reason:value}});}
  async function run(revoke=false){if(disabled||pending||invalidOptions)return;const captured=scope.current,current=()=>mounted.current&&scope.current===captured;setPending(true);setError(null);onBusyChange(true);
  try{let command=latest.current.commonSetupWork;
  if(!command){const e=latest.current.commonSetupEditor!;command=await prepareSetupWork(client,session,JSON.stringify([buffer.draftId,buffer.version]),{schemaVersion:1,commandId:crypto.randomUUID(),clientId:session.clientId,operation:revoke?'revokeCommonSetupDefinition':'saveCommonSetupDefinition',targetId:e.base?.ref.id??null,expectedVersion:e.base?.ref.version??0,payload:revoke?{targetRef:e.base?.ref,reason:e.reason}:{kind:e.kind,definition:e.definition,reason:e.reason}},current);if(!current())return;latest.current={...latest.current,ownerUserId:session.user.id,commonSetupWork:command};const prepared=command;onChange(p=>current()&&!p.commonSetupWork?{...p,ownerUserId:session.user.id,commonSetupWork:prepared}:p);}
@@ -26,8 +27,7 @@ export function CommonSetupDefinitionEditor({client,session,buffer,onChange,disa
  const field=(name:string,label:string,max=200)=><label key={name} htmlFor={id+name}>{label}<input id={id+name} maxLength={max} value={definition[name]??''} readOnly={locked} onChange={e=>patch(name,name==='executionUserHint'?e.target.value||null:e.target.value)}/></label>;
  function host(fieldName:string,value:any,onSet:(v:any)=>void,index=''){return <div key={index}><label>기기 이름<input maxLength={200} value={value.label} readOnly={locked} onChange={e=>onSet({...value,label:e.target.value})}/></label><label>운영체제<select value={value.platform} disabled={locked} onChange={e=>onSet({...value,platform:e.target.value})}><option>WINDOWS</option><option>LINUX</option><option>OTHER</option></select></label><label>위치 설명<input maxLength={4096} value={value.pathHint??''} readOnly={locked} onChange={e=>onSet({...value,pathHint:e.target.value||null})}/></label></div>;}
  function rowChange(array:string,index:number,value:any){patch(array,definition[array].map((r:any,i:number)=>i===index?value:r));}
- return <section aria-label="본인 공통 설정 작성"><h3>{editor.base?'고정 원형 개정 · 회수':'본인 공통 '+(editor.kind==='TOOL'?'도구':'환경')+' 작성'}</h3>
- <p className="meta">설정 설명만 보관합니다. 키·인증정보·등록·실행 권한을 입력하지 마세요.</p>
+ return <section aria-label="본인 공통 설정 작성"><div className="title-row"><h3>{editor.base?'고정 원형 개정 · 회수':'본인 공통 '+(editor.kind==='TOOL'?'도구':'환경')+' 작성'}</h3><Help><span>설정 설명만 보관합니다.</span><span>키·인증정보·등록·실행 권한을 입력하지 마세요.</span></Help></div>
  {field('label','표시 이름')}
  {editor.kind==='TOOL'?<>{field('toolProduct','도구 제품')}{field('toolVersion','도구 버전')}{field('adapterKind','연결 방식 설명')}<label htmlFor={id+'options'}>모델 옵션 JSON<textarea id={id+'options'} readOnly={locked} rows={5} value={editor.modelOptionsText??JSON.stringify(definition.modelOptions,null,2)} onChange={e=>{if(locked)return;const raw=e.target.value;let value:Record<string,unknown>|null=null;try{const parsed=copyCommonSetupData(JSON.parse(raw));if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))value=parsed;}catch{}const valid=value!==null;onChange(p=>p.ownerUserId&&p.ownerUserId!==session.user.id||!p.commonSetupEditor?p:{...p,ownerUserId:session.user.id,commonSetupEditor:{...p.commonSetupEditor,modelOptionsText:raw,modelOptionsValid:valid,definition:valid?{...p.commonSetupEditor.definition,modelOptions:value}:p.commonSetupEditor.definition}});setError(null);}}/></label></>:<>
  <fieldset disabled={locked}><legend>실행 기기 설명</legend>{host('executionHost',definition.executionHost,v=>patch('executionHost',v))}</fieldset>
@@ -37,7 +37,7 @@ export function CommonSetupDefinitionEditor({client,session,buffer,onChange,disa
  {field('executionUserHint','실행 사용자 설명 · 선택')}
  </>}
  <label htmlFor={id+'reason'}>변경 이유<textarea id={id+'reason'} maxLength={20000} rows={3} value={editor.reason} readOnly={locked} onChange={e=>reason(e.target.value)}/></label>
- {invalidOptions?<p role="alert">모델 옵션은 올바른 JSON 객체로 입력하세요.</p>:null}{error?<p role="alert">{error}</p>:null}
+ {invalidOptions?<p role="alert">모델 옵션은 올바른 JSON 객체로 입력하세요.</p>:null}{error?<p role="alert">{error}{error==='COMMON_SETUP_INPUT_INVALID'?' · 필수 항목의 빈칸이나 같은 이름이 두 번 쓰인 항목이 없는지 확인하세요. 입력은 유지됩니다.':''}</p>:null}
  {work?<p role="status">명령 {work.command.commandId} · {work.phase}{work.phase==='UNKNOWN'||work.phase==='SENDING'?' · 결과 미확인, 원명령을 보존합니다.':''}{work.phase==='APPLIED'?' · 저장 확인. 목록을 다시 조회해 현재 원형을 확인하세요.':''}{work.error?' · '+work.error:''}</p>:null}
  {!work?<><button type="button" disabled={disabled||pending||!!error||invalidOptions} onClick={()=>void run()}>본인 공통 설정 저장</button>{editor.base?<button type="button" disabled={disabled||pending||invalidOptions} onClick={()=>void run(true)}>이 원형 회수</button>:null}</>:work.phase==='UNKNOWN'||work.phase==='SENDING'?<button type="button" disabled={disabled||pending} onClick={()=>void run()}>같은 명령 결과 다시 확인</button>:<button type="button" disabled={disabled||pending} onClick={()=>onChange(p=>({...p,commonSetupWork:null,commonSetupEditor:null}))}>확인한 명령 닫기</button>}
  {!work?<button type="button" disabled={disabled||pending} onClick={()=>{if(confirm('이 탭의 공통 설정 입력을 닫을까요?'))onChange(p=>({...p,commonSetupEditor:null}));}}>작성 닫기</button>:null}

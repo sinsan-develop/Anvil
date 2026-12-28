@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
@@ -248,7 +249,7 @@ test('미결박 apply와 허가 boolean/임의 옵션은 실행/FS변경 전에 
   assert.equal(f.calls.factory, 0);
 });
 
-test('실제 apply payload 역직렬화는 승인 ISO 문자열과 UTC 만료시각을 보존한다', () => {
+windowsTest('실제 apply payload 역직렬화는 승인 ISO 문자열과 UTC 만료시각을 보존한다', () => {
   const apply = runner.ownershipCompileOnlyWindowsScripts.apply as string;
   // 실제 export의 prelude만 사용한다. state/배열/Process 객체 초기화와 실행 본문은 포함하지 않는다.
   const cut = apply.indexOf('\n$state=@');
@@ -328,7 +329,7 @@ try {
   return evidence;
 }
 
-test('신원 미관측/조회예외/불일치에도 원 Process 유한 진단·exit는 보존하고 PASS·Stop권한은 주지 않는다', () => {
+windowsTest('신원 미관측/조회예외/불일치에도 원 Process 유한 진단·exit는 보존하고 PASS·Stop권한은 주지 않는다', () => {
   for (const mode of ['exited', 'image-error', 'mismatch'] as const) {
     const {result, killCalls, disposeCalls} = collectSyntheticCompilerEvidence(mode);
     assert.equal(result.status, 'FAIL_COMPILE_ONLY');
@@ -358,7 +359,7 @@ test('신원 미관측/조회예외/불일치에도 원 Process 유한 진단·e
   }
 });
 
-test('신원 불명인 원 Process의 출력 상한도 16KiB이며 강제중단·PASS로 바꾸지 않는다', () => {
+windowsTest('신원 불명인 원 Process의 출력 상한도 16KiB이며 강제중단·PASS로 바꾸지 않는다', () => {
   const {result, killCalls, disposeCalls} = collectSyntheticCompilerEvidence('image-error', 20000);
   assert.equal(result.status, 'FAIL_COMPILE_ONLY');
   assert.equal(result.stopAuthorized, false);

@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {ordered} from '../knowledge/review-view.ts';
@@ -50,7 +51,7 @@ export function ResultArtifactDownloads({client,result,session,onAuthenticationL
    }
   }finally{if(pending.current===request)pending.current=null;}
  }
- return <section className="status-card" aria-label="등록 산출물 원본 다운로드"><h5>등록 산출물 원본 다운로드</h5><p>선택 제출의 등록 파일을 20MiB 이내 원본으로 받습니다. 수행자 자료이며 시험 PASS·검수 합격을 증명하지 않습니다.</p>
+ return <section className="status-card" aria-label="등록 산출물 원본 다운로드"><div className="title-row"><h5>등록 산출물 원본 다운로드</h5><Help><span>선택 제출의 등록 파일을 20MiB 이내 원본으로 받습니다.</span><span>수행자 자료이며 시험 PASS·검수 합격을 증명하지 않습니다.</span></Help></div>
   {result.snapshot.manifest.artifactRefs.length?<ul>{result.snapshot.manifest.artifactRefs.map((ref:PlanRef,index:number)=><li key={ordered(ref)+':'+index}><button type="button" disabled={ref.version!==1} onClick={()=>void download(ref)}>원본 다운로드 {ref.id}</button><p>v{ref.version} · SHA256 {ref.contentHash}</p></li>)}</ul>:<p>선언된 산출물 참조가 없습니다.</p>}
   {shown?<p>선택 산출물 {shown.selected.id}</p>:null}
   {shown?.status==='PENDING'?<p role="status">원본 크기·SHA256 대조 중</p>:null}

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { Client } from 'pg';
-import { validateDevelopmentDbConfig } from '../apps/server/storage/development-config.ts';
+import { readDbTarget, validateDbConfig } from '../apps/server/storage/development-config.ts';
 import { buildOfficialForms } from '../apps/server/modules/documents/forms.ts';
 import { seedOfficialForms } from '../apps/server/modules/documents/catalog-seed.ts';
 import { buildBuiltinMethodologies } from '../apps/server/modules/methodologies/builtins.ts';
@@ -13,7 +13,9 @@ const configFile = process.env.ANVIL_DB_CONFIG;
 const mode=process.env.ANVIL_MIGRATION_MODE;
 if(mode!==undefined&&mode!=='SOURCE_ROOT_REGISTRY_ONLY'&&mode!=='FN02_METHOD_APPLICATION_ONLY')throw Error('MIGRATION_MODE_INVALID');
 if (!configFile) throw Error('PROTECTED_DB_CONFIG_REQUIRED');
-const config = validateDevelopmentDbConfig(JSON.parse(await readFile(configFile, 'utf8')), 'migrator');
+const target = readDbTarget(process.env);
+if (target === 'production' && mode !== undefined) throw Error('MIGRATION_MODE_INVALID');
+const config = validateDbConfig(JSON.parse(await readFile(configFile, 'utf8')), 'migrator', target);
 const client = new Client(config);
 const sql = await readFile(new URL('../db/migrations/0000_environment.sql', import.meta.url), 'utf8');
 const checksum = createHash('sha256').update(sql).digest('hex');
@@ -55,7 +57,8 @@ for (const id of [...legacyMigrationIds.slice(1),sourceRootMigrationId]) {
   const catalog = buildOfficialForms(await readFile(new URL('../docs/design/공식산출물_양식정의.md', import.meta.url)), await readFile(new URL('../docs/design/문서작성_공통기준.md', import.meta.url)));
   await seedOfficialForms(client, catalog);
   await seedBuiltinMethodologies(client, buildBuiltinMethodologies(await readFile(new URL('../docs/design/기본방법론_상세검토안.md', import.meta.url)), catalog.forms), catalog.forms);
-  const fixtures = JSON.parse(await readFile(new URL('../db/qa/fixtures.json', import.meta.url), 'utf8'));
+  // 운영 DB에는 시험 자료를 넣지 않는다.
+  const fixtures = target === 'production' ? {} : JSON.parse(await readFile(new URL('../db/qa/fixtures.json', import.meta.url), 'utf8'));
   for (const [name, value] of Object.entries(fixtures)) {
     await client.query('INSERT INTO anvil_qa.fixtures(name,payload) VALUES($1,$2) ON CONFLICT(name) DO UPDATE SET payload=EXCLUDED.payload', [name, JSON.stringify(value)]);
   }

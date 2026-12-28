@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {VersionRef} from '../../../../../contracts/generated-types.ts';
@@ -35,8 +36,7 @@ export function PinnedMethodRequirements({client,userId,clientId,draftId,referen
    if(error.status===401&&current())lost.current();
   }
  }
- return <section aria-label="고정 방법론의 저장된 준비 요구"><h4>고정 방법론의 준비 요구</h4>
-  <p className="meta">선택한 고정 버전의 원문 요구 정의입니다. 실제 도구·환경 준비, 현재 확정 유효성이나 실행 권한을 판정하지 않습니다.</p>
+ return <section aria-label="고정 방법론의 저장된 준비 요구"><div className="title-row"><h4>고정 방법론의 준비 요구</h4><Help><span>선택한 고정 버전의 원문 요구 정의입니다.</span><span>실제 도구·환경 준비, 현재 확정 유효성이나 실행 권한을 판정하지 않습니다.</span></Help></div>
   {shown?<button type="button" onClick={close}>준비 요구 닫기</button>:<button type="button" onClick={()=>{void load();}}>저장된 준비 요구 조회</button>}
   {!shown?<p>고정 방법론의 요구 정의는 이 화면에서 아직 조회하지 않았습니다.</p>:shown.status==='LOADING'?<p role="status">선택한 고정 버전의 준비 요구 조회 중</p>:shown.status==='ERROR'?<p role="alert">{shown.error.message} · {shown.error.code} · 저장된 준비 요구 조회 실패. 원문을 표시하지 않습니다. 닫은 뒤 다시 조회할 수 있습니다.</p>:<PinnedMethodRequirementsContent graph={shown.graph}/>}
  </section>;

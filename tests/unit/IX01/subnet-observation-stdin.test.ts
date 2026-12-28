@@ -1,13 +1,13 @@
 import test from 'node:test';
+import {subnetObservationSource} from '../../support/subnet-observation-source.ts';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
 import {createContext,SourceTextModule,SyntheticModule} from 'node:vm';
 const digest=(b:Uint8Array|string)=>createHash('sha256').update(b).digest('hex');
 const hash='da375f17e1ccfbc4a1bd85af108ee82c0a8398a061dced888427725223bb6d8d';
 const input=()=>({proof:{attemptId:'11111111-1111-4111-8111-111111111111',bundleHash:hash,approvalHash:'c'.repeat(64)},window:{issuedAt:1_800_000_000_000,expiresAt:1_800_000_060_000},ip:{location:'USR_SBIN',sha256:'a'.repeat(64)}});
 let original:Uint8Array|undefined;
-async function bundle(){if(original)return original;const {buildSubnetObservationNativeBundle}=await import('../../../scripts/qa-ix01-subnet-observation-bundle.ts');return original=(await buildSubnetObservationNativeBundle(path=>readFileSync(new URL('../../../'+path,import.meta.url)))).bytes;}
+async function bundle(){if(original)return original;const {buildSubnetObservationNativeBundle}=await import('../../../scripts/qa-ix01-subnet-observation-bundle.ts');return original=(await buildSubnetObservationNativeBundle(subnetObservationSource)).bytes;}
 async function evaluate(text:string,mode='normal'){
  const output:string[]=[],imports:string[]=[],calls:unknown[][]=[];let compiled=0;const proc={exitCode:undefined as number|undefined,stdout:{write(s:string,callback:(e?:Error)=>void){output.push(s);callback(mode==='write'?new Error('PRIVATE'):undefined);}}};
  const context=createContext({Buffer,TextDecoder,process:proc});

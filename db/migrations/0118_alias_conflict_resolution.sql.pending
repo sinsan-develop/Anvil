@@ -1,0 +1,27 @@
+-- PL/pgSQL 행 변수와 같은 이름의 표 별칭 때문에 42702로 실패하는 함수 12개를 고친다.
+-- 0081·0101·0102를 적용하면 0115·0117에서 고친 함수가 되돌아가거나 같은 결함이 새로 들어오므로 0114 다음에 적용한다.
+-- #variable_conflict use_column은 지금 오류가 나는 모호한 참조만 표 열로 해석하며, 모호하지 않은 문장과 검사 조건은 바꾸지 않는다.
+-- 원문 해시가 예상과 다르면 아무것도 바꾸지 않고 멈춘다. 소유자와 실행 권한은 CREATE OR REPLACE로 유지된다.
+DO $fix$
+DECLARE item record;body text;definition text;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'ALIAS_FIX_MIGRATOR_REQUIRED';END IF;
+ FOR item IN SELECT * FROM (VALUES
+  ('anvil.checkpoint_complete(uuid)','6d681f48d00d68e4e15d295e40a8bc32'),
+  ('anvil.guard_feature_baseline()','aef2c4422e5d3e85e0d516305acbff4e'),
+  ('anvil.fn09_understanding_complete()','156f525671a4ba657fd74830a702ac19'),
+  ('anvil.fn16_policy_complete()','160eb489cec406200440e706dffc0c40'),
+  ('anvil.common_setup_complete(uuid)','6b1dc4309ca4a8fc2c5fbf4b88030bf8'),
+  ('anvil.fn75_project_copies_proof(uuid,uuid)','1e0bc683e4eb23e7d0f5d68a8c3c6d1a'),
+  ('anvil.fn76_native_remaining(uuid,uuid)','8a7fbbd1972f85f204c2f82d316b94c6'),
+  ('anvil.fn10_node_decision_complete(uuid)','b2d0427278aef4fb505049d62a504d43'),
+  ('anvil.fn09_execution_start_origin_complete(uuid)','6084c6b5188217b1c47286c687317085'),
+  ('anvil.normal_start_material_complete(uuid,uuid)','a91726fba99635820e277e4ae054f242'),
+  ('anvil.normal_instruction_graph(uuid,uuid)','2bcb19d629dc58fa33f55675221bf3bd'),
+  ('anvil.fn09_normal_understanding_range_history(uuid,uuid,uuid,jsonb,jsonb,text)','7139874768a3cae6189dc711bb0b7840')
+ ) AS expected(signature,source_md5) LOOP
+  SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid=item.signature::pg_catalog.regprocedure;
+  IF pg_catalog.md5(body)<>item.source_md5 OR pg_catalog.strpos(definition,'AS $function$'||body)=0 THEN RAISE EXCEPTION 'ALIAS_FIX_SOURCE_CHANGED: %',item.signature;END IF;
+  EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||E'\n#variable_conflict use_column'||body);
+ END LOOP;
+END;$fix$;

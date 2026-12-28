@@ -1,1 +1,32 @@
-:root{color-scheme:dark;--bg:#071321;--panel:#0e1e31;--sidebar:#091827;--line:#34516e;--text:#e4edf8;--muted:#a8bfd8;--blue:#2469b3;--warn:#ffd08a;--focus:#95caff;font-family:"Malgun Gothic","Segoe UI",sans-serif;font-size:12px;line-height:1.65;color:var(--text);background:var(--bg)}
+@font-face{font-family:"Pretendard Variable";src:url("./fonts/PretendardVariable.woff2") format("woff2");font-weight:45 920;font-style:normal;font-display:swap}
+:root{
+  color-scheme:dark;
+  --font-sans:"Pretendard Variable",Pretendard,"Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic","Segoe UI",sans-serif;
+  --font-mono:"Cascadia Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  --text-2xs:10px;--text-xs:11px;--text-sm:12px;--text-md:14px;--text-lg:16px;--text-xl:20px;--text-2xl:24px;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;
+  --radius-control:6px;--radius-panel:8px;--radius-pill:999px;
+  --control-height:34px;
+  --z-nav:5;--z-skip:10;
+  --color-bg:#071321;
+  --color-bg-soft:#091827;
+  --color-surface:#0e1e31;
+  --color-surface-alt:#152c45;
+  --color-surface-hover:#23466c;
+  --color-field:#0a192a;
+  --color-text:#e4edf8;
+  --color-text-muted:#a8bfd8;
+  --color-border:#34516e;
+  --color-border-strong:#5a80a6;
+  --color-primary:#2469b3;
+  --color-primary-hover:#1f5d9f;
+  --color-primary-soft:#163451;
+  --color-accent:#80aeda;
+  --color-link:#a9cdf2;
+  --color-focus:#95caff;
+  --color-success:#90d9bb;
+  --color-warning:#ffd08a;
+  --color-danger:#ffaaa2;
+  --shadow-panel:0 8px 24px rgba(0,6,16,.45);
+  color:var(--color-text);
+}

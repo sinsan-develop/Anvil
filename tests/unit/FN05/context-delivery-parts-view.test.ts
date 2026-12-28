@@ -30,7 +30,7 @@ test('검증된 저장 후보의 한글 UTF8 부분 metadata를 순서대로 읽
  assert.ok(html.indexOf('PURPOSE_REASON_1:1') < html.indexOf('PURPOSE_REASON_1:2'));
  assert.ok(html.includes('&quot;version&quot;:2') && html.includes('&quot;bytes&quot;:10'), '원참조와 본문참조의 원래 숫자형을 유지합니다');
  assert.ok(html.includes('준비 단계') && html.includes('실제 전달 0') && html.includes('부분 본문은 내려받지'));
- assert.equal(html.includes('<button'), false); assert.equal(html.includes('<a '), false);
+ assert.equal(/<button(?! type="button" class="help-tip-trigger)/.test(html), false); assert.equal(html.includes('<a '), false);
  assert.deepEqual(parts, before);
 });
 

@@ -42,6 +42,7 @@ internal static class DevelopmentRecoveryPathGuard {
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool GetVolumeInformationByHandleW(KernelHandle handle,StringBuilder volume,uint capacity,out uint serial,out uint maximum,out uint flags,StringBuilder filesystem,uint filesystemCapacity);
  [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetHandleInformation(KernelHandle handle,out uint flags);
  [DllImport("kernel32.dll")]static extern IntPtr GetCurrentProcess();
+ [DllImport("kernel32.dll")]static extern uint GetCurrentProcessId();
  [DllImport("kernel32.dll",SetLastError=true)]static extern bool DuplicateHandle(IntPtr sourceProcess,KernelHandle source,IntPtr targetProcess,out SafeFileHandle target,uint access,bool inherit,uint options);
  [DllImport("kernel32.dll",EntryPoint="DuplicateHandle",SetLastError=true)]static extern bool DuplicateQaIntoChild(IntPtr sourceProcess,KernelHandle source,KernelHandle targetProcess,out IntPtr target,uint access,bool inherit,uint options);
  [DllImport("kernel32.dll",EntryPoint="DuplicateHandle",SetLastError=true)]static extern bool DuplicateQaFromChild(KernelHandle sourceProcess,IntPtr source,IntPtr targetProcess,out IntPtr target,uint access,bool inherit,uint options);
@@ -129,8 +130,10 @@ internal static class DevelopmentRecoveryPathGuard {
   readonly Dictionary<string,Pin> pathIndex=new Dictionary<string,Pin>(StringComparer.OrdinalIgnoreCase);
   readonly int ownerThread=Environment.CurrentManagedThreadId;
   readonly Dictionary<string,string> pinnedSources=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+  readonly HashSet<Pin> protectedReferencePins=new HashSet<Pin>();
+  string probeCaHash;
   OwnedRuntime runtime;
-  DateTime lastWall;TimeSpan lastElapsed;bool disposed,closeUnconfirmed,resourceFaulted,tlsCreated,manifestSealed,manifestFaulted;long bytes;int files;Pin parent;
+  DateTime lastWall;TimeSpan lastElapsed;bool disposed,closeUnconfirmed,resourceFaulted,tlsCreated,manifestSealed,manifestFaulted,protectedReferencesSealed;long bytes;int files;Pin parent;
   internal PathLease(string mode,DateTime issuedAt,DateTime expiresAt){
    Require(ProductionAdapterConnected); // 실제 adapter 등록·플랫폼별 실행 선행은 이번 source-only 범위 밖이다.
    Require(mode=="P2"||mode=="P3");phase=mode;
@@ -164,8 +167,14 @@ internal static class DevelopmentRecoveryPathGuard {
    lastWall=now;lastElapsed=elapsed;
   }
   internal void AssertCurrentWindow(){Fresh();}
+  internal DateTime ChannelIssued{get{return from;}}
+  internal DateTime ChannelUntil{get{return until;}}
+  internal int ChannelRemainingMilliseconds(DateTime deadline){
+   Fresh();
+   return (int)Math.Max(0,Math.Min((deadline-lastWall).TotalMilliseconds,(remainingAtAcquire-lastElapsed).TotalMilliseconds));
+  }
   internal void Check(){
-   Fresh();foreach(var pin in pins){Fresh();Require(Same(pin.Before,Read(pin.Handle,pin.Before.Path,pin.Before.Directory)));Fresh();}
+   Fresh();foreach(var pin in pins){Fresh();Require(Same(pin.Before,Read(pin.Handle,pin.Before.Path,pin.Before.Directory)));if(protectedReferencePins.Contains(pin))Security(pin.Handle,user,false);Fresh();}
    Security(parent.Handle,user,true);Fresh();
   }
   internal void CreateTlsChild(){
@@ -181,11 +190,15 @@ internal static class DevelopmentRecoveryPathGuard {
    foreach(string name in new[]{"n4-recovery-01","artifacts"}){at=Child(at,name,true);Security(at.Handle,user,false);}
    for(int i=0;i<segments.Length;i++){at=Child(at,segments[i],i<segments.Length-1);Security(at.Handle,user,false);}
    Require(at.Before.Size==declaredSize);bytes=checked(bytes+at.Before.Size);Require(bytes<=MaxInventoryBytes);
-   SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),at.Handle,GetCurrentProcess(),out copy,0,false,2));
+   VerifyPinnedHash(at,expectedHash);
+   Check();pinnedSources.Add(relativePath,expectedHash);
+  }
+  void VerifyPinnedHash(Pin pin,string expectedHash){
+   Fresh();SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),pin.Handle,GetCurrentProcess(),out copy,0,false,2));
    using(copy)using(var stream=new FileStream(copy,FileAccess.Read))using(var hash=SHA256.Create()){
     string actual=BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","").ToLowerInvariant();Require(actual==expectedHash);
    }
-   Check();pinnedSources.Add(relativePath,expectedHash);
+   Fresh();
   }
   internal void PinDeclaredManifest(string commit,IList<ManifestEntry> input,string expectedManifestHash){
    Check();Require(phase=="P3"&&!manifestFaulted&&!manifestSealed&&files==0&&input!=null&&input.Count>0&&input.Count<=MaxPinnedFiles&&System.Text.RegularExpressions.Regex.IsMatch(commit??"",@"\A[a-f0-9]{40}\z")&&System.Text.RegularExpressions.Regex.IsMatch(expectedManifestHash??"",@"\A[a-f0-9]{64}\z"));
@@ -204,16 +217,100 @@ internal static class DevelopmentRecoveryPathGuard {
     Require(pinnedSources.Count==rows.Count&&files==rows.Count&&bytes==total);Check();manifestSealed=true;
    }catch{manifestFaulted=true;resourceFaulted=true;throw;}
   }
-  internal void RequirePinnedManifest(){Check();Require(phase=="P3"&&manifestSealed&&!manifestFaulted&&pinnedSources.Count==files&&files>0);}
+  void RetainProtectedReference(Pin pin){
+   protectedReferencePins.Add(pin);
+   Security(pin.Handle,user,false);
+   Fresh();
+  }
+  internal void PinProtectedReferences(IList<ProtectedReference> input){
+   Check();Require(phase=="P3"&&manifestSealed&&!protectedReferencesSealed&&protectedReferencePins.Count==0);
+   // The independent admission binding supplies private expected sizes and digests; these never enter the source manifest.
+   string[] requiredPaths={"auth.json","db-app.json","dev-tls-20261129/server.key.pem","dev-tls-20261129/server.cert.pem","dev-tls-20261129/ca.cer"};
+   try{
+    Require(input!=null&&input.Count==requiredPaths.Length);
+    var expected=new Dictionary<string,ProtectedReference>(StringComparer.Ordinal);
+    long total=0;
+    foreach(var entry in input){
+     Require(entry!=null&&Array.IndexOf(requiredPaths,entry.Path)>=0&&!expected.ContainsKey(entry.Path)&&entry.Size>0&&entry.Size<=MaxInventoryBytes&&System.Text.RegularExpressions.Regex.IsMatch(entry.Hash??"",@"\A[a-f0-9]{64}\z"));
+     total=checked(total+entry.Size);Require(total<=MaxInventoryBytes);
+     expected.Add(entry.Path,entry);
+    }
+    Require(expected.Count==requiredPaths.Length);
+    foreach(string path in requiredPaths){
+     Check();
+     var entry=expected[path];
+     string[] segments=path.Split('/');
+     Pin directory=parent;
+     if(segments.Length==2){directory=Child(parent,segments[0],true);RetainProtectedReference(directory);}
+     var reference=Child(directory,segments[segments.Length-1],false);
+     RetainProtectedReference(reference);
+     Require(reference.Before.Size==entry.Size);
+     VerifyPinnedHash(reference,entry.Hash);
+    }
+    Check();
+    probeCaHash=expected["dev-tls-20261129/ca.cer"].Hash;
+    protectedReferencesSealed=true;
+   }catch{resourceFaulted=true;throw;}
+  }
+  internal void RequirePinnedManifest(){Check();Require(phase=="P3"&&manifestSealed&&protectedReferencesSealed&&!manifestFaulted&&pinnedSources.Count==files&&files>0);}
   internal void AttachRuntime(OwnedRuntime owner){
    Require(owner!=null);
    RequirePinnedManifest();
    Require(runtime==null);
    runtime=owner;
   }
+  string ProtectedReferencePath(string unixRelativePath){
+   string expected=Path.Combine(DataRoot,unixRelativePath.Replace('/','\\'));
+   Pin pin;
+   Require(pathIndex.TryGetValue(expected,out pin)&&protectedReferencePins.Contains(pin)&&!pin.Before.Directory&&pin.Before.Path==expected);
+   return pin.Before.Path;
+  }
+  internal byte[] ReadPinnedProbeCa(){
+   RequirePinnedManifest();
+   var reference=pathIndex[ProtectedReferencePath("dev-tls-20261129/ca.cer")];
+   Require(reference.Before.Size>0&&reference.Before.Size<=65536);
+   var bytes=new byte[(int)reference.Before.Size];
+   Fresh();
+   SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),reference.Handle,GetCurrentProcess(),out copy,0,false,2));
+   using(copy)using(var stream=new FileStream(copy,FileAccess.Read)){
+    stream.Position=0;
+    int offset=0;
+    while(offset<bytes.Length){
+     Fresh();int count=stream.Read(bytes,offset,bytes.Length-offset);Require(count>0);offset+=count;
+    }
+    Fresh();Require(stream.ReadByte()==-1);
+   }
+   using(var sha=SHA256.Create()){
+    string actual=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
+    Require(actual==probeCaHash);
+   }
+   Check();
+   return bytes;
+  }
+  internal byte[] BuildChildEnvironment(string role){
+   RequirePinnedManifest();
+   Require(role=="NODE"||role=="TUNNEL");
+   var environment=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+   environment.Add("SystemRoot",@"C:\Windows");
+   environment.Add("WINDIR",@"C:\Windows");
+   if(role=="NODE"){
+    environment.Add("ANVIL_AUTH_CONFIG",ProtectedReferencePath("auth.json"));
+    environment.Add("ANVIL_DB_CONFIG",ProtectedReferencePath("db-app.json"));
+    environment.Add("ANVIL_HOST","127.0.0.1");
+    environment.Add("ANVIL_PORT","3830");
+    environment.Add("ANVIL_TLS_CERT",ProtectedReferencePath("dev-tls-20261129/server.cert.pem"));
+    environment.Add("ANVIL_TLS_KEY",ProtectedReferencePath("dev-tls-20261129/server.key.pem"));
+   }
+   // Win32 uses ordered UTF-16 name=value entries and a second NUL after the last entry.
+   var block=new StringBuilder();
+   foreach(var pair in environment)block.Append(pair.Key).Append('=').Append(pair.Value).Append('\0');
+   block.Append('\0');
+   return Encoding.Unicode.GetBytes(block.ToString());
+  }
   internal SafeFileHandle[] DuplicateSelectedPins(){
    Check();var copies=new List<SafeFileHandle>();
-   try{foreach(var pin in pins){SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),pin.Handle,GetCurrentProcess(),out copy,0,true,2));copies.Add(copy);}return copies.ToArray();}
+   // The existing child list is source-only. Protected reference delivery needs its own approved role binding.
+   try{foreach(var pin in pins){if(protectedReferencePins.Contains(pin))continue;SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),pin.Handle,GetCurrentProcess(),out copy,0,true,2));copies.Add(copy);}return copies.ToArray();}
    catch{foreach(var copy in copies)copy.Dispose();throw;}
   }
   internal SecurityIdentifier Owner{get{return user;}}
@@ -227,10 +324,15 @@ internal static class DevelopmentRecoveryPathGuard {
     var h=pins[i].Handle;h.Dispose();
     if(!h.IsInvalid&&(!h.CloseAttempted||!h.CloseSucceeded))throw new InvalidOperationException("DEVELOPMENT_RECOVERY_HANDLE_CLOSE_UNCONFIRMED");
    }
+   protectedReferencePins.Clear();
    pins.Clear();pathIndex.Clear();
    Require(Interlocked.CompareExchange(ref activeLease,null,this)==this);
    closeUnconfirmed=false;
   }
+ }
+ internal sealed class ProtectedReference {
+  internal readonly string Path,Hash;internal readonly long Size;
+  internal ProtectedReference(string path,string hash,long size){Path=path;Hash=hash;Size=size;}
  }
  internal sealed class ManifestEntry {
   internal readonly string Path,Hash;internal readonly long Size;
@@ -1233,13 +1335,117 @@ internal static class DevelopmentRecoveryPathGuard {
  [DllImport("kernel32.dll",SetLastError=true)]static extern bool TerminateJobObject(KernelHandle job,uint exitCode);
 
  // 원 handle만 보관한다. 임의 PID 채택·기존 process 재탐색·외부 Job 입력 API는 없다.
- internal sealed class OwnedRuntime:IDisposable {
+  [DllImport("iphlpapi.dll")]static extern uint GetExtendedTcpTable(IntPtr table,ref uint size,[MarshalAs(UnmanagedType.Bool)]bool order,uint addressFamily,uint tableClass,uint reserved);
+  // Parent end only. The fixed local name is a rendezvous, never an admission claim.
+  sealed class P3OwnedNodeChannel {
+   readonly PathLease paths;
+   readonly int ownerThread=Environment.CurrentManagedThreadId;
+   const int FrameBytes=256;
+   KernelHandle pipe,signal;
+   IntPtr data,overlapped;
+   bool pending,failed,closeAttempted,closed;
+   internal P3OwnedNodeChannel(PathLease owned){paths=owned;}
+   internal KernelHandle Pipe{get{return pipe;}}
+   void Current(){Require(Environment.CurrentManagedThreadId==ownerThread&&!closeAttempted&&!failed);paths.AssertCurrentWindow();}
+   internal void Open(){
+    Current();Require(pipe==null);
+    byte[] descriptor=NewDirectoryDescriptor(paths.Owner);
+    IntPtr security=Marshal.AllocHGlobal(descriptor.Length);
+    try{
+     Marshal.Copy(descriptor,0,security,descriptor.Length);
+     var attributes=new QaSecurityAttributes{Size=(uint)Marshal.SizeOf(typeof(QaSecurityAttributes)),Descriptor=security,Inherit=0};
+     Current();
+     pipe=CreateNamedPipeW(@"\\.\pipe\anvil-v3-p3-owned-node",0x3u|0x40000000u|0x80000u,0x4u|0x2u|0x8u,1,256,256,0,ref attributes);
+     uint flags;Require(pipe!=null&&!pipe.IsInvalid&&GetFileType(pipe)==3&&GetHandleInformation(pipe,out flags)&&flags==0);
+     Current();
+    }catch{failed=true;throw;}finally{Marshal.FreeHGlobal(security);}
+   }
+   void ReleaseCompletedIo(){
+    Require(!pending);
+    if(signal!=null){
+     signal.Dispose();Require(signal.IsInvalid||signal.CloseAttempted&&signal.CloseSucceeded);signal=null;
+    }
+    if(data!=IntPtr.Zero){Marshal.FreeHGlobal(data);data=IntPtr.Zero;}
+    if(overlapped!=IntPtr.Zero){Marshal.FreeHGlobal(overlapped);overlapped=IntPtr.Zero;}
+   }
+   static bool TerminalError(int error){return error==995||error==109||error==232||error==234;}
+   byte[] Transfer(int operation,byte[] outgoing,DateTime deadline){
+    Current();Require(pipe!=null&&!pending&&overlapped==IntPtr.Zero&&signal==null&&data==IntPtr.Zero);
+    var clock=Stopwatch.StartNew();
+    try{
+     Require(paths.ChannelRemainingMilliseconds(deadline)>0);
+     signal=CreateEventW(IntPtr.Zero,true,false,null);uint flags;
+     Require(signal!=null&&!signal.IsInvalid&&GetHandleInformation(signal,out flags)&&flags==0);
+     overlapped=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(QaOverlapped)));
+     Marshal.StructureToPtr(new QaOverlapped{Event=signal.DangerousGetHandle()},overlapped,false);
+     if(operation!=0){data=Marshal.AllocHGlobal(FrameBytes);if(outgoing!=null)Marshal.Copy(outgoing,0,data,outgoing.Length);}
+     Current();Require(paths.ChannelRemainingMilliseconds(deadline)>0);
+     uint count=0;pending=true;
+     bool ok=operation==0?ConnectNamedPipe(pipe,overlapped):operation==1?ReadQaPipe(pipe,data,FrameBytes,out count,overlapped):WriteQaPipe(pipe,data,(uint)outgoing.Length,out count,overlapped);
+     int error=ok?0:Marshal.GetLastWin32Error();
+     if(!ok&&operation==0&&error==535)ok=true; // A peer connected before ConnectNamedPipe.
+     if(ok||error!=997)pending=false;
+     while(pending){
+      Current();
+      long remaining=Math.Min(5000-clock.ElapsedMilliseconds,paths.ChannelRemainingMilliseconds(deadline));
+      Require(remaining>0);
+      uint wait=WaitForSingleObject(signal,(uint)Math.Min(25,remaining));Require(wait==0||wait==258);
+      ok=GetOverlappedResult(pipe,overlapped,out count,false);error=ok?0:Marshal.GetLastWin32Error();
+      if(ok||TerminalError(error))pending=false;else Require(error==996);
+     }
+     Current();Require(ok&&clock.ElapsedMilliseconds<5000&&paths.ChannelRemainingMilliseconds(deadline)>0);
+     byte[] result=new byte[0];
+     if(operation==1){Require(count>0&&count<=FrameBytes);result=new byte[(int)count];Marshal.Copy(data,result,0,result.Length);}
+     if(operation==2)Require(count==outgoing.Length);
+     ReleaseCompletedIo();
+     return result;
+    }catch{failed=true;throw;} // Pending buffers stay owned until cancellation is observed terminal.
+   }
+   internal void Connect(){Transfer(0,null,paths.ChannelUntil.AddSeconds(-30));}
+   internal void Send(string frame){
+    byte[] bytes=Encoding.ASCII.GetBytes(frame);Require(bytes.Length>0&&bytes.Length<=FrameBytes);
+    Transfer(2,bytes,paths.ChannelUntil.AddSeconds(-30));
+   }
+   internal void Expect(string frame){
+    DateTime deadline=paths.ChannelUntil.AddSeconds(frame=="ANVIL_P3_CLOSE_RETURNED_V1"?-15:-30);
+    Require(Encoding.ASCII.GetString(Transfer(1,null,deadline))==frame);
+   }
+   internal bool CloseAfterExit(){
+    Require(Environment.CurrentManagedThreadId==ownerThread);
+    if(closeAttempted)return closed;
+    closeAttempted=true;
+    try{
+     if(pending){
+      var clock=Stopwatch.StartNew();
+      CancelIoEx(pipe,overlapped);
+      while(pending){
+       long remaining=5000-clock.ElapsedMilliseconds;Require(remaining>0);
+       uint count;bool done=GetOverlappedResult(pipe,overlapped,out count,false);int error=done?0:Marshal.GetLastWin32Error();
+       if(done||TerminalError(error)){pending=false;break;}
+       Require(error==996);uint wait=WaitForSingleObject(signal,(uint)Math.Min(25,remaining));Require(wait==0||wait==258);
+      }
+     }
+     ReleaseCompletedIo();
+     if(pipe!=null){pipe.Dispose();Require(pipe.IsInvalid||pipe.CloseAttempted&&pipe.CloseSucceeded);}
+     closed=true;return true;
+    }catch{return false;}
+   }
+  }
+  internal sealed class OwnedRuntime:IDisposable {
   readonly PathLease paths;readonly KernelHandle job;readonly List<ProcessInformation> children=new List<ProcessInformation>();
   readonly HashSet<string> roles=new HashSet<string>(StringComparer.Ordinal);
   readonly int ownerThread=Environment.CurrentManagedThreadId;
   readonly List<KernelHandle> imagePins=new List<KernelHandle>();bool disposed,terminationRequested,faulted;int started;
   NativeProcessInformation unconfirmedStart;
   bool startUnconfirmed;
+  ProcessInformation originalNode;
+  P3OwnedNodeChannel nodeChannel;
+  bool nodeChannelAttempted,nodeStartSent,nodeStopAttempted;
+  // Child-local slot is transfer metadata for a future protected native registration.
+  IntPtr parentObserverSlot,parentObserverUnconfirmedReadback;
+  KernelHandle parentObserverReadback;
+  bool parentObserverStaged,parentObserverCloseUnconfirmed;
+  internal bool NodeProbeAllowed{get{return nodeStartSent&&!nodeStopAttempted;}}
   internal bool PathPinsMayBeReleased{get;private set;}
   internal OwnedRuntime(PathLease lease){
    Require(ProductionAdapterConnected);Require(lease!=null);paths=lease;paths.AttachRuntime(this);
@@ -1266,14 +1472,17 @@ internal static class DevelopmentRecoveryPathGuard {
    KernelHandle token;Require(OpenProcessToken(process,8,out token));
    using(token){uint length;GetTokenInformation(token,1,IntPtr.Zero,0,out length);Require(length>0&&length<=65536);IntPtr data=Marshal.AllocHGlobal((int)length);try{Require(GetTokenInformation(token,1,data,length,out length));Require(owner.Equals(new SecurityIdentifier(Marshal.ReadIntPtr(data))));}finally{Marshal.FreeHGlobal(data);}}
   }
-  void PinImage(string path,string hash){
+  void PinImage(string path,string hash,long? expectedSize){
    // 두 고정 설치 image도 parent 경로부터 원 handle로 pin한다. 새 프로그램/임의경로0.
    paths.AssertCurrentWindow();KernelHandle drive=CreateFileW(@"\\?\C:\",ReadControl|ReadAttributes|Synchronize|0x20,ShareRead|ShareWrite,IntPtr.Zero,3,BackupSemantics|OpenReparse,IntPtr.Zero);
    imagePins.Add(drive);Read(drive,@"C:\",true);RequireNtfs(drive);KernelHandle at=drive;string expected=@"C:\";
    string[] segments=path.Substring(3).Split('\\');
    for(int i=0;i<segments.Length;i++){paths.AssertCurrentWindow();expected=Path.Combine(expected,segments[i]);at=Relative(at,segments[i],i<segments.Length-1,false,paths.Owner);imagePins.Add(at);Read(at,expected,i<segments.Length-1);paths.AssertCurrentWindow();}
+   Fact before=Read(at,path,false);
+   Require(!expectedSize.HasValue||before.Size==expectedSize.Value);
    SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),at,GetCurrentProcess(),out copy,0,false,2));
    using(copy)using(var file=new FileStream(copy,FileAccess.Read))using(var sha=SHA256.Create())Require(BitConverter.ToString(sha.ComputeHash(file)).Replace("-","").ToLowerInvariant()==hash);
+   Require(Same(before,Read(at,path,false)));
   }
   internal void StartFixed(string role){
    Require(Environment.CurrentManagedThreadId==ownerThread);
@@ -1282,11 +1491,17 @@ internal static class DevelopmentRecoveryPathGuard {
   void StartFixedCore(string role){
    Check();paths.RequirePinnedManifest();Require(started<2&&(role=="NODE"||role=="TUNNEL")&&!roles.Contains(role));
    string image=role=="NODE"?@"C:\Program Files\nodejs\node.exe":@"C:\Windows\System32\OpenSSH\ssh.exe";
-   string imageHash=role=="NODE"?"9a4eb5f1c29c6a2e93852ead46b999e284a6a5ca8bab4d4e241d587d025a52de":"98d447730047f5df91373e852d057928a921c3d1e89938700ab656ba84b19dc8";
-   PinImage(image,imageHash);Check();
+   // Exact Node v24.22.1 image for this P3 runtime only. The SSH pin remains separate.
+   string imageHash=role=="NODE"?"d702daa815eabbff763c7d3808e235cf031cf2ca70211b56847bc72f51e240e5":"98d447730047f5df91373e852d057928a921c3d1e89938700ab656ba84b19dc8";
+   PinImage(image,imageHash,role=="NODE"?(long?)93915464:null);Check();
    string arguments=role=="NODE"?"\""+DataRoot+@"\n4-recovery-01\artifacts\scripts\development-recovery-entry.ts"+"\"":"-N -L 127.0.0.1:5546:127.0.0.1:5546 -o ExitOnForwardFailure=yes -o BatchMode=yes -o ControlMaster=no -o ControlPath=none WSL-server";
+   if(role=="NODE"){
+    nodeChannel=new P3OwnedNodeChannel(paths);
+    nodeChannel.Open();
+   }
+   byte[] environmentBytes=paths.BuildChildEnvironment(role);
    SafeFileHandle[] copies=paths.DuplicateSelectedPins();var imageCopies=new List<SafeFileHandle>();
-   IntPtr list=IntPtr.Zero,jobValue=IntPtr.Zero,handleValue=IntPtr.Zero;bool initialized=false;
+   IntPtr list=IntPtr.Zero,jobValue=IntPtr.Zero,handleValue=IntPtr.Zero,environment=IntPtr.Zero;bool initialized=false;
    ProcessInformation created=null;bool retained=false;
    try{
     foreach(var pin in imagePins){SafeFileHandle copy;Require(DuplicateHandle(GetCurrentProcess(),pin,GetCurrentProcess(),out copy,0,true,2));imageCopies.Add(copy);}
@@ -1298,10 +1513,12 @@ internal static class DevelopmentRecoveryPathGuard {
     int count=copies.Length+imageCopies.Count;handleValue=Marshal.AllocHGlobal(checked(count*IntPtr.Size));int index=0;
     foreach(var copy in copies)Marshal.WriteIntPtr(handleValue,IntPtr.Size*index++,copy.DangerousGetHandle());foreach(var copy in imageCopies)Marshal.WriteIntPtr(handleValue,IntPtr.Size*index++,copy.DangerousGetHandle());
     Require(UpdateProcThreadAttribute(list,0,new UIntPtr(0x20002),handleValue,new UIntPtr(checked((uint)(count*IntPtr.Size))),IntPtr.Zero,IntPtr.Zero));
+    environment=Marshal.AllocHGlobal(environmentBytes.Length);
+    Marshal.Copy(environmentBytes,0,environment,environmentBytes.Length);
     Check();var startup=new StartupEx{Startup=new StartupInfo{Size=(uint)Marshal.SizeOf(typeof(StartupEx))},Attributes=list};
-    // CREATE_SUSPENDED + EXTENDED_STARTUPINFO_PRESENT + CREATE_NO_WINDOW. Job은 생성 시 결박한다.
+    // CREATE_SUSPENDED + EXTENDED_STARTUPINFO_PRESENT + CREATE_NO_WINDOW + CREATE_UNICODE_ENVIRONMENT.
     startUnconfirmed=true;
-    bool spawned=CreateProcessW(image,new StringBuilder("\""+image+"\" "+arguments),IntPtr.Zero,IntPtr.Zero,true,0x4|0x80000|0x8000000,IntPtr.Zero,DataRoot+@"\n4-recovery-01\artifacts",ref startup,out unconfirmedStart);
+    bool spawned=CreateProcessW(image,new StringBuilder("\""+image+"\" "+arguments),IntPtr.Zero,IntPtr.Zero,true,0x4u|0x80000u|0x8000000u|0x400u,environment,DataRoot+@"\n4-recovery-01\artifacts",ref startup,out unconfirmedStart);
     if(!spawned){
      // Nonzero failure outputs are retained as facts, never adopted as owned handles.
      startUnconfirmed=unconfirmedStart.Process!=IntPtr.Zero||unconfirmedStart.Thread!=IntPtr.Zero||unconfirmedStart.Pid!=0||unconfirmedStart.Tid!=0;
@@ -1315,13 +1532,123 @@ internal static class DevelopmentRecoveryPathGuard {
     bool member;Require(IsProcessInJob(created.Process,job,out member)&&member&&GetProcessId(created.Process)==created.Pid);
     var actual=new StringBuilder(8192);uint capacity=8192;Require(QueryFullProcessImageNameW(created.Process,0,actual,ref capacity)&&String.Equals(actual.ToString(),image,StringComparison.OrdinalIgnoreCase));
     CheckOwner(created.Process,paths.Owner);FileTime begun,ended,kernel,user;Require(GetProcessTimes(created.Process,out begun,out ended,out kernel,out user)&&begun.Ticks>0);
+    created.Created=begun.Ticks;
+    if(role=="NODE")StageOriginalParentObserver(created);
     Check();Require(ResumeThread(created.Thread)==1);
+    if(role=="NODE")originalNode=created;
    }finally{
+    if(environment!=IntPtr.Zero)Marshal.FreeHGlobal(environment);
     // 부분 실패의 자식은 suspended라도 Job 소유로 보존한다. 아직 정상 복귀가 입증됐다고 하지 않는다.
     if(!retained&&created!=null){if(created.Thread!=null)created.Thread.Dispose();if(created.Process!=null)created.Process.Dispose();}
     if(initialized)DeleteProcThreadAttributeList(list);if(list!=IntPtr.Zero)Marshal.FreeHGlobal(list);if(jobValue!=IntPtr.Zero)Marshal.FreeHGlobal(jobValue);if(handleValue!=IntPtr.Zero)Marshal.FreeHGlobal(handleValue);
     foreach(var copy in copies)copy.Dispose();foreach(var copy in imageCopies)copy.Dispose();
    }
+  }
+  [DllImport("kernel32.dll",EntryPoint="DuplicateHandle",SetLastError=true)]
+  static extern bool DuplicateP3ParentIntoChild(IntPtr sourceProcess,IntPtr source,KernelHandle child,out IntPtr target,uint access,bool inherit,uint options);
+  void StageOriginalParentObserver(ProcessInformation node){
+   Check();Require(parentObserverSlot==IntPtr.Zero&&!parentObserverStaged&&children.Contains(node));
+   IntPtr self=GetCurrentProcess();
+   uint pid=GetCurrentProcessId();
+   FileTime begun,ended,kernel,user;
+   // The pseudo-handle is used only as the source of an explicit, minimum-rights duplicate.
+   long parentCreated;
+   using(var view=new KernelHandle(self,false)){
+    Require(pid>0);
+    Require(GetProcessTimes(view,out begun,out ended,out kernel,out user)&&begun.Ticks>0);
+    parentCreated=begun.Ticks;
+   }
+   IntPtr childSlot;
+   bool copied=DuplicateP3ParentIntoChild(self,self,node.Process,out childSlot,0x101000u,false,0);
+   parentObserverSlot=childSlot;
+   Require(copied&&childSlot.ToInt64()>0);
+
+   paths.AssertCurrentWindow();
+   parentObserverCloseUnconfirmed=true;
+   IntPtr rawCopy;
+   if(!DuplicateQaFromChild(node.Process,parentObserverSlot,self,out rawCopy,0,false,2)||rawCopy.ToInt64()<=0){
+    parentObserverUnconfirmedReadback=rawCopy;
+    parentObserverCloseUnconfirmed=parentObserverUnconfirmedReadback!=IntPtr.Zero;
+    throw Denied();
+   }
+   parentObserverReadback=new KernelHandle(rawCopy);
+   uint flags;FileTime observed;
+   Require(GetHandleInformation(parentObserverReadback,out flags)&&flags==0&&GetProcessId(parentObserverReadback)==pid);
+   QaExactProcessAccess(parentObserverReadback,0x101000u);
+   Require(GetProcessTimes(parentObserverReadback,out observed,out ended,out kernel,out user)&&observed.Ticks==parentCreated&&
+    WaitForSingleObject(parentObserverReadback,0)==258);
+   CheckOwner(parentObserverReadback,paths.Owner);
+   paths.AssertCurrentWindow();
+   parentObserverReadback.Dispose();
+   Require(parentObserverReadback.CloseAttempted&&parentObserverReadback.CloseSucceeded);
+   parentObserverCloseUnconfirmed=false;
+   Check();
+   parentObserverStaged=true;
+  }
+  internal void AssertOriginalNodeForProbe(){
+   Check();
+   var node=originalNode;
+   Require(node!=null&&GetProcessId(node.Process)==node.Pid);
+   bool member;Require(IsProcessInJob(node.Process,job,out member)&&member);
+   FileTime begun,ended,kernel,user;
+   Require(GetProcessTimes(node.Process,out begun,out ended,out kernel,out user)&&begun.Ticks==node.Created);
+   Require(WaitForSingleObject(node.Process,0)==258);
+   paths.Check();
+  }
+  void AssertOriginalNodeChannelPeer(){
+   AssertOriginalNodeForProbe();
+   uint pid;Require(GetNamedPipeClientProcessId(nodeChannel.Pipe,out pid)&&pid==originalNode.Pid);
+   AssertOriginalNodeForProbe();
+  }
+  internal void ConnectOriginalNodeChannel(){
+   AssertOriginalNodeForProbe();Require(nodeChannel!=null&&parentObserverStaged&&!nodeChannelAttempted);nodeChannelAttempted=true;
+   var invariant=System.Globalization.CultureInfo.InvariantCulture;
+   nodeChannel.Connect();
+   AssertOriginalNodeChannelPeer();
+   nodeChannel.Expect("ANVIL_P3_HELLO_V1");
+   AssertOriginalNodeChannelPeer();
+   nodeChannel.Send("ANVIL_P3_START_V1|"+paths.ChannelIssued.ToString("o",invariant)+"|"+paths.ChannelUntil.ToString("o",invariant));
+   AssertOriginalNodeChannelPeer();
+   nodeStartSent=true;
+  }
+  internal void RequestOriginalNodeStop(){
+   Require(nodeStartSent&&!nodeStopAttempted);
+   nodeStopAttempted=true;
+   AssertOriginalNodeChannelPeer();
+   nodeChannel.Send("ANVIL_P3_STOP_V1");
+   AssertOriginalNodeChannelPeer();
+   nodeChannel.Expect("ANVIL_P3_CLOSE_RETURNED_V1");
+   AssertOriginalNodeChannelPeer();
+  }
+  static int ReadTcpPort(IntPtr row,int offset){
+   // The DWORD holds the network-order port in its low two bytes; the remaining bytes are unused.
+   int value=Marshal.ReadInt32(row,offset);
+   return ((value&0xff)<<8)|((value>>8)&0xff);
+  }
+  internal void AssertOriginalNodeProbePeer(string clientAddress,int clientPort,string serverAddress,int serverPort){
+   Require(clientAddress=="127.0.0.1"&&serverAddress=="127.0.0.1"&&clientPort>0&&clientPort<=65535&&serverPort==3830&&clientPort!=serverPort);
+   AssertOriginalNodeForProbe();
+   var node=originalNode;
+   // AF_INET / TCP_TABLE_OWNER_PID_ALL. One size query and one read, with no retry on churn.
+   uint size=0;Require(GetExtendedTcpTable(IntPtr.Zero,ref size,false,2,5,0)==122&&size>=4&&size<=4194304);
+   uint allocated=size;
+   IntPtr table=Marshal.AllocHGlobal((int)allocated);
+   try{
+    Require(GetExtendedTcpTable(table,ref size,false,2,5,0)==0&&size>=4&&size<=allocated);
+    // MIB_TCPTABLE_OWNER_PID: DWORD count, then rows of six DWORDs.
+    int count=Marshal.ReadInt32(table);Require(count>=0&&count<=(size-4)/24);
+    const int loopback=0x0100007f;
+    int matches=0;
+    for(int i=0;i<count;i++){
+     IntPtr row=IntPtr.Add(table,4+i*24);
+     // Observe the accepted server connection, whose local/remote tuple reverses the TLS client's.
+     if(Marshal.ReadInt32(row,4)!=loopback||ReadTcpPort(row,8)!=serverPort||Marshal.ReadInt32(row,12)!=loopback||ReadTcpPort(row,16)!=clientPort)continue;
+     matches++;
+     Require(matches==1&&Marshal.ReadInt32(row,0)==5&&unchecked((uint)Marshal.ReadInt32(row,20))==node.Pid);
+    }
+    Require(matches==1);
+   }finally{Marshal.FreeHGlobal(table);}
+   AssertOriginalNodeForProbe();
   }
   internal bool ObserveExit(){
    Require(!disposed&&Environment.CurrentManagedThreadId==ownerThread);
@@ -1343,6 +1670,8 @@ internal static class DevelopmentRecoveryPathGuard {
    Require(Environment.CurrentManagedThreadId==ownerThread);
    if(!disposed){
     if(!ObserveExit())throw new InvalidOperationException("DEVELOPMENT_RECOVERY_TERMINATION_UNCONFIRMED");
+    if(nodeChannel!=null&&!nodeChannel.CloseAfterExit())throw new InvalidOperationException("DEVELOPMENT_RECOVERY_CHANNEL_CLOSE_UNCONFIRMED");
+    if(parentObserverCloseUnconfirmed)throw new InvalidOperationException("DEVELOPMENT_RECOVERY_PARENT_OBSERVER_CLOSE_UNCONFIRMED");
     disposed=true;
     bool unknown=false;
     foreach(var child in children){child.Thread.Dispose();child.Process.Dispose();unknown|=!child.Thread.CloseSucceeded||!child.Process.CloseSucceeded;}
@@ -1363,13 +1692,14 @@ internal static class DevelopmentRecoveryPathGuard {
   OwnedRuntime runtime;
   bool acquireAttempted,startFaulted,cleanupRequested,closeAttempted,released;
 
-  internal void Acquire(DateTime issuedAt,DateTime expiresAt,string commit,IList<ManifestEntry> manifest,string manifestHash){
+  internal void Acquire(DateTime issuedAt,DateTime expiresAt,string commit,IList<ManifestEntry> manifest,string manifestHash,IList<ProtectedReference> protectedReferences){
    Require(ProductionAdapterConnected);
    RequireOwnerThread();
    Require(!acquireAttempted);
    acquireAttempted=true;
    paths=new PathLease("P3",issuedAt,expiresAt);
    paths.PinDeclaredManifest(commit,manifest,manifestHash);
+   paths.PinProtectedReferences(protectedReferences);
    runtime=new OwnedRuntime(paths);
   }
 
@@ -1377,6 +1707,30 @@ internal static class DevelopmentRecoveryPathGuard {
    RequireOwnerThread();
    Require(runtime!=null&&!startFaulted&&!cleanupRequested);
    try{runtime.StartFixed(role);}catch{startFaulted=true;throw;}
+  }
+  internal void ConnectOwnedNodeChannel(){
+   RequireOwnerThread();
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested);
+   try{runtime.ConnectOriginalNodeChannel();}catch{startFaulted=true;throw;}
+  }
+  internal void RequestOwnedNodeStop(){
+   RequireOwnerThread();
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested);
+   runtime.RequestOriginalNodeStop();
+  }
+  // This is source for the owner-thread probe input; liveness alone does not identify the HTTPS peer.
+  internal byte[] ReadOwnedNodeProbeCa(){
+   RequireOwnerThread();
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested&&runtime.NodeProbeAllowed);
+   runtime.AssertOriginalNodeForProbe();
+   byte[] bytes=paths.ReadPinnedProbeCa();
+   runtime.AssertOriginalNodeForProbe();
+   return bytes;
+  }
+  internal void AssertOwnedNodeProbePeer(string clientAddress,int clientPort,string serverAddress,int serverPort){
+   RequireOwnerThread();
+   Require(runtime!=null&&!startFaulted&&!cleanupRequested&&runtime.NodeProbeAllowed);
+   runtime.AssertOriginalNodeProbePeer(clientAddress,clientPort,serverAddress,serverPort);
   }
 
   internal string TryReleaseAfterExit(){

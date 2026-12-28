@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {existsSync,lstatSync,mkdirSync,readFileSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
 import {execFileSync,spawn} from 'node:child_process';
 import {join} from 'node:path';
+import {stripTypeScriptTypes} from 'node:module';
 import {test} from 'node:test';
 
 function r0PowerShell(body:string){
@@ -145,8 +146,10 @@ test('R1 PARTIAL_PIN_FAILURE 소스는 기존 차단 뒤 원 최종 Cleanup만 �
  const source=readFileSync('scripts/development-recovery-host.ps1','utf8');
  const host=source.slice(source.indexOf('function Invoke-DevelopmentRecoveryQaOwnedHost('));
  assert.match(host,/\{\s*(?:#[^\n]+\s*)?throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'\s*if/);
- assert.match(host,/\}\s*elseif\(\$CaseId -ceq 'PARTIAL_PIN_FAILURE'\)\{\s*if\(\$hostState -ceq 'QA_HOST_RETURNED_NOT_OS_VALIDATED'\)\{\s*\$hostState=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot \$RunId \$Commit \$cleanup\s*\}else\{\$hostState='QA_PARTIAL_PIN_FAILURE_UNKNOWN'\}/);
- assert.match(host,/ownedHost=\$ownedHost;observation=\$observation;cleanup=\$cleanup;state=\$hostState;osVerified=\$false;executionAuthorized=\$false/);
+ assert.match(host,/finally\{try\{\$cleanup=\$OwnedHost\.Cleanup\(\)\}catch\{\$returned=\$false\}\}\s*if\(\$returned\)\{\$status=Read-DevelopmentRecoveryQaPartialPinFailureSnapshot \$RunId \$Commit \$cleanup\}/);
+ assert.match(host,/ownedHost=\$OwnedHost;observation=\$observation;cleanup=\$cleanup;state=\$status;osVerified=\$false;executionAuthorized=\$false/);
+ assert.match(host,/\$registeredPartialPinAdapter=\$null\s*\$registeredNativeFactory=\$null[^\n]*\s*if\([^\n]+throw 'DEVELOPMENT_RECOVERY_OS_QA_NOT_AUTHORIZED'/);
+ assert.match(host,/Inspect=\{[^\n]+Assert-DevelopmentRecoveryQaRole3Metadata \$Bytes \$ApprovedCommit\}\s*Load=\{param\(\[byte\[\]\]\$Bytes\) \[Reflection\.Assembly\]::Load\(\$Bytes\)\}/);
 });
 
 const r1ConsumeSetup=`$ErrorActionPreference='Stop';. ./scripts/development-recovery-os-qa.ps1
@@ -271,6 +274,94 @@ try{
  const noEffects={kind:'SIGNED_ADMISSION_SOURCE_ONLY',osVerified:false,executionAuthorized:false};
  assert.deepEqual(actual.valid,{...noEffects,status:'SIGNED_PAIR_MATCHED_SOURCE_ONLY'});
  assert.deepEqual(actual.invalid,Array.from({length:24},()=>({...noEffects,status:'SIGNED_ADMISSION_REJECTED'})));
+});
+
+test('R1 protected caller orders signed approval, one consume, private-byte inspection, and original-owner cleanup',{skip:process.platform!=='win32'},()=>{
+ const result=r1ConsumePowerShell(`
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'scripts/development-recovery-host.ps1'),[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'PS_PARSE_FAILED'}
+foreach($name in @('Invoke-DevelopmentRecoveryQaPartialPinPipeline','Invoke-DevelopmentRecoveryQaOriginalLifecycle','Read-DevelopmentRecoveryQaPartialPinFailureSnapshot')){
+ $fn=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true)
+ if(!$fn){throw ('PIPELINE_FUNCTION_MISSING:'+ $name)}
+ . ([scriptblock]::Create($fn.Extent.Text))
+}
+function Bytes($s){return ,([Text.Encoding]::ASCII.GetBytes($s))}
+function Hash([byte[]]$b){[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b)).ToLowerInvariant()}
+function Sign($key,[byte[]]$b){return ,($key.SignData($b,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation))}
+$issuer=[Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+$ledger=[Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+try{
+ $results=@{}
+ foreach($mode in @('ok','tamper','missing','unknown','duplicate','reenter','replace','inspect-mutation','expired','revoked','load','factory','execute','close')){
+  $events=[Collections.Generic.List[string]]::new()
+  $f=New-Fixture 'r1-pipeline'
+  $dll=[byte[]]@(1,2,3);$f.binding.artifactSha256=Hash $dll
+  $attempt='00000000-0000-4000-8000-000000000091';$decision=$f.decision.decisionId
+  $facts=Read-DevelopmentRecoveryQaPartialPinBindingFields $f.binding $start
+  $hash=Hash (Bytes ("ANVIL.R1.PARTIAL_PIN_FAILURE.BINDING.V1\`n"+$facts.fields))
+  $time=$start.ToString('o')
+  $approval=Bytes (@('ANVIL.R1.PARTIAL_PIN_FAILURE.APPROVAL.V1',$decision,$hash,$attempt,$time) -join "\`n")
+  $status=if($mode -ceq 'unknown'){'UNKNOWN'}elseif($mode -ceq 'duplicate'){'ALREADY_CONSUMED'}else{'COMMITTED'}
+  $receipt=Bytes (@('ANVIL.R1.PARTIAL_PIN_FAILURE.CONSUMPTION.V1',$decision,$hash,(Hash $approval),$attempt,$time,$status) -join "\`n")
+  $context=@{binding=$f.binding;attempt=$attempt;approval=$approval;approvalSignature=(Sign $issuer $approval);issuerSpki=$issuer.ExportSubjectPublicKeyInfo();ledgerSpki=$ledger.ExportSubjectPublicKeyInfo()}
+  $context.issuerPin=Hash $context.issuerSpki;$context.ledgerPin=Hash $context.ledgerSpki
+  if($mode -ceq 'tamper'){$approval[1]=0}
+  $state=@{}
+  $image=[object]::new()
+  $owner=[pscustomobject]@{}
+  $owner|Add-Member ScriptMethod Execute { $events.Add('execute');if($mode -ceq 'execute'){throw 'TEST_EXECUTE'} }
+  $owner|Add-Member ScriptMethod Cleanup {
+   $events.Add('cleanup')
+   if($mode -ceq 'close'){throw 'TEST_CLOSE'}
+   $snapshot=[string[][]]::new(9);$closed='HANDLES_CLOSED_FIXTURE_PRESERVED_NOT_OS_VALIDATED'
+   $snapshot[0]=@('PARTIAL_PIN_FAILURE',$f.binding.runId,$f.binding.commit,'QA_FAILURE_RECEIPT_RECORDED_NOT_OS_VALIDATED','NOT_STARTED','NOT_OS_VALIDATED','NOT_ACCEPTANCE')
+   $snapshot[1]=@();$snapshot[2]=@('NOT_ATTEMPTED',$closed,'NOT_APPLICABLE')
+   $snapshot[3]=@('PARTIAL_PIN_FAILURE','QA_INJECTED_PARTIAL_PIN_FAILURE_NOT_OS_VALIDATED','PARTIAL_ACQUISITION_PRESERVED_UNCONFIRMED',$closed)
+   $snapshot[4]=@('NOT_OBSERVED','NOT_OBSERVED','NOT_OBSERVED');$snapshot[5]=@('NOT_OBSERVED','CHILD_PIN_LIFETIME_NOT_VERIFIED')
+   $snapshot[6]=@('STOP_NOT_REQUESTED','FALLBACK_NOT_REQUESTED','NOT_OBSERVED','NOT_OBSERVED')
+   $snapshot[7]=@('FIXED_QA_IMAGES_NOT_CONNECTED','NOT_OBSERVED','NOT_OBSERVED','EXTERNAL_ARTIFACT_TRUST_NOT_CONNECTED')
+   $snapshot[8]=@('G_NOT_CREATED','G_BODY_NOT_CONNECTED','NOT_OS_VALIDATED')
+   return ,$snapshot
+  }
+  $ports=@{
+   Current={if($events.Contains('inspect')){if($mode -ceq 'revoked'){throw 'REVOKED'};if($mode -ceq 'expired'){return $start.AddSeconds(10)}};return $start}
+   Consume={param($a,$sig,$id,$attemptId)
+    if((Hash $a) -cne (Hash $approval) -or $id -cne $decision -or $attemptId -cne $attempt){throw 'WRONG_REQUEST'}
+    $events.Add('consume')
+    if($mode -ceq 'reenter'){
+     $nested=Invoke-DevelopmentRecoveryQaPartialPinPipeline $context $ports $state
+     $events.Add($nested.state)
+    }
+    if($mode -ceq 'missing'){return};return @{bytes=$receipt;signature=(Sign $ledger $receipt)}
+   }
+   ReadArtifact={$events.Add('read');if($mode -ceq 'replace'){$dll[0]=9};return ,$dll}
+   Inspect={param($bytes,$commit)if((Hash $bytes) -cne $f.binding.artifactSha256 -or $commit -cne $f.binding.commit){throw 'WRONG_BYTES'};$events.Add('inspect');if($mode -ceq 'inspect-mutation'){$bytes[0]=9}}
+   Load={param($bytes)if((Hash $bytes) -cne $f.binding.artifactSha256){throw 'REPLACED'};$events.Add('load');if($mode -ceq 'load'){throw 'TEST_LOAD'};return $image}
+   Create={param($loaded,$run,$commit,$from,$to)if(![object]::ReferenceEquals($loaded,$image) -or $run -cne $f.binding.runId){throw 'WRONG_OWNER'};$events.Add('factory');if($mode -ceq 'factory'){throw 'TEST_FACTORY'};return $owner}
+  }
+  $out=Invoke-DevelopmentRecoveryQaPartialPinPipeline $context $ports $state
+  $again=Invoke-DevelopmentRecoveryQaPartialPinPipeline $context $ports $state
+  $results[$mode]=@{events=@($events);status=$out.state;repeat=$again.state;image=[object]::ReferenceEquals($state.image,$image);owner=[object]::ReferenceEquals($state.ownedHost,$owner);authorized=$out.executionAuthorized;verified=$out.osVerified}
+ }
+ $results|ConvertTo-Json -Depth 5 -Compress
+}finally{$issuer.Dispose();$ledger.Dispose()}
+`);
+ const expected=(events:string[],status:string,image=false,owner=false)=>({
+  events,status,repeat:'QA_PARTIAL_PIN_ATTEMPT_ALREADY_STARTED',image,owner,authorized:false,verified:false,
+ });
+ const prefix=['consume','read','inspect'];
+ const lifecycle=[...prefix,'load','factory','execute','cleanup'];
+ assert.deepEqual(result.ok,expected(lifecycle,'QA_PARTIAL_PIN_FAILURE_CLOSE_OBSERVED_NOT_OS_VALIDATED',true,true));
+ assert.deepEqual(result.reenter,expected(['consume','QA_PARTIAL_PIN_ATTEMPT_ALREADY_STARTED',...lifecycle.slice(1)],'QA_PARTIAL_PIN_FAILURE_CLOSE_OBSERVED_NOT_OS_VALIDATED',true,true));
+ assert.deepEqual(result.tamper,expected([],'QA_PARTIAL_PIN_APPROVAL_REJECTED'));
+ for(const mode of ['missing','unknown','duplicate'])assert.deepEqual(result[mode],expected(['consume'],'QA_PARTIAL_PIN_CONSUMPTION_UNCONFIRMED'));
+ assert.deepEqual(result.replace,expected(['consume','read'],'QA_PARTIAL_PIN_ARTIFACT_REJECTED'));
+ assert.deepEqual(result['inspect-mutation'],expected(prefix,'QA_PARTIAL_PIN_ARTIFACT_REJECTED'));
+ for(const mode of ['expired','revoked'])assert.deepEqual(result[mode],expected(prefix,'QA_PARTIAL_PIN_CURRENTNESS_UNCONFIRMED'));
+ assert.deepEqual(result.load,expected([...prefix,'load'],'QA_PARTIAL_PIN_HOST_UNCONFIRMED'));
+ assert.deepEqual(result.factory,expected([...prefix,'load','factory'],'QA_PARTIAL_PIN_HOST_UNCONFIRMED',true));
+ for(const mode of ['execute','close'])assert.deepEqual(result[mode],expected(lifecycle,'QA_PARTIAL_PIN_FAILURE_UNKNOWN',true,true));
 });
 
 function r1FileWorker(run:string,decisionId:string){
@@ -519,6 +610,202 @@ test('복구 entry는 현재 OS 미검증 상태에서 main·timer를 실행하�
  assert.equal(called,0);
 });
 
+test('P3 owned startup/STOP uses one shared app owner and reports bounded uncertainty without retry',async()=>{
+ const entry=await import('../../../scripts/development-recovery-entry.ts');
+ const source=readFileSync('scripts/development-recovery-entry.ts','utf8');
+ const first=source.indexOf('type RecoveryOwnedApp='),last=source.indexOf('export async function runDevelopmentRecoveryEntry(');
+ assert(first>=0&&last>first,'OWNED_LIFECYCLE_SOURCE_MISSING');
+ const lifecycle=new Function('prepareRecoveryDeadline','prepareRecoveryLifetime','checkRecoveryLifetime',
+  stripTypeScriptTypes(source.slice(first,last))+'\nreturn runOwnedRecoveryApp;')(
+  entry.prepareRecoveryDeadline,entry.prepareRecoveryLifetime,entry.checkRecoveryLifetime,
+ );
+ const begin=100000;
+ const fixture=()=>{
+  let wall=begin,mono=0;
+  const events:string[]=[];
+  const timers=new Map<()=>void,number>();
+  let sendStop!:(value:'STOP')=>void;
+  const stop=new Promise<'STOP'>(resolve=>{sendStop=resolve;});
+  const app={async start(){events.push('start');},async close(){events.push('close');}};
+  const channel={issuedAt:begin,expiresAt:begin+60000,assertCurrent(){},receiveStop(){return stop;}};
+  const clock={wallNow:()=>wall,monotonicNow:()=>mono,
+   schedule(fire:()=>void,ms:number){timers.set(fire,wall+ms);return()=>{timers.delete(fire);};}};
+  const tick=(ms:number)=>{
+   wall+=ms;mono+=ms;
+   for(const [fire,at] of timers)if(at<=wall){timers.delete(fire);fire();}
+  };
+  const owner:{app?:typeof app;attempted?:boolean}={};
+  const run=()=>lifecycle(channel,()=>{events.push('construct');return app;},owner,clock,()=>events.push('ready'));
+  return {app,channel,owner,events,run,tick,sendStop,timers};
+ };
+ const turn=()=>new Promise<void>(resolve=>setImmediate(resolve));
+
+ const good=fixture(),ran=good.run();
+ await turn();
+ assert.deepEqual(good.events,['construct','start','ready']);
+ assert.equal(await good.run(),'UNKNOWN');
+ good.sendStop('STOP');good.sendStop('STOP');
+ assert.equal(await ran,'CLOSE_RETURNED_NOT_EXIT_VERIFIED');
+ assert.equal(good.owner.app,good.app);
+ assert.deepEqual(good.events,['construct','start','ready','close']);
+ assert.equal(good.timers.size,0);
+
+ const expired=fixture();
+ expired.tick(30000);
+ assert.equal(await expired.run(),'UNKNOWN');
+ assert.deepEqual(expired.events,[]);
+ const denied=fixture();
+ denied.channel.assertCurrent=()=>{throw Error('PRIVATE');};
+ assert.equal(await denied.run(),'UNKNOWN');
+ assert.deepEqual(denied.events,[]);
+
+ const startup=fixture();
+ startup.app.start=async()=>{startup.events.push('start');throw Error('PRIVATE');};
+ assert.equal(await startup.run(),'UNKNOWN');
+ assert.equal(startup.owner.app,startup.app);
+ assert.deepEqual(startup.events,['construct','start','close']);
+
+ const pending=fixture();
+ let settleStart!:()=>void;
+ const startSettled=new Promise<void>(resolve=>{settleStart=resolve;});
+ pending.app.start=()=>{pending.events.push('start');return startSettled;};
+ pending.app.close=async()=>{pending.events.push('close');await startSettled;};
+ const duringStart=pending.run();
+ await turn();pending.sendStop('STOP');await turn();
+ assert.deepEqual(pending.events,['construct','start','close']);
+ settleStart();
+ assert.equal(await duringStart,'CLOSE_RETURNED_NOT_EXIT_VERIFIED');
+ assert.deepEqual(pending.events,['construct','start','close']);
+
+ const lost=fixture(),late=lost.run();
+ await turn();
+ lost.tick(30000);
+ assert.equal(await late,'UNKNOWN');
+ assert.deepEqual(lost.events,['construct','start','ready','close']);
+
+ const close=fixture();
+ close.app.close=async()=>{close.events.push('close');throw Error('PRIVATE');};
+ const closing=close.run();
+ await turn();close.sendStop('STOP');
+ assert.equal(await closing,'UNKNOWN');
+ assert.equal(close.owner.app,close.app);
+ assert.equal(await close.run(),'UNKNOWN');
+ assert.deepEqual(close.events,['construct','start','ready','close']);
+ assert.equal(close.timers.size,0);
+
+ const pendingClose=fixture();
+ pendingClose.app.close=()=>{pendingClose.events.push('close');return new Promise(()=>{});};
+ const unconfirmed=pendingClose.run();
+ await turn();pendingClose.sendStop('STOP');await turn();
+ pendingClose.tick(45000);
+ assert.equal(await unconfirmed,'UNKNOWN');
+ assert.equal(pendingClose.owner.app,pendingClose.app);
+ assert.equal(pendingClose.timers.size,0);
+});
+
+test('P3 shared app runtime is inert until started, closes its original owner once, and keeps unconfirmed close',async t=>{
+ const effects:string[]=[];
+ let failListen=false,failClose=false,holdListen:Promise<void>|undefined;
+ const webRoot=new URL('../../../apps/web/dist/index.html',import.meta.url).href;
+ const appPath=new URL('../../../apps/server/app.ts',import.meta.url).href;
+ const mainPath=new URL('../../../apps/server/main.ts',import.meta.url).href;
+ const env={
+  ANVIL_TLS_KEY:'fixture-key',ANVIL_TLS_CERT:'fixture-cert',ANVIL_DB_CONFIG:'fixture-db',ANVIL_AUTH_CONFIG:'fixture-auth',
+  ANVIL_HOST:'127.0.0.1',ANVIL_PORT:'3830',
+ };
+ const files=new Map<string,string>([
+  ['fixture-key','fixture'],['fixture-cert','fixture'],[webRoot,'fixture'],
+  ['fixture-db',JSON.stringify({host:'127.0.0.1',port:5546,database:'anvil_v3_development',user:'anvil_v3_app',
+   password:'a'.repeat(64),application_name:'anvil-v3-development',connectionTimeoutMillis:5000})],
+  ['fixture-auth',JSON.stringify({kind:'ANVIL_AUTH_KEY_V1',installationId:'00000000-0000-4000-8000-000000000001',
+   fingerprintKey:'b'.repeat(64),origin:'https://localhost:3830'})],
+ ]);
+ t.mock.module('node:fs/promises',{exports:{...await import('node:fs/promises'),async readFile(path:string|URL,encoding?:string){
+  effects.push('read');
+  const value=files.get(String(path));
+  if(value===undefined)throw Error('UNEXPECTED_READ');
+  return encoding?value:Buffer.from(value);
+ }}});
+ t.mock.module('pg',{exports:{Pool:class {
+  constructor(){effects.push('pool');}
+  on(){}
+  async end(){effects.push('pool.end');}
+ }}});
+ t.mock.module(appPath,{exports:{buildApp(_options:unknown,_root:unknown,access:{origin:string}){
+  assert.equal(access.origin,'https://localhost:3830');
+  effects.push('app');let hook:(()=>Promise<void>)|undefined;
+  return {
+   addHook(_name:string,work:()=>Promise<void>){hook=work;},
+   async listen(options:unknown){assert.deepEqual(options,{host:'127.0.0.1',port:3830});effects.push('listen');await holdListen;if(failListen)throw Error('PRIVATE_LISTEN');},
+   async close(){effects.push('app.close');if(failClose)throw Error('PRIVATE_CLOSE');await hook?.();},
+  };
+ }}});
+ const {createDevelopmentAppRuntime,runDevelopmentServer}=await import(mainPath);
+ assert.equal(effects.length,0);
+ const recovery=await import('../../../scripts/development-recovery-entry.ts');
+ await assert.rejects(recovery.runDevelopmentRecoveryEntry({start:()=>createDevelopmentAppRuntime(env).start(),schedule:()=>{effects.push('timer');}}),/DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED/);
+ assert.equal(effects.length,0);
+
+ const owned=createDevelopmentAppRuntime(env);
+ assert.equal(effects.length,0);
+ const unopened=createDevelopmentAppRuntime(env);
+ await unopened.close();
+ await assert.rejects(unopened.start(),/DEVELOPMENT_RUNTIME_ALREADY_CLOSED/);
+ assert.equal(effects.length,0);
+ let releaseListen!:()=>void;
+ holdListen=new Promise<void>(resolve=>{releaseListen=resolve;});
+ const started=owned.start();
+ assert.equal(owned.start(),started);
+ const closed=owned.close();
+ assert.equal(owned.close(),closed);
+ assert(!effects.includes('app.close'));
+ releaseListen();
+ await Promise.all([started,closed]);
+ assert.deepEqual(effects.slice(-5),['pool','app','listen','app.close','pool.end']);
+ assert.equal(effects.filter(x=>x==='listen').length,1);
+ holdListen=undefined;
+
+ const uncertain=createDevelopmentAppRuntime(env);
+ failListen=true;failClose=true;
+ await assert.rejects(uncertain.start(),/PRIVATE_LISTEN/);
+ const attemptedClose=uncertain.close();
+ await assert.rejects(attemptedClose,/PRIVATE_CLOSE/);
+ assert.equal(uncertain.close(),attemptedClose);
+ await assert.rejects(uncertain.start(),/PRIVATE_LISTEN/);
+ assert.equal(effects.filter(x=>x==='app.close').length,2);
+
+ // Exercise the actual normal-entry wrapper, with signals and log output intercepted.
+ failListen=false;failClose=false;
+ const signals=new Map<string,()=>Promise<void>>();
+ const once=process.once.bind(process),remove=process.removeListener.bind(process);
+ t.mock.method(process,'once',(event:string,listener:()=>Promise<void>)=>{
+  if(event==='SIGINT'||event==='SIGTERM'){signals.set(event,listener);return process;}
+  return once(event,listener);
+ });
+ t.mock.method(process,'removeListener',(event:string,listener:()=>Promise<void>)=>{
+  if(signals.get(event)===listener){signals.delete(event);return process;}
+  return remove(event,listener);
+ });
+ const messages:string[]=[];
+ t.mock.method(console,'log',(value:string)=>messages.push(value));
+ t.mock.method(console,'error',(value:string)=>messages.push(value));
+ await runDevelopmentServer(env);
+ assert.deepEqual(messages,['ANVIL_DEVELOPMENT_HTTPS_READY port=3830 scope=process-only']);
+ assert.deepEqual([...signals.keys()],['SIGINT','SIGTERM']);
+ await signals.get('SIGTERM')!();
+ assert.equal(signals.size,0);
+ assert.deepEqual(effects.slice(-2),['app.close','pool.end']);
+ const previousExit=process.exitCode;
+ try{
+  failListen=true;
+  await runDevelopmentServer(env);
+  assert.match(messages.at(-1)!,/^ANVIL_START_FAILED:/);
+  assert(!messages.some(line=>line.includes('PRIVATE_LISTEN')));
+  assert.equal(process.exitCode,1);
+ }finally{process.exitCode=previousExit;}
+ assert.match(readFileSync(new URL(mainPath),'utf8'),/if\s*\(import\.meta\.main\)\s*await runDevelopmentServer\(\);/);
+});
+
 test('종료 계획은 30분 한 창과 만료 전 정상 종료·15초 관측을 결박한다',async()=>{
  const path='../../../scripts/development-recovery-entry.ts';
  assert.ok(existsSync(new URL(path,import.meta.url)),'기한 계산 소스 부재');
@@ -661,7 +948,7 @@ test('C# 소스: runtime 부분 획득 및 종료·close 불명은 PathLease 해
  assert.match(runtime,/children\.Add\(created\);[\s\S]+Require\(ResumeThread\(created\.Thread\)==1\);/);
  assert.match(runtime,/foreach\(var child in children\)exited&=WaitForSingleObject\(child\.Process,0\)==0;\s*return exited&&ActiveCount\(\)==0;/);
  const release=runtime.slice(runtime.indexOf('public void Dispose()'));
- assert.match(release,/if\(!ObserveExit\(\)\)throw [^\n]+;\s*disposed=true;/);
+ assert.match(release,/if\(!ObserveExit\(\)\)throw [^\n]+;\s*if\(nodeChannel!=null&&!nodeChannel\.CloseAfterExit\(\)\)throw [^\n]+;\s*if\(parentObserverCloseUnconfirmed\)throw [^\n]+;\s*disposed=true;/);
  assert.match(release,/unknown\|=!child\.Thread\.CloseSucceeded\|\|!child\.Process\.CloseSucceeded;[\s\S]+unknown\|=!imagePins\[i\]\.CloseSucceeded;/);
  assert.match(release,/job\.Dispose\(\);unknown\|=!job\.CloseSucceeded;\s*PathPinsMayBeReleased=!unknown;\s*}\s*if\(!PathPinsMayBeReleased\)throw [^\n]+;\s*paths\.Dispose\(\);/);
 });
@@ -692,10 +979,175 @@ test('C# source: the production host boundary acquires the original pair once an
  const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
  const host=source.slice(source.indexOf('internal sealed class ProductionHostRun'),source.indexOf('struct QaSecurityAttributes'));
  assert.match(host,/readonly int ownerThread=Environment\.CurrentManagedThreadId;/);
- assert.match(host,/internal void Acquire\([^\n]+\)\{\s*Require\(ProductionAdapterConnected\);\s*RequireOwnerThread\(\);\s*Require\(!acquireAttempted\);\s*acquireAttempted=true;\s*paths=new PathLease\("P3",issuedAt,expiresAt\);\s*paths\.PinDeclaredManifest\(commit,manifest,manifestHash\);\s*runtime=new OwnedRuntime\(paths\);/);
+ assert.match(host,/internal void Acquire\([^\n]+\)\{\s*Require\(ProductionAdapterConnected\);\s*RequireOwnerThread\(\);\s*Require\(!acquireAttempted\);\s*acquireAttempted=true;\s*paths=new PathLease\("P3",issuedAt,expiresAt\);\s*paths\.PinDeclaredManifest\(commit,manifest,manifestHash\);\s*paths\.PinProtectedReferences\(protectedReferences\);\s*runtime=new OwnedRuntime\(paths\);/);
  assert.match(host,/void RequireOwnerThread\(\)\{\s*Require\(Environment\.CurrentManagedThreadId==ownerThread\);\s*\}/);
  assert.match(source,/static readonly bool ProductionAdapterConnected=false;/);
  assert.match(source,/static readonly bool QaAdapterConnected=false;/);
+});
+
+test('C# source: P3 acquisition requires the exact separate protected references before Job creation',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const host=source.slice(source.indexOf('internal sealed class ProductionHostRun'),source.indexOf('struct QaSecurityAttributes'));
+ const lease=source.slice(source.indexOf('internal sealed class PathLease'),source.indexOf('internal sealed class ManifestEntry'));
+ assert.match(host,/paths\.PinDeclaredManifest\(commit,manifest,manifestHash\);\s*paths\.PinProtectedReferences\(protectedReferences\);\s*runtime=new OwnedRuntime\(paths\);/);
+ assert.match(source,/string\[\] requiredPaths=\{"auth\.json","db-app\.json","dev-tls-20261129\/server\.key\.pem","dev-tls-20261129\/server\.cert\.pem","dev-tls-20261129\/ca\.cer"\};/);
+ assert.match(lease,/Require\(input!=null&&input\.Count==requiredPaths\.Length\);/);
+ assert.match(lease,/Require\(entry!=null&&Array\.IndexOf\(requiredPaths,entry\.Path\)>=0&&!expected\.ContainsKey\(entry\.Path\)&&entry\.Size>0[^\n]*\);/);
+ assert.match(lease,/foreach\(string path in requiredPaths\)[\s\S]*Require\(reference\.Before\.Size==entry\.Size\);\s*VerifyPinnedHash\(reference,entry\.Hash\);[\s\S]*protectedReferencesSealed=true;/);
+ assert.match(lease,/internal void RequirePinnedManifest\(\)\{Check\(\);Require\(phase=="P3"&&manifestSealed&&protectedReferencesSealed/);
+ assert.match(source,/internal OwnedRuntime\(PathLease lease\)\{\s*Require\(ProductionAdapterConnected\);Require\(lease!=null\);paths=lease;paths\.AttachRuntime\(this\);\s*try\{\s*job=CreateJobObjectW/);
+});
+
+test('C# source: P3 references reuse retained pins and keep their handles out of existing child inheritance',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const lease=source.slice(source.indexOf('internal sealed class PathLease'),source.indexOf('internal sealed class ManifestEntry'));
+ assert.match(lease,/var reference=Child\(directory,segments\[segments\.Length-1\],false\);\s*RetainProtectedReference\(reference\);/);
+ assert.match(lease,/void RetainProtectedReference\(Pin pin\)\{\s*protectedReferencePins\.Add\(pin\);\s*Security\(pin\.Handle,user,false\);\s*Fresh\(\);\s*\}/);
+ assert.match(lease,/foreach\(var pin in pins\)\{Fresh\(\);Require\(Same\(pin\.Before,Read\(pin\.Handle,pin\.Before\.Path,pin\.Before\.Directory\)\)\);if\(protectedReferencePins\.Contains\(pin\)\)Security\(pin\.Handle,user,false\);Fresh\(\);\}/);
+ assert.match(lease,/foreach\(var pin in pins\)\{if\(protectedReferencePins\.Contains\(pin\)\)continue;SafeFileHandle copy;/);
+ assert.match(lease,/protectedReferencesSealed=true;\s*\}catch\{resourceFaulted=true;throw;\}/);
+ assert.match(source,/leaf!="auth\.json"&&leaf!="db-app\.json"&&leaf!="bootstrap\.json"/);
+});
+
+test('C# source: P3 Node environment is made from the sealed reference pins; SSH gets no app inputs',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const lease=source.slice(source.indexOf('internal sealed class PathLease'),source.indexOf('internal sealed class ManifestEntry'));
+ assert.match(lease,/string ProtectedReferencePath\(string unixRelativePath\)[\s\S]*pathIndex\.TryGetValue\(expected,out pin\)&&protectedReferencePins\.Contains\(pin\)&&!pin\.Before\.Directory&&pin\.Before\.Path==expected[\s\S]*return pin\.Before\.Path;/);
+ const environment=lease.slice(lease.indexOf('internal byte[] BuildChildEnvironment('),lease.indexOf('internal SafeFileHandle[] DuplicateSelectedPins()'));
+ assert.match(environment,/RequirePinnedManifest\(\);\s*Require\(role=="NODE"\|\|role=="TUNNEL"\);/);
+ assert.match(environment,/new SortedDictionary<string,string>\(StringComparer\.OrdinalIgnoreCase\)/);
+ const node=environment.split('if(role=="NODE"){')[1]?.split('\n   }')[0]??'';
+ assert.deepEqual([...node.matchAll(/environment\.Add\("([^"]+)",([^\n;]+)\);/g)].map(match=>[match[1],match[2]]),[
+  ['ANVIL_AUTH_CONFIG','ProtectedReferencePath("auth.json")'],
+  ['ANVIL_DB_CONFIG','ProtectedReferencePath("db-app.json")'],
+  ['ANVIL_HOST','"127.0.0.1"'],
+  ['ANVIL_PORT','"3830"'],
+  ['ANVIL_TLS_CERT','ProtectedReferencePath("dev-tls-20261129/server.cert.pem")'],
+  ['ANVIL_TLS_KEY','ProtectedReferencePath("dev-tls-20261129/server.key.pem")'],
+ ]);
+ assert.equal((environment.match(/ANVIL_/g)??[]).length,6);
+ assert.doesNotMatch(environment,/GetEnvironmentVariable|NODE_OPTIONS|ANVIL_ORIGIN|ANVIL_ARTIFACT_ROOT|ANVIL_EXPORT_ROOT/);
+ assert.match(environment,/foreach\(var pair in environment\)block\.Append\(pair\.Key\)\.Append\('='[^;]+\.Append\('\\0'\);\s*block\.Append\('\\0'\);\s*return Encoding\.Unicode\.GetBytes\(block\.ToString\(\)\);/);
+});
+
+test('C# source: P3 CreateProcess receives a private Unicode block and frees it after the call and on failure',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const runtime=source.slice(source.indexOf('void StartFixedCore('),source.indexOf('internal bool ObserveExit()'));
+ assert.match(runtime,/byte\[\] environmentBytes=paths\.BuildChildEnvironment\(role\);/);
+ assert.match(runtime,/environment=Marshal\.AllocHGlobal\(environmentBytes\.Length\);\s*Marshal\.Copy\(environmentBytes,0,environment,environmentBytes\.Length\);/);
+ assert.match(runtime,/CreateProcessW\([^\n]+true,0x4u\|0x80000u\|0x8000000u\|0x400u,environment,/);
+ assert.match(runtime,/\}finally\{\s*if\(environment!=IntPtr\.Zero\)Marshal\.FreeHGlobal\(environment\);/);
+ assert.match(source,/static readonly bool ProductionAdapterConnected=false;/);
+});
+
+test('C# source: P3 startup pins only the approved Node 24.22.1 bytes before CreateProcess',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const runtime=source.slice(source.indexOf('internal sealed class OwnedRuntime'),source.indexOf('internal sealed class ProductionHostRun'));
+ assert.match(runtime,/string image=role=="NODE"\?@"C:\\Program Files\\nodejs\\node\.exe":@"C:\\Windows\\System32\\OpenSSH\\ssh\.exe";/);
+ assert.match(runtime,/string imageHash=role=="NODE"\?"d702daa815eabbff763c7d3808e235cf031cf2ca70211b56847bc72f51e240e5":"98d447730047f5df91373e852d057928a921c3d1e89938700ab656ba84b19dc8";/);
+ assert.match(runtime,/PinImage\(image,imageHash,role=="NODE"\?\(long\?\)93915464:null\);Check\(\);[\s\S]*CreateProcessW\(image,/);
+ assert.match(runtime,/Fact before=Read\(at,path,false\);[\s\S]*Require\(!expectedSize\.HasValue\|\|before\.Size==expectedSize\.Value\);[\s\S]*DuplicateHandle\(GetCurrentProcess\(\),at,GetCurrentProcess\(\),out copy,0,false,2\)/);
+ assert.match(runtime,/sha\.ComputeHash\(file\)[^\n]*==hash\);\s*Require\(Same\(before,Read\(at,path,false\)\)\);/);
+ assert.doesNotMatch(runtime,/9a4eb5f1c29c6a2e93852ead46b999e284a6a5ca8bab4d4e241d587d025a52de/);
+ const entry=readFileSync('scripts/development-recovery-entry.ts','utf8');
+ assert.match(entry,/function openRegisteredRecoveryParentChannel\(\)[^{]*\{\s*(?:\/\/[^\n]+\s*)+throw Error\('DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED'\);/);
+ assert.match(entry,/const channel=openRegisteredRecoveryParentChannel\(\);\s*const result=await runOwnedRecoveryApp\(channel,async\(\)=>\{\s*const \{createDevelopmentAppRuntime\}=await import\('\.\.\/apps\/server\/main\.ts'\);/);
+ assert.doesNotMatch(entry,/\bfrom\s*['"][^'"]*main\.ts/);
+});
+
+test('C# source: P3 owned pipe opens before Node creation and sends START/STOP only to the original Node peer',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const runtime=source.slice(source.indexOf('internal sealed class OwnedRuntime'),source.indexOf('internal sealed class ProductionHostRun'));
+ assert.match(runtime,/if\(role=="NODE"\)\{\s*nodeChannel=new P3OwnedNodeChannel\(paths\);\s*nodeChannel\.Open\(\);\s*\}[\s\S]*CreateProcessW\(image,/);
+ assert.match(runtime,/void AssertOriginalNodeChannelPeer\(\)\{\s*AssertOriginalNodeForProbe\(\);\s*uint pid;Require\(GetNamedPipeClientProcessId\(nodeChannel\.Pipe,out pid\)&&pid==originalNode\.Pid\);\s*AssertOriginalNodeForProbe\(\);/);
+ assert.match(runtime,/nodeChannel\.Connect\(\);\s*AssertOriginalNodeChannelPeer\(\);\s*nodeChannel\.Expect\("ANVIL_P3_HELLO_V1"\);\s*AssertOriginalNodeChannelPeer\(\);\s*nodeChannel\.Send\(/);
+ assert.match(runtime,/nodeStopAttempted=true;\s*AssertOriginalNodeChannelPeer\(\);\s*nodeChannel\.Send\("ANVIL_P3_STOP_V1"\);\s*AssertOriginalNodeChannelPeer\(\);\s*nodeChannel\.Expect\("ANVIL_P3_CLOSE_RETURNED_V1"\)/);
+ assert.match(source,/internal void ConnectOwnedNodeChannel\(\)\{\s*RequireOwnerThread\(\);[\s\S]*runtime\.ConnectOriginalNodeChannel\(\);/);
+ assert.match(source,/internal void RequestOwnedNodeStop\(\)\{\s*RequireOwnerThread\(\);[\s\S]*runtime\.RequestOriginalNodeStop\(\);/);
+});
+
+test('C# source: P3 owner retains pending pipe I/O and refuses to release path pins if channel close is unknown',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const channel=source.slice(source.indexOf('sealed class P3OwnedNodeChannel'),source.indexOf('internal sealed class OwnedRuntime'));
+ assert.match(channel,/CreateNamedPipeW\([^\n]+0x3u\|0x40000000u\|0x80000u,0x4u\|0x2u\|0x8u,1,256,256/);
+ assert.match(channel,/CancelIoEx\(pipe,overlapped\);[\s\S]*GetOverlappedResult\(pipe,overlapped,out count,false\)/);
+ assert.match(channel,/Math\.Min\(5000-clock\.ElapsedMilliseconds,paths\.ChannelRemainingMilliseconds\(deadline\)\)/);
+ assert.doesNotMatch(channel,/DisconnectNamedPipe|OpenClient\(|GetEnvironmentVariable|QaReportIo|QaRunBinding/);
+ assert.match(channel,/Require\(!pending\);[\s\S]*Marshal\.FreeHGlobal\(data\)/);
+ assert.match(source,/if\(!ObserveExit\(\)\)throw [^\n]+;\s*if\(nodeChannel!=null&&!nodeChannel\.CloseAfterExit\(\)\)throw [^\n]+;\s*if\(parentObserverCloseUnconfirmed\)throw [^\n]+;\s*disposed=true;/);
+ const entry=readFileSync('scripts/development-recovery-entry.ts','utf8');
+ assert.match(entry,/function openRegisteredRecoveryParentChannel\(\)[^{]*\{\s*(?:\/\/[^\n]+\s*)+throw Error\('DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED'\);/);
+});
+
+test('P3 Node-API child source binds the pipe to a retained parent and has no JS registration or load fallback',()=>{
+ const gyp=JSON.parse(readFileSync('native/p03-recovery-parent/binding.gyp','utf8'));
+ assert.deepEqual(gyp.targets[0].sources,['recovery-parent.cc']);
+ assert.deepEqual(gyp.targets[0].conditions,[["OS != 'win' or target_arch != 'x64'",{type:'none'}]]);
+ const child=readFileSync('native/p03-recovery-parent/recovery-parent.cc','utf8');
+ assert.match(child,/bool TakeRegisteredParent\(RegisteredParent&\)[^{]*\{\s*return false;\s*\}/);
+ assert.match(child,/GetNamedPipeServerProcessId\([^;]+server\)[^;]+server == parent_\.pid/);
+ assert.match(child,/GetProcessId\(parent_\.handle\)[^;]+GetProcessTimes\(parent_\.handle,[^;]+WaitForSingleObject\(parent_\.handle, 0\)/s);
+ assert.match(child,/channel\.Open\(retained_registration\)/);
+ assert.match(child,/!claimed && TakeRegisteredParent\(retained_registration\)/);
+ assert.match(child,/PeerCurrent\(\)[\s\S]+Transfer\(Operation::Write, hello,[\s\S]+Transfer\(Operation::Read,[\s\S]+PEER_START/);
+ assert.match(child,/napi_queue_async_work/);
+ assert.match(child,/issued == parent_\.issued && expires == parent_\.expires/);
+ assert.match(child,/GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS \| GET_MODULE_HANDLE_EX_FLAG_PIN/);
+ const parent=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ for(const message of ['ANVIL_P3_HELLO_V1','ANVIL_P3_START_V1|','ANVIL_P3_STOP_V1','ANVIL_P3_CLOSE_RETURNED_V1','anvil-v3-p3-owned-node']){
+  assert(child.includes(message)&&parent.includes(message),message);
+ }
+ assert.match(child,/CancelIoEx\(pipe_, &io_\.overlapped\)[\s\S]*GetOverlappedResult/);
+ assert.match(child,/if \(io_\.pending\) return false;/);
+ assert.doesNotMatch(child,/\bOpenProcess\b|GetEnvironmentVariable|GetCommandLine|WaitNamedPipe|napi_get_value_(?:int|external|bigint)/);
+ const entry=readFileSync('scripts/development-recovery-entry.ts','utf8');
+ assert.match(entry,/function openRegisteredRecoveryParentChannel\(\)[^{]*\{\s*(?:\/\/[^\n]+\s*)+throw Error\('DEVELOPMENT_RECOVERY_OS_NOT_VALIDATED'\);/);
+ assert.doesNotMatch(entry,/\.node['"]|process\.dlopen/);
+});
+
+test('P3 stages an exact parent observer into the original suspended Node without granting child admission',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const runtime=source.slice(source.indexOf('internal sealed class OwnedRuntime'),source.indexOf('internal sealed class ProductionHostRun'));
+ assert.match(runtime,/IsProcessInJob\(created\.Process,job,out member\)&&member[\s\S]*created\.Created=begun\.Ticks;\s*if\(role=="NODE"\)StageOriginalParentObserver\(created\);\s*Check\(\);Require\(ResumeThread/);
+ const stage=runtime.slice(runtime.indexOf('void StageOriginalParentObserver('),runtime.indexOf('internal void AssertOriginalNodeForProbe()'));
+ assert.match(stage,/DuplicateP3ParentIntoChild\(self,self,node\.Process,out childSlot,0x101000u,false,0\)/);
+ assert.match(stage,/parentObserverSlot=childSlot;\s*Require\(copied&&childSlot\.ToInt64\(\)>0\);/);
+ assert.match(stage,/DuplicateQaFromChild\(node\.Process,parentObserverSlot,self,out rawCopy,0,false,2\)/);
+ assert.match(stage,/QaExactProcessAccess\(parentObserverReadback,0x101000u\);[\s\S]*observed\.Ticks==parentCreated/);
+ assert.match(stage,/parentObserverReadback\.Dispose\(\);\s*Require\(parentObserverReadback\.CloseAttempted&&parentObserverReadback\.CloseSucceeded\);/);
+ assert.match(runtime,/if\(parentObserverCloseUnconfirmed\)throw new InvalidOperationException\("DEVELOPMENT_RECOVERY_PARENT_OBSERVER_CLOSE_UNCONFIRMED"\)/);
+ assert.doesNotMatch(stage,/OpenProcess|Environment\.Set|Console\.|CreateProcess/);
+ assert.match(readFileSync('native/p03-recovery-parent/recovery-parent.cc','utf8'),/bool TakeRegisteredParent\(RegisteredParent&\)[^{]*\{\s*return false;\s*\}/);
+ assert.match(readFileSync('.gitattributes','utf8'),/^\*\.cc text eol=lf$/m);
+});
+
+test('C# source: P3 probe reads a bounded CA from the retained pin only while the original Node remains live',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const ca=source.slice(source.indexOf('internal byte[] ReadPinnedProbeCa('),source.indexOf('internal byte[] BuildChildEnvironment('));
+ assert.match(ca,/RequirePinnedManifest\(\);[\s\S]*ProtectedReferencePath\("dev-tls-20261129\/ca\.cer"\)/);
+ assert.match(ca,/reference\.Before\.Size>0&&reference\.Before\.Size<=65536/);
+ assert.match(ca,/DuplicateHandle\(GetCurrentProcess\(\),reference\.Handle,[^\n]+out copy,0,false,2\)/);
+ assert.match(ca,/new FileStream\(copy,FileAccess\.Read\)[\s\S]*stream\.Position=0;[\s\S]*stream\.ReadByte\(\)==-1/);
+ assert.match(ca,/actual==probeCaHash[\s\S]*Check\(\);\s*return bytes;/);
+ assert.doesNotMatch(ca,/File\.Read|new FileStream\([^,]*Path|new FileStream\([^,]*string/);
+ const runtime=source.slice(source.indexOf('internal sealed class OwnedRuntime'),source.indexOf('struct QaSecurityAttributes'));
+ assert.match(runtime,/created\.Created=begun\.Ticks;\s*if\(role=="NODE"\)StageOriginalParentObserver\(created\);\s*Check\(\);Require\(ResumeThread\(created\.Thread\)==1\);\s*if\(role=="NODE"\)originalNode=created;/);
+ assert.match(runtime,/void AssertOriginalNodeForProbe\(\)[\s\S]*Check\(\);[\s\S]*GetProcessId\(node\.Process\)==node\.Pid[\s\S]*IsProcessInJob\(node\.Process,job,out member\)&&member[\s\S]*begun\.Ticks==node\.Created[\s\S]*WaitForSingleObject\(node\.Process,0\)==258/);
+ assert.match(runtime,/internal byte\[\] ReadOwnedNodeProbeCa\(\)\{\s*RequireOwnerThread\(\);\s*Require\(runtime!=null&&!startFaulted&&!cleanupRequested&&runtime\.NodeProbeAllowed\);\s*runtime\.AssertOriginalNodeForProbe\(\);\s*byte\[\] bytes=paths\.ReadPinnedProbeCa\(\);\s*runtime\.AssertOriginalNodeForProbe\(\);\s*return bytes;/);
+});
+
+test('C# source: P3 checks a unique established reversed TCP tuple against the original Node around a bounded owner-table read',()=>{
+ const source=readFileSync('scripts/development-recovery-path-guard.cs','utf8');
+ const method=source.slice(source.indexOf('internal void AssertOriginalNodeProbePeer('),source.indexOf('internal bool ObserveExit()'));
+ assert.match(source,/DllImport\("iphlpapi\.dll"\)[^\n]*GetExtendedTcpTable\(/);
+ assert.match(method,/AssertOriginalNodeForProbe\(\);[\s\S]*uint size=0;Require\(GetExtendedTcpTable\(IntPtr\.Zero,ref size,false,2,5,0\)==122&&size>=4&&size<=4194304\);/);
+ assert.match(method,/GetExtendedTcpTable\(table,ref size,false,2,5,0\)==0&&size>=4&&size<=allocated/);
+ assert.match(method,/Require\(count>=0&&count<=\(size-4\)\/24\);/);
+ assert.match(method,/Marshal\.ReadInt32\(row,4\)!=loopback\|\|ReadTcpPort\(row,8\)!=serverPort\|\|Marshal\.ReadInt32\(row,12\)!=loopback\|\|ReadTcpPort\(row,16\)!=clientPort/);
+ assert.match(method,/matches\+\+;\s*Require\(matches==1&&Marshal\.ReadInt32\(row,0\)==5&&unchecked\(\(uint\)Marshal\.ReadInt32\(row,20\)\)==node\.Pid\);/);
+ assert.match(method,/Require\(matches==1\);\s*\}finally\{Marshal\.FreeHGlobal\(table\);\}\s*AssertOriginalNodeForProbe\(\);/);
+ assert.doesNotMatch(method,/OpenProcess|GetProcessById/);
+ assert.match(source,/internal void AssertOwnedNodeProbePeer\([^\n]+\)\{\s*RequireOwnerThread\(\);\s*Require\(runtime!=null&&!startFaulted&&!cleanupRequested&&runtime\.NodeProbeAllowed\);\s*runtime\.AssertOriginalNodeProbePeer/);
 });
 
 test('C# source: the host retains the original pair after partial start, unconfirmed exit, or failed close',()=>{

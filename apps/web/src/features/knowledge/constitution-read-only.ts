@@ -1,3 +1,4 @@
+import {Help} from '../../shell/Help.ts';
 import {createElement as h} from 'react';
 import type {ConstitutionView} from './constitution-api.ts';
 
@@ -12,5 +13,5 @@ export function ConstitutionReadOnly({current,observedAt}:{current:ConstitutionV
    h('pre',{'aria-label':'적용 헌법 원문'},current.source.body),h('p',null,'적용 이유: '+current.application.reason))
    :h('p',null,'프로젝트 적용 헌법 없음'),
   h('p',{className:'meta'},'조회 시각: ',h('time',{dateTime:observedAt},observedAt)),
-  h('p',{className:'meta'},'Agent 전달 미연결 · 준수 여부 미판정. 임무 맥락 묶음 생성·전달·이해 검토가 아닙니다.'));
+  h(Help,{showLabel:true,children:'Agent 전달 미연결 · 준수 여부 미판정. 임무 맥락 묶음 생성·전달·이해 검토가 아닙니다.'}));
 }

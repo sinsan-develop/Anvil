@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useId, useState, useMemo, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { writeCommonCommand, type MethodCommand, type MethodGateway } from './common-api.ts';
@@ -88,7 +89,7 @@ export function MethodReviewPanel({ client, session, source, buffer, onChange, o
   }
   if (source.scope !== (gateway ? 'PROJECT' : 'USER_COMMON') || buffer.ownerUserId && buffer.ownerUserId !== session.user.id) return null;
   return <section className="status-card definition-editor" aria-label="방법론 내용 검토·확정"><h3>내용 검토와 사용자 확정</h3>
-    <p className="meta">버전 {source.ref.version} · {source.ref.contentHash}. 실제 내용을 직접 읽고 판단하세요. 시험 실행·파일 근거를 자동 확인하는 기능은 아닙니다.</p>
+    <p className="meta">버전 {source.ref.version} · {source.ref.contentHash}. 실제 내용을 직접 읽고 판단하세요. <Help>시험 실행·파일 근거를 자동 확인하는 기능은 아닙니다.</Help></p>
     <button disabled={!criteria || locked} onClick={start}>이 방법론 내용 검토 시작</button>
     {work && !matches ? <p role="alert">다른 방법론 버전의 검토 입력이 남아 있습니다. 현재 버전에 자동 적용하지 않습니다.</p> : null}
     {matches && work ? <fieldset disabled={locked}>
@@ -116,7 +117,7 @@ export function MethodReviewPanel({ client, session, source, buffer, onChange, o
     {source.confirmation ? <><p>현재 버전 사용자 확정 이력 있음 · 실행 승인은 별도</p>
       <details key={JSON.stringify([session.user.id,session.clientId,source.ref.id,source.ref.version,source.ref.contentHash,source.confirmation.id])} aria-label="방법론 확정 사건 상세" style={{overflowWrap:'anywhere'}}>
         <summary>저장된 확정 사건 상세 보기</summary>
-        <p className="meta">이 저장 버전의 과거 사용자 확정입니다. 현재 프로젝트 적용·현재 권한·실행 승인·내용 독립검수 합격을 뜻하지 않습니다.</p>
+        <Help showLabel>이 저장 버전의 과거 사용자 확정입니다. 현재 프로젝트 적용·현재 권한·실행 승인·내용 독립검수 합격을 뜻하지 않습니다.</Help>
         <dl><dt>확정 사건 ID</dt><dd>{source.confirmation.id}</dd><dt>저장된 결정</dt><dd>{source.confirmation.decision}</dd><dt>기록 원 시각</dt><dd style={{whiteSpace:'pre-wrap'}}>{source.confirmation.decided_at}</dd><dt>확정 사용자 ID</dt><dd>{source.confirmation.decidedBy}</dd></dl>
         <ul aria-label="확정 당시 검토 참조">{source.confirmation.reviewRefs.map((review,index)=><li key={JSON.stringify([index,review.id,review.targetRef])}><p>검토 ID {review.id}</p><p>기준 버전 {review.criteriaVersion} · 저장 판정 {review.outcome}</p><p>대상 ID {review.targetRef.id} · 대상 버전 {review.targetRef.version}</p><p>대상 내용 지문 {review.targetRef.contentHash}</p></li>)}</ul>
       </details></> : <p>이 버전의 사용자 확정 이력 없음</p>}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import {test,before,after} from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -12,7 +13,7 @@ import {documentDraftHash} from '../../../apps/web/src/features/design-trace/edi
 const nodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(nodes)];
 type ApprovalFixture=ApprovalView&{decision:NonNullable<ApprovalView['decision']>;consumption:NonNullable<ApprovalView['consumption']>;
  candidateActivation:{payload:ActivationInput}};
-async function settle(check:()=>boolean){for(let i=0;i<80;i++){if(check())return;await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}assert.fail('RAM 정착 실패');}
+async function settle(check:()=>boolean){for(const within=waitLimit();within();){if(check())return;await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});}assert.fail('RAM 정착 실패');}
 async function fixture(withBuffer=false,distinctDesign=false,withPlans=false,withDecisions=false,withCandidate=false,candidateFormMismatch=false){
  const f=activationFixture(),previous=f.record();
  if(distinctDesign){previous.snapshot.approvedDesignRef={...previous.snapshot.approvedDesignRef,version:1,contentHash:'b'.repeat(64)};previous.ref.contentHash=await activationHash(previous.snapshot);}

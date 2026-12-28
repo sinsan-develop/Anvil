@@ -2,6 +2,7 @@ import{KnowledgeCorrectionUploadApprovalEditor}from'./KnowledgeCorrectionUploadA
 import{QuarantinedOriginalNotice}from'../design-trace/QuarantinedOriginalNotice.tsx';
 import{useEffect,useRef,useState}from'react';
 import{ApiClient,ApiError}from'../../api/client.ts';
+import { Help } from '../../shell/Help.ts';
 import type{DocumentSession}from'../design-trace/editor-api.ts';
 import{isKnownDocumentRejection,isConfirmedArtifactQuarantine,documentFailure}from'../design-trace/mutation-result.ts';
 import{prepareKnowledgeCorrection,sendKnowledgeCorrection,type KnowledgeCorrectionBuffer,type KnowledgeCorrectionChange}from'./correction-api.ts';
@@ -30,7 +31,7 @@ export function KnowledgeCorrectionForm({client,session,buffer,onChange,onSaved,
  }catch(e){if(!current())return;const a=e instanceof ApiError?e:new ApiError('RESPONSE_INVALID');publish({...b,failure:documentFailure(a),uncertain:isConfirmedArtifactQuarantine(a)?false:b.uncertain||a.code!=='KNOWLEDGE_CORRECTION_PAUSED'&&!isKnownDocumentRejection(a)});if(a.status===401&&current())onAuthenticationLost();}
  finally{if(flight.current===currentEpoch){flight.current=null;locked.current=false;if(current())setActivity({epoch:currentEpoch,busy:false});}}}
  function close(){if(working||approvalBusy||buffer.uncertain||approval?.request?.pending||approval?.request?.uncertain||buffer.pending&&!isKnownDocumentRejection(buffer.failure))return;if((buffer.dirty||buffer.pending)&&!confirm('미저장 정정 입력과 명확히 거절된 명령만 닫을까요? 저장된 원문은 삭제하지 않습니다.'))return;if(current())onChange(null);}
- return<section aria-label="지식 정정 작성"><h3>지식 정정 · 기준 v{buffer.target.ref.version}</h3><p>기존 원문·판단 이유·출처는 보존하고 별도 확정 전인 새 버전을 만듭니다. 종류는 변경하지 않습니다.</p><pre aria-label="정정 전 원문">{buffer.target.body}</pre><p>정정 전 판단 이유: {buffer.target.entry.reason}</p>
+ return<section aria-label="지식 정정 작성"><div className="title-row"><h3>지식 정정 · 기준 v{buffer.target.ref.version}</h3><Help><span>기존 원문·판단 이유·출처는 보존하고 별도 확정 전인 새 버전을 만듭니다.</span><span>종류는 변경하지 않습니다.</span></Help></div><pre aria-label="정정 전 원문">{buffer.target.body}</pre><p>정정 전 판단 이유: {buffer.target.entry.reason}</p>
  <fieldset disabled={working||!!buffer.pending||!!buffer.savedRef}><label>정정 지식 제목<input aria-label="정정 지식 제목" maxLength={200} value={buffer.title} onChange={e=>edit({title:e.target.value})}/></label><label>정정 지식 원문<textarea aria-label="정정 지식 원문" rows={8} value={buffer.body} onChange={e=>edit({body:e.target.value})}/></label><label>정정 지식 판단 이유<textarea aria-label="정정 지식 판단 이유" rows={3} maxLength={20000} value={buffer.reason} onChange={e=>edit({reason:e.target.value})}/></label><label>지식 정정 사유<textarea aria-label="지식 정정 사유" rows={3} maxLength={20000} value={buffer.changeReason} onChange={e=>edit({changeReason:e.target.value})}/></label></fieldset>
  <KnowledgeScopeSummary scope={buffer.target.entry.scope} label="정정 전 지식 관련성"/>
  <KnowledgeScopePicker client={client} buffer={buffer} projectId={buffer.projectId} kind={buffer.target.entry.kind} scope={buffer.scope??buffer.target.entry.scope} disabled={working||!!buffer.pending||!!buffer.savedRef||buffer.uncertain} onChange={scope=>edit({scope})} onAuthenticationLost={onAuthenticationLost}/>

@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -34,7 +35,7 @@ before(async()=>{
 });
 after(()=>{for(const c of channels){c.port1.close();c.port2.close();}for(const[k,v]of saved)if(v)Object.defineProperty(globalThis,k,v);else Reflect.deleteProperty(globalThis,k);});
 const all=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(all)],tick=()=>new Promise<void>(yes=>setImmediate(yes));
-async function wait(check:()=>boolean,container?:MemoryNode){for(let i=0;i<150;i++){if(check())return;await ui.React.act(async()=>{await tick();});}assert.fail('DOM_WAIT: '+container?.textContent);}
+async function wait(check:()=>boolean,container?:MemoryNode){for(const within=waitLimit();within();){if(check())return;await ui.React.act(async()=>{await tick();});}assert.fail('DOM_WAIT: '+container?.textContent);}
 async function mount(realApp=false,existing=false){
  const f=await nodeDecisionFixture(),q=await nodeDecisionTransport(f);if(existing)await q.service.command(f.token,f.csrf,f.command());currentTransport=q.transport;location.hash=`#/projects/${f.pid}/workspace`;
  const container=document.createElement('main');document.body.appendChild(container);const root=ui.createRoot(container),buffers:Record<string,any>={};
@@ -43,8 +44,11 @@ async function mount(realApp=false,existing=false){
  const Host=()=>{const[,update]=ui.React.useState(0);redraw=()=>update((n:number)=>n+1);return ui.React.createElement(ui.NodeDecisionPanel,{...props,storage});};
  const render=async()=>{await ui.React.act(async()=>{root.render(realApp?ui.React.createElement(ui.App):ui.React.createElement(Host));await tick();});};
  const node=(name:string)=>all(container).find(n=>n.attributes.get('aria-label')===name)??all(container).find(n=>n.tagName==='BUTTON'&&n.textContent===name);
- const click=async(name:string)=>{const n=node(name);assert(n,'BUTTON '+name+' '+container.textContent);assert.equal(n.disabled,false,name);await ui.React.act(async()=>{n.dispatchEvent({type:'click',button:0});await tick();});};
- const change=async(name:string,value:string|boolean)=>{const n=node(name);assert(n,'FIELD '+name+' '+container.textContent);await ui.React.act(async()=>{n.value=String(value);if(typeof value==='boolean')n.checked=value;const key=Object.keys(n).find(k=>k.startsWith('__reactProps'));assert(key);const handler=(n as any)[key!].onChange;assert.equal(typeof handler,'function');handler({target:{value:n.value,checked:n.checked}});await tick();});};
+ const locked=(n:any):boolean=>{for(let at=n;at;at=at.parentNode)if(at===n?at.disabled:at.tagName==='FIELDSET'&&at.disabled)return true;return false;};
+ /** 실제 화면은 원 자료 확인 중 입력을 잠근다. 잠긴 동안에는 다음 조작을 하지 않는다. */
+ const unlocked=async(name:string)=>{for(const within=waitLimit();locked(node(name))&&within();)await ui.React.act(async()=>{await tick();});};
+ const click=async(name:string)=>{await unlocked(name);const n=node(name);assert(n,'BUTTON '+name+' '+container.textContent);assert.equal(n.disabled,false,name);await ui.React.act(async()=>{n.dispatchEvent({type:'click',button:0});await tick();});};
+ const change=async(name:string,value:string|boolean)=>{await unlocked(name);const n=node(name);assert(n,'FIELD '+name+' '+container.textContent);await ui.React.act(async()=>{n.value=String(value);if(typeof value==='boolean')n.checked=value;const key=Object.keys(n).find(k=>k.startsWith('__reactProps'));assert(key);const handler=(n as any)[key!].onChange;assert.equal(typeof handler,'function');handler({target:{value:n.value,checked:n.checked}});await tick();});};
  const select=async()=>{await wait(()=>!!node('확정 설계')?.options.find(v=>v.value===f.design.ref.id),container);await change('확정 설계',f.design.ref.id);await wait(()=>node('확정 설계')?.value===f.design.ref.id,container);await change('확정 계획',f.plan.ref.id);await wait(()=>node('확정 계획')?.value===f.plan.ref.id,container);await change('근거 AF02',true);await wait(()=>!node('판단값')?.disabled,container);await change('판단값','GO');await change('판단 이유','사용자가 명시한 판단');};
  await render();return{f,q,container,props,render,node,click,change,select,buffers,authLost:()=>authLost,close:async()=>{q.release();q.releaseRead();await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }

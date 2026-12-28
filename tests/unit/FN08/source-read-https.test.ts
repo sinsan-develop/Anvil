@@ -19,3 +19,8 @@ test('명시 close 후 ISSUE를 시작하거나 토큰을 발급받지 않는다
 test('abort는 pending HTTPS를 닫고 늦은 결과·기한연장·자동 재시도를 허용하지 않는다',async()=>{const{c,f,calls}=client({hang:true}),controller=new AbortController();const pending=c.challenge(f.preflight,signature,controller.signal);controller.abort();await assert.rejects(()=>pending,/SOURCE_READ_CANCELLED/);assert.equal(c.state,'UNKNOWN');assert.equal(calls.length,1);});
 test('실제 ISSUE transport 실패는 raw credential 재발급·자동 재전송 없이 UNKNOWN이다',async()=>{const option:any={};const{c,f,calls}=client(option);await c.challenge(f.preflight,signature);option.error=true;await assert.rejects(()=>c.issue(signature),/SOURCE_READ_RESULT_UNKNOWN/);assert.equal(c.state,'UNKNOWN');assert.equal(calls.length,2);await assert.rejects(()=>c.issue(signature));assert.equal(calls.length,2);});
 test('close는 pending request도 취소하며 외부 abort에 의존하지 않는다',async()=>{const{c,f}=client({hang:true}),controller=new AbortController();const pending=c.challenge(f.preflight,signature,controller.signal).then(()=> 'SUCCESS',()=> 'CANCELLED');c.close();const result=await Promise.race([pending,new Promise(resolve=>setTimeout(()=>resolve('NOT_SETTLED'),50))]);controller.abort();await pending;assert.equal(result,'CANCELLED');assert.equal(c.state,'CLOSED');});
+test('서버 주소는 개발 포트로 고정하지 않지만 https 주소만 받는다',()=>{
+ const f=client().f,make=(origin:string)=>new module.SourceReadHttpsClient({origin,ca:'PUBLIC_FAKE_CA',scope:f.scope,grantRef:f.grantRef});
+ for(const origin of ['https://localhost:3831','https://anvil.example'])assert.equal(make(origin).state,'INIT');
+ for(const origin of ['http://localhost:3830','https://localhost:3830/','https://u:p@localhost:3830','https://localhost:3830/x'])assert.throws(()=>make(origin),/SOURCE_READ_CONFIG_INVALID/);
+});

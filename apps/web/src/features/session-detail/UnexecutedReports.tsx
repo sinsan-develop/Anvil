@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useId,useState} from 'react';
 import {inspectUnexecutedReports} from './unexecuted-reports.ts';
 type Filter='ALL'|'WITH_REPORT'|'WITHOUT_REPORT'|'WITH_PASS';
@@ -5,10 +6,10 @@ type Filter='ALL'|'WITH_REPORT'|'WITHOUT_REPORT'|'WITH_PASS';
 export function UnexecutedReports({unexecuted,tests}:{unexecuted:unknown;tests:unknown}){
  const id=useId(),[query,setQuery]=useState(''),[filter,setFilter]=useState<Filter>('ALL'),[selected,setSelected]=useState<number|null>(null);
  const inspected=inspectUnexecutedReports(unexecuted,tests),term=query.trim().toLowerCase(),rows=inspected.rows.filter(r=>(filter==='ALL'||filter==='WITH_REPORT'&&r.testReports.length>0||filter==='WITHOUT_REPORT'&&r.testReports.length===0||filter==='WITH_PASS'&&r.testReports.some(t=>t.value.status==='PASS'))&&(!term||[r.value.criterionId,r.value.testId,r.value.reason].some(v=>v.toLowerCase().includes(term))));
- return <section aria-label="제출 미실행 보고 탐색"><h4>제출 미실행 보고 탐색</h4><p className="meta">미실행 사유와 상태는 제출자의 보고입니다. 실제 미수행·원인·시험 합격·완료를 판정하지 않으며 같은 조건·시험 ID의 보고만 대조합니다. 중복 보고는 원문 순서를 유지합니다.</p>
+ return <section aria-label="제출 미실행 보고 탐색"><div className="title-row"><h4>제출 미실행 보고 탐색</h4><Help><span>미실행 사유와 상태는 제출자의 보고입니다.</span><span>실제 미수행·원인·시험 합격·완료를 판정하지 않으며 같은 조건·시험 ID의 보고만 대조합니다.</span><span>중복 보고는 원문 순서를 유지합니다.</span></Help></div>
   {inspected.listInvalid?<p role="alert">미실행 목록 형식·범위 미확인 · 전체 제출 원문을 확인하세요.</p>:<>
    {inspected.invalidIndices.length?<p>미실행 형식 미확인 {inspected.invalidIndices.length}건 · 원문 위치 {inspected.invalidIndices.map(n=>n+1).join(', ')} · 정상/완료 보고로 보정하지 않음</p>:null}
-   {inspected.testReportsIncomplete?<p>시험 보고 일부의 형식·범위 미확인 · 연결이 없더라도 동일 시험 보고 부재를 확정하지 않습니다.</p>:null}
+   {inspected.testReportsIncomplete?<p>시험 보고 일부의 형식·범위 미확인 <Help>연결이 없더라도 동일 시험 보고 부재를 확정하지 않습니다.</Help></p>:null}
    <label htmlFor={id+'-association'}>관련 시험 보고</label><select id={id+'-association'} value={filter} onChange={e=>{setFilter(e.target.value as Filter);setSelected(null);}}><option value="ALL">전체 미실행 보고</option><option value="WITH_REPORT">동일 조건·시험 보고 있음</option><option value="WITHOUT_REPORT">대조 가능한 보고 없음</option><option value="WITH_PASS">동일 시험의 PASS 주장 있음</option></select>
    <label htmlFor={id+'-query'}>미실행 조건·시험·사유 찾기</label><input type="search" id={id+'-query'} value={query} onChange={e=>{setQuery(e.target.value);setSelected(null);}}/>
    <p role="status">형식 확인된 미실행 보고 {inspected.rows.length}건 중 {rows.length}건 · 실제 미수행 건수 아님</p>

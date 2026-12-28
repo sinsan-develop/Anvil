@@ -93,7 +93,7 @@ async function host(options:SeedOptions={}){
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(nodes)];
  const buttons=(name:string)=>nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===name);
  const click=async(name:string)=>{const matches=buttons(name);assert.equal(matches.length,1,name+' '+container.textContent.slice(-550));const b=matches[0]!;assert(!b.disabled,name);await ui.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
- const settle=async(check:()=>boolean)=>{const end=Date.now()+2000;while(!check()&&Date.now()<end)await ui.act(async()=>{await new Promise(r=>setTimeout(r,2));});assert(check(),container.textContent.slice(-900));};
+ const settle=async(check:()=>boolean)=>{const end=Date.now()+10000;while(!check()&&Date.now()<end)await ui.act(async()=>{await new Promise(r=>setTimeout(r,2));});assert(check(),container.textContent.slice(-900));};
  const region=(name:string)=>nodes().some(n=>n.getAttribute('aria-label')===name);
  const primary=async()=>{await settle(()=>buttons('기존 인계 기록 조회').length===1);await click('기존 인계 기록 조회');await settle(()=>buttons('이전 작업현황 목록 조회').length===1);await click('이전 작업현황 목록 조회');await settle(()=>buttons('작업현황 원문 '+data.checkpoint.ref.id).length===1);await click('작업현황 원문 '+data.checkpoint.ref.id);await settle(()=>region('이전 작업현황 고정 원문'));};
  const change=async(v:string)=>{await ui.act(async()=>qa.change(v));};

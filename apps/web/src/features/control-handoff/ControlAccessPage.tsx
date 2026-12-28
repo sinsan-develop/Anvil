@@ -1,17 +1,20 @@
+import { Help } from '../../shell/Help.ts';
 import type {ControlAcceptanceChain} from '../../../../server/modules/control-handoff/control-grant.ts';
 import type {ProtectedHandoffSummary} from '../../../../server/modules/control-handoff/control-handoff-protected-summary.ts';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {routeHref} from '../../shell/routes.ts';
+import {ControlTakeoverPanel} from './ControlTakeoverPanel.tsx';
+import {UserHandoffPanel} from './UserHandoffPanel.tsx';
 import {ProjectAccessSummary} from '../projects/ProjectAccessSummary.tsx';
 import {ControlApi,ControlAcceptanceNotReady,same,type ControlSession,type ControlStateResult,type ControlRequestListResult,type ControlRequestReadResult,type HandoffSummaryReadResult,type ControlRef} from './api.ts';
 import {ControlScope,emptyControlBuffer,freezeControlCommand,freezeControlAcceptance,rejectControlAcceptance,unresolvedControlPending,selfRequestCommand,type ControlBuffer,type ControlTicket} from './state.ts';
-interface Props{isCurrent?:()=>boolean;client:ApiClient;projectId:string;session?:ControlSession;buffer?:ControlBuffer|null;onChange?:(expected:string|null,next:ControlBuffer)=>boolean;scope?:ControlScope;onAuthenticationLost:()=>void}
+interface Props{isCurrent?:()=>boolean;client:ApiClient;projectId:string;session?:ControlSession;buffer?:ControlBuffer|null;onChange?:(expected:string|null,next:ControlBuffer)=>boolean;scope?:ControlScope;onSession?:(session:unknown)=>void;onAuthenticationLost:()=>void}
 interface View{acceptanceOwner?:ControlBuffer['pending'];state:ControlStateResult|null;list:ControlRequestListResult|null;request:ControlRequestReadResult|null;summary:HandoffSummaryReadResult|null;headNone:boolean;protectedSummary:ProtectedHandoffSummary|null;protectedHeadState:'NONE'|'UNKNOWN'|null;acceptance:ControlAcceptanceChain['result']|null;error:ApiError|null;busy:boolean}
 const emptyView=():View=>({state:null,list:null,request:null,summary:null,headNone:false,protectedSummary:null,protectedHeadState:null,acceptance:null,error:null,busy:false});
 const labels={activeExecutions:'진행 작업',pendingCommands:'미결 명령',pendingApprovals:'미결 승인',sourceCheckpointRefs:'원본·체크포인트 참조'};
 /** 명시 조작만 원 명령을 보존해 전송한다. 실행 시작·자동 재전송은 하지 않는다. */
-export function ControlAccessPage({isCurrent,client,projectId,session,buffer=null,onChange,scope:parentScope,onAuthenticationLost}:Props){
+export function ControlAccessPage({isCurrent,client,projectId,session,buffer=null,onChange,scope:parentScope,onSession,onAuthenticationLost}:Props){
  const sourceCurrent=()=>!isCurrent||isCurrent();
  const localScope=useRef(new ControlScope()),scope=parentScope??localScope.current;scope.bind(session??null,projectId);
  const live=useRef({client,projectId,session,buffer,onChange});live.current={client,projectId,session,buffer,onChange};
@@ -134,8 +137,10 @@ export function ControlAccessPage({isCurrent,client,projectId,session,buffer=nul
  const canAccept=configured&&!!b?.reason.trim()&&!!request&&!request.current.expired&&request.current.baseControlState==='MATCHED'&&!!protectedSummary&&protectedSummary.snapshot.transferState==='READY'&&Date.parse(protectedSummary.snapshot.validUntil)>Date.now()&&protectedSummary.snapshot.targetActorRef.userId===session?.user.id&&protectedSummary.snapshot.targetClientRef.clientId===session?.clientId&&same(protectedSummary.snapshot.requestRef,request.requestRef)&&summaryConfirmed&&!currentView.busy&&!currentView.error&&!unresolved;
  void ticketRevision;
  return <section aria-label="작업 권한 인계"><h2>작업 권한 인계</h2>
-  <p>내 다른 기기의 인수 요청과 보호요약을 확인하고 명시적으로 수락합니다. 실제 보호 근거가 없으면 수락할 수 없습니다. 실행 작업은 자동 중단·재시작하지 않습니다.</p>
-  <p role="status">조회는 인수 요청·수락·새 권한 발급이 아닙니다. 미확인 자료로 권한을 부여하지 않습니다.</p>
+  {session&&onSession?<ControlTakeoverPanel key={projectId+':'+session.user.id+':'+session.clientId} client={client} projectId={projectId} session={session} onSession={onSession} onAuthenticationLost={onAuthenticationLost}/>:null}
+  {session&&onSession?<UserHandoffPanel key={'user:'+projectId+':'+session.user.id+':'+session.clientId} client={client} projectId={projectId} session={session} onSession={onSession} onAuthenticationLost={onAuthenticationLost}/>:null}
+  <details open={!!pending}><summary>단계별로 확인하며 인계</summary>
+  <p>실제 보호 근거가 없으면 수락할 수 없습니다. <Help><span>조회는 인수 요청·수락·새 권한 발급이 아닙니다. 미확인 자료로 권한을 부여하지 않습니다.</span><span>내 다른 기기의 인수 요청과 보호요약을 확인하고 명시적으로 수락합니다. 실행 작업은 자동 중단·재시작하지 않습니다.</span></Help></p>
   <ProjectAccessSummary key={projectId} client={client} projectId={projectId} name="선택 프로젝트" disabled={false} onAuthenticationLost={onAuthenticationLost}/>
   <section aria-label="현재 제어와 내 기기"><h3>현재 제어와 내 기기</h3>
    <p>현재 사용자 {session?.user.displayName??'미확인'} · 기기 {session?.clientId??'미확인'}</p>
@@ -144,18 +149,16 @@ export function ControlAccessPage({isCurrent,client,projectId,session,buffer=nul
   </section>
   {currentView.busy?<p role="status">조회·결과 확인 중입니다.</p>:null}
   {currentView.error?<p role="alert">{currentView.error.status===404||currentView.error.status===503?'인계 소스가 연결되지 않았거나 조회할 수 없습니다. 사용할 수 있는 상태로 확인되지 않았습니다.':currentView.error.message} ({currentView.error.status||currentView.error.code}) 입력과 명령은 유지했습니다. 현재 제어를 다시 조회하세요.</p>:null}
-  <section aria-label="내 다른 기기 인수 요청"><h3>내 다른 기기 인수 요청</h3>
-   <p>요청 대상은 현재 로그인한 사용자와 이 기기입니다. 서버가 재인증·권한을 다시 확인합니다.</p>
+  <section aria-label="내 다른 기기 인수 요청"><div className="title-row"><h3>내 다른 기기 인수 요청</h3><Help><span>요청 대상은 현재 로그인한 사용자와 이 기기입니다.</span><span>서버가 재인증·권한을 다시 확인합니다.</span><span>확인된 서버 관측 시각 이후 최대 30분입니다.</span><span>위 시각은 서버 관측값이며 이 기기의 현재 시각이 아닙니다.</span></Help></div>
    <label>인수 요청 이유<textarea maxLength={20000} value={b?.reason??''} disabled={!configured||unresolved} onChange={e=>edit('reason',e.target.value)}/></label>
    <label>요청 만료 시각 (UTC)<input type="text" placeholder="YYYY-MM-DDTHH:mm:ss.sssZ" value={b?.expiresAt??''} disabled={!configured||unresolved} onChange={e=>edit('expiresAt',e.target.value)}/></label>
-   <p>확인된 서버 관측 시각 이후 최대 30분입니다. 위 시각은 서버 관측값이며 이 기기의 현재 시각이 아닙니다.</p>
    <button type="button" disabled={!canRequest||!b?.reason.trim()||!b.expiresAt} onClick={prepareRequest}>인수 요청 명령 보존</button>
    <a href={routeHref('settings',projectId)}>로그인·재인증 설정</a>
   </section>
   {pending?<section aria-label="보존된 인계 명령"><h3>보존된 인계 명령</h3><p>{pending.kind==='ACCEPT'?'인수 수락':pending.kind==='PROTECTED_PREPARE'?'보호요약 준비':pending.command.operation==='requestControl'?'인수 요청':'미확인 요약 준비'} · {pending.status}</p>
    {pending.command.operation==='requestControl'?<p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>보존한 요청 이유: {pending.command.payload.reason} · 요청 만료 {pending.command.payload.expiresAt}</p>:pending.kind==='ACCEPT'?<p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>보존한 수락 이유: {pending.command.payload.reason} · 보호요약 {pending.summary.ref.version}</p>:<p>선택한 고정 요청의 요약 준비 명령입니다.</p>}
    {pending.status==='REJECTED'?<p role="status">수락 거절 확인 · 원명령 {pending.command.commandId}. 현재 제어를 다시 조회하고 최신 보호요약과 대상 기기를 확인한 뒤 새 수락 명령을 보존하세요.</p>:<>
-    <p>결과가 불명이면 자동 재전송하지 않습니다. 같은 명령 확인은 원래 식별자와 본문을 사용합니다.</p>
+    <Help showLabel>결과가 불명이면 자동 재전송하지 않습니다. 같은 명령 확인은 원래 식별자와 본문을 사용합니다.</Help>
     <button type="button" disabled={!configured||currentView.busy||pending.status==='SENDING'||pending.status==='CONFIRMED'||!!currentView.error} onClick={()=>void send()}>{pending.status==='UNKNOWN'?'같은 명령 결과 재확인':'보존한 명령 전송'}</button></>}
   </section>:null}
   <section aria-label="인수 요청 목록"><h3>인수 요청 목록</h3>
@@ -171,10 +174,10 @@ export function ControlAccessPage({isCurrent,client,projectId,session,buffer=nul
    <button type="button" disabled={currentView.busy||!!currentView.error} onClick={()=>void loadSummary()}>최신 요약 참조·고정 원문 조회</button>
    <button type="button" disabled={currentView.busy||!!currentView.error} onClick={()=>void loadProtectedSummary()}>최신 보호요약 고정 원문 조회</button>
    {currentView.protectedHeadState?<p>{currentView.protectedHeadState==='NONE'?'보관된 보호요약이 없습니다.':'현재 요청의 보호요약 기준을 확인할 수 없습니다.'}</p>:null}
-   {currentView.headNone?<p>서버 관측에서 이 요청의 요약이 없음을 확인했습니다. 미연결 상태와 다릅니다.</p>:null}
+   {currentView.headNone?<p>서버 관측에서 이 요청의 요약이 없음을 확인했습니다. <Help>미연결 상태와 다릅니다.</Help></p>:null}
   </section>:null}
   {summary&&request?<ControlSummaryView summary={summary} requestExpiresAt={request.snapshot.expiresAt}/>:null}
-  {currentView.protectedSummary?<section aria-label="고정 보호요약"><h3>고정 보호요약</h3><p>보호 검산 {currentView.protectedSummary.snapshot.transferState}</p><p>관측 {currentView.protectedSummary.snapshot.observedAt} · 기한 {currentView.protectedSummary.snapshot.validUntil}</p><dl>{(Object.keys(labels)as(keyof typeof labels)[]).map(key=><div key={key}><dt>{labels[key]}</dt><dd>{currentView.protectedSummary!.snapshot.collections[key].state} · 참조 {currentView.protectedSummary!.snapshot.collections[key].items.length}개</dd></div>)}</dl><p>미확인 항목: {currentView.protectedSummary.snapshot.gaps.join(', ')}</p>{!currentView.busy?<ProtectedSummaryDetails key={ticketRevision} summary={currentView.protectedSummary}/>:null}<p>보관 원문 조회만으로 현재 수락 권한을 만들지 않습니다.</p></section>:null}
+  {currentView.protectedSummary?<section aria-label="고정 보호요약"><div className="title-row"><h3>고정 보호요약</h3><Help>보관 원문 조회만으로 현재 수락 권한을 만들지 않습니다.</Help></div><p>보호 검산 {currentView.protectedSummary.snapshot.transferState}</p><p>관측 {currentView.protectedSummary.snapshot.observedAt} · 기한 {currentView.protectedSummary.snapshot.validUntil}</p><dl>{(Object.keys(labels)as(keyof typeof labels)[]).map(key=><div key={key}><dt>{labels[key]}</dt><dd>{currentView.protectedSummary!.snapshot.collections[key].state} · 참조 {currentView.protectedSummary!.snapshot.collections[key].items.length}개</dd></div>)}</dl><p>미확인 항목: {currentView.protectedSummary.snapshot.gaps.join(', ')}</p>{!currentView.busy?<ProtectedSummaryDetails key={ticketRevision} summary={currentView.protectedSummary}/>:null}</section>:null}
   {protectedSummary?<section aria-label="인수 수락 확인"><label>수락 이유<textarea maxLength={20000} value={b?.reason??''} disabled={!configured||unresolved} onChange={e=>edit('reason',e.target.value)}/></label><label><input type="checkbox" checked={summaryConfirmed} disabled={!configured||unresolved||currentView.busy} onChange={e=>{if(!sourceCurrent()||context.current!==confirmationContext||visibleContext.current!==confirmationContext||client.transport!==confirmationContext.transport||session?.csrfToken!==confirmationContext.csrf||!request)return;setConfirmedSummary(e.target.checked?{context:confirmationContext,requestRef:{...request.requestRef},summaryRef:{...protectedSummary.ref}}:null);}}/>요약과 대상 기기를 확인했습니다.</label></section>:null}
    <button type="button" disabled={!canAccept} onClick={prepareAcceptance}>인수 수락 명령 보존</button>
    {session&&b&&pending?.kind==='ACCEPT'&&pending.status==='CONFIRMED'?
@@ -186,6 +189,7 @@ export function ControlAccessPage({isCurrent,client,projectId,session,buffer=nul
       client.transport===historyOwner.context.transport&&session.csrfToken===historyOwner.context.csrf}
      read={active=>new ControlApi(client.transport,session,projectId).acceptanceResult(pending.command,pending.summary,active)}
      onAuthenticationLost={onAuthenticationLost}/>:null}
+  </details>
   <a href={routeHref('workspace',projectId)}>프로젝트 작업으로 돌아가기</a>
  </section>;
 }
@@ -227,7 +231,7 @@ function ConfirmedAcceptanceHistory({client,session,projectId,busy,initial,curre
   <button type="button" disabled={busy||history?.loading} onClick={()=>void query()}>수락 결과 다시 조회</button>
   {history?.loading?<p role="status">수락 결과를 조회하고 있습니다.</p>:null}
   {history?.error?<p role="alert">수락 결과를 확인할 수 없습니다. ({history.error.status||history.error.code})</p>:null}
-  {result?<section aria-label="제어 전환 결과 확인"><h3>제어 전환 결과 확인</h3><p>수락 결과의 사용자·기기 {result.nextControl.actorId} / {result.nextControl.clientId} · 세대 {result.nextControl.generation}</p><p>원 결과는 과거 사실입니다. 현재 제어와 일반 작업 허가는 서버가 별도로 검산합니다.</p><AcceptanceRecordDetails result={result}/>{summaryCurrent()?<AcceptedProtectedSummary client={client} session={session} projectId={projectId} result={result} current={summaryCurrent} onAuthenticationLost={onAuthenticationLost}/>:null}</section>:null}
+  {result?<section aria-label="제어 전환 결과 확인"><div className="title-row"><h3>제어 전환 결과 확인</h3><Help><span>원 결과는 과거 사실입니다.</span><span>현재 제어와 일반 작업 허가는 서버가 별도로 검산합니다.</span></Help></div><p>수락 결과의 사용자·기기 {result.nextControl.actorId} / {result.nextControl.clientId} · 세대 {result.nextControl.generation}</p><AcceptanceRecordDetails result={result}/>{summaryCurrent()?<AcceptedProtectedSummary client={client} session={session} projectId={projectId} result={result} current={summaryCurrent} onAuthenticationLost={onAuthenticationLost}/>:null}</section>:null}
   {result||history?.loading||history?.error?<button type="button" onClick={close}>수락 결과 닫기</button>:null}
  </section>;
 }
@@ -286,7 +290,7 @@ function ProtectedSummaryDetails({summary}:{summary:ProtectedHandoffSummary}){
  return <div>
   <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>항목별 인계 판정 {expanded?'접기':'펼치기'}</button>
   {expanded?<section aria-label="보호요약 항목별 인계 판정">
-   <p>저장 당시 관측입니다. 현재 진행·정지 확인이나 새로운 수락 조건을 뜻하지 않습니다.</p>
+   <Help showLabel>저장 당시 관측입니다. 현재 진행·정지 확인이나 새로운 수락 조건을 뜻하지 않습니다.</Help>
    {(Object.keys(labels)as(keyof typeof labels)[]).map(key=>{
     const collection=summary.snapshot.collections[key];
     return <section key={key} aria-label={labels[key]+' 인계 근거'}><h4>{labels[key]}</h4>
@@ -304,5 +308,5 @@ function ProtectedSummaryDetails({summary}:{summary:ProtectedHandoffSummary}){
  </div>;
 }
 export function ControlSummaryView({summary,requestExpiresAt}:{summary:HandoffSummaryReadResult;requestExpiresAt:string}){
- return <section aria-label="미확인 인계 요약"><h3>미확인 인계 요약</h3><p>{summary.body.safetyState} · {summary.body.sourceMode}</p><p>요약 관측 {summary.body.observedAt} · 요약 유효 시각 {summary.body.validUntil} (최대 30초) · 요청 만료 {requestExpiresAt}</p><p>조회 서버 관측 {summary.observedAt} · {Date.parse(summary.body.validUntil)<=Date.parse(summary.observedAt)?'요약 기한 경과':'서버 관측 시점 요약 기한 내'} · {summary.current.expired?'원요청 기한 경과':'원요청은 관측 시점 기한 내'} · 기준 {summary.current.baseControlState}</p><dl>{(Object.keys(labels) as (keyof typeof labels)[]).map(key=><div key={key}><dt>{labels[key]}</dt><dd>{summary.body[key].status} · {summary.body[key].reasonCode} · 관측 {summary.body[key].observedAt} · 참조 {summary.body[key].refs.length}개</dd></div>)}</dl><p>미확인 항목: {summary.body.gaps.join(', ')}</p><p>실제 수집 연결 false · 수락 가능 false · 실행 허가 false · 제어 이전 false</p></section>;
+ return <section aria-label="미확인 인계 요약"><div className="title-row"><h3>미확인 인계 요약</h3><Help>실제 수집 연결 false · 수락 가능 false · 실행 허가 false · 제어 이전 false</Help></div><p>{summary.body.safetyState} · {summary.body.sourceMode}</p><p>요약 관측 {summary.body.observedAt} · 요약 유효 시각 {summary.body.validUntil} (최대 30초) · 요청 만료 {requestExpiresAt}</p><p>조회 서버 관측 {summary.observedAt} · {Date.parse(summary.body.validUntil)<=Date.parse(summary.observedAt)?'요약 기한 경과':'서버 관측 시점 요약 기한 내'} · {summary.current.expired?'원요청 기한 경과':'원요청은 관측 시점 기한 내'} · 기준 {summary.current.baseControlState}</p><dl>{(Object.keys(labels) as (keyof typeof labels)[]).map(key=><div key={key}><dt>{labels[key]}</dt><dd>{summary.body[key].status} · {summary.body[key].reasonCode} · 관측 {summary.body[key].observedAt} · 참조 {summary.body[key].refs.length}개</dd></div>)}</dl><p>미확인 항목: {summary.body.gaps.join(', ')}</p></section>;
 }

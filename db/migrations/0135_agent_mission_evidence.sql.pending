@@ -1,0 +1,78 @@
+-- 파일 작업의 증거와 합격 판정. 기록 종류 하나를 더하고 함수 셋을 바꾼다. 새 표와 새 권한은 없다.
+DO $check$BEGIN IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'MISSION_MIGRATOR_REQUIRED';END IF;END;$check$;
+
+ALTER TABLE anvil.agent_mission_events DROP CONSTRAINT agent_mission_events_kind_check;
+ALTER TABLE anvil.agent_mission_events ADD CONSTRAINT agent_mission_events_kind_check CHECK(kind IN('DELIVERED','RECEIVED','PROGRESS','APPROVAL_REQUESTED','APPROVAL_APPLIED','EVIDENCE','ANSWERED','FAILED','STOPPED'));
+
+-- ① 임무 저장. 0134와 같고, 파일 작업에는 확인 명령이 있어야 한다.
+CREATE OR REPLACE FUNCTION anvil.agent_mission_request(s uuid,a uuid,c uuid,p uuid,command uuid,mission jsonb) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE v jsonb=mission->'snapshot';rid uuid=(mission->'snapshot'->'registrationRef'->>'id')::uuid;work boolean=COALESCE(mission->'snapshot'->>'mode'='WORK',false);scopes jsonb;understood anvil.agent_missions;
+BEGIN
+ PERFORM anvil.agent_mission_command(s,a,c,p,command,CASE WHEN work THEN 'requestAgentWork' ELSE 'requestAgentMission' END,mission->'ref');
+ IF v->>'projectId' IS DISTINCT FROM p::text OR v->>'missionId' IS DISTINCT FROM mission->'ref'->>'id' OR mission->'ref'->>'contentHash' IS DISTINCT FROM anvil.fn01_hash(v) OR v->>'mode' IS NULL OR v->>'mode' NOT IN('READ','WORK') OR work AND jsonb_typeof(v->'checks') IS DISTINCT FROM 'array'
+  OR (v->>'requestedAt')::timestamptz>clock_timestamp() OR (v->>'requestedAt')::timestamptz<clock_timestamp()-interval '10 seconds' THEN RAISE EXCEPTION 'MISSION_INPUT_INVALID';END IF;
+ IF anvil.writer_access_registration(rid) IS DISTINCT FROM p THEN RAISE EXCEPTION 'WRITER_REGISTRATION_CONFLICT' USING ERRCODE='42501';END IF;
+ IF work THEN
+  SELECT * INTO understood FROM anvil.agent_missions m WHERE m.project_id=p AND m.assignment_id=(v->'assignmentRef'->>'id')::uuid AND m.snapshot_json->>'mode'='READ' ORDER BY m.requested_at DESC,m.id LIMIT 1;
+  IF understood.id IS NULL OR understood.snapshot_json->'assignmentRef' IS DISTINCT FROM v->'assignmentRef' OR v->'understandingRef' IS DISTINCT FROM jsonb_build_object('id',understood.id,'version',1,'contentHash',understood.content_hash)
+   OR NOT EXISTS(SELECT 1 FROM anvil.agent_mission_reviews r WHERE r.project_id=p AND r.mission_id=understood.id AND r.decision='ACCEPTED') THEN RAISE EXCEPTION 'MISSION_UNDERSTANDING_REQUIRED';END IF;
+  SELECT e.source_scopes_json INTO scopes FROM anvil.project_writer_authority_heads h JOIN anvil.project_writer_authority_events e ON e.project_id=h.project_id AND e.id=h.event_id
+   WHERE h.project_id=p AND h.phase='ACTIVE' AND h.expires_at>clock_timestamp() AND h.lease_id::text=v->>'leaseId' AND (h.registration_ref->>'id')::uuid=rid;
+  IF NOT FOUND THEN RAISE EXCEPTION 'MISSION_WRITER_REQUIRED';END IF;
+  IF (SELECT jsonb_agg(DISTINCT t->>'relativePath') FROM jsonb_array_elements(scopes) x,jsonb_array_elements(x->'targets') t WHERE t->>'access'='WRITE') IS DISTINCT FROM (SELECT jsonb_agg(DISTINCT t) FROM jsonb_array_elements_text(v->'targets') t) THEN RAISE EXCEPTION 'MISSION_SCOPE_CONFLICT';END IF;
+ END IF;
+ IF EXISTS(SELECT 1 FROM anvil.agent_missions m WHERE m.project_id=p AND m.expires_at>clock_timestamp() AND NOT EXISTS(SELECT 1 FROM anvil.agent_mission_events e WHERE e.project_id=p AND e.mission_id=m.id AND anvil.agent_mission_ends(e.kind))) THEN RAISE EXCEPTION 'MISSION_ALREADY_OPEN';END IF;
+ INSERT INTO anvil.agent_missions(project_id,id,content_hash,snapshot_json,assignment_id,registration_id,server_command_id,created_by,requested_at,expires_at)
+  VALUES(p,(v->>'missionId')::uuid,mission->'ref'->>'contentHash',v,(v->'assignmentRef'->>'id')::uuid,rid,command,a,(v->>'requestedAt')::timestamptz,(v->>'expiresAt')::timestamptz);
+END;$$;
+
+-- ② 사람의 판정. 파일 작업의 합격은 가장 최근 것이고, 바꿀 파일과 확인 명령의 증거가 모두 있고, 명령이 모두 0으로 끝났을 때만 받는다.
+CREATE OR REPLACE FUNCTION anvil.agent_mission_review(s uuid,a uuid,c uuid,p uuid,command uuid,target jsonb,verdict text,note text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE m anvil.agent_missions;ev jsonb;
+BEGIN
+ PERFORM anvil.agent_mission_command(s,a,c,p,command,'reviewAgentMission',target);
+ SELECT * INTO m FROM anvil.agent_missions x WHERE x.project_id=p AND x.id=(target->>'id')::uuid AND x.content_hash=target->>'contentHash';
+ IF m.id IS NULL OR NOT EXISTS(SELECT 1 FROM anvil.agent_mission_events e WHERE e.project_id=p AND e.mission_id=m.id AND e.kind='ANSWERED') THEN RAISE EXCEPTION 'MISSION_NOT_ANSWERED';END IF;
+ IF EXISTS(SELECT 1 FROM anvil.agent_mission_reviews r WHERE r.project_id=p AND r.mission_id=m.id) THEN RAISE EXCEPTION 'MISSION_ALREADY_REVIEWED';END IF;
+ IF m.snapshot_json->>'mode'='WORK' AND verdict='ACCEPTED' THEN
+  IF EXISTS(SELECT 1 FROM anvil.agent_missions x WHERE x.project_id=p AND x.assignment_id=m.assignment_id AND x.snapshot_json->>'mode'='WORK' AND x.requested_at>m.requested_at) THEN RAISE EXCEPTION 'MISSION_SUPERSEDED';END IF;
+  SELECT e.payload_json INTO ev FROM anvil.agent_mission_events e WHERE e.project_id=p AND e.mission_id=m.id AND e.kind='EVIDENCE';
+  IF ev IS NULL OR (SELECT jsonb_agg(f.v->'path' ORDER BY f.n) FROM jsonb_array_elements(ev->'files') WITH ORDINALITY f(v,n)) IS DISTINCT FROM m.snapshot_json->'targets'
+   OR (SELECT jsonb_agg(k.v->'command' ORDER BY k.n) FROM jsonb_array_elements(ev->'checks') WITH ORDINALITY k(v,n)) IS DISTINCT FROM m.snapshot_json->'checks' THEN RAISE EXCEPTION 'MISSION_EVIDENCE_REQUIRED';END IF;
+  IF EXISTS(SELECT 1 FROM jsonb_array_elements(ev->'checks') k WHERE k->'exitCode' IS DISTINCT FROM '0'::jsonb) THEN RAISE EXCEPTION 'MISSION_CHECK_FAILED';END IF;
+ END IF;
+ INSERT INTO anvil.agent_mission_reviews(project_id,mission_id,decision,reason,server_command_id,created_by) VALUES(p,m.id,verdict,note,command,a);
+END;$$;
+
+-- ③ PC의 왕복 하나. 0134와 같고, 증거는 파일 작업에서 한 번만 받는다.
+CREATE OR REPLACE FUNCTION anvil.agent_mission_exchange(rid uuid,target jsonb,events jsonb) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE pid uuid;m anvil.agent_missions;last anvil.agent_mission_events;old anvil.agent_mission_events;e jsonb;
+BEGIN
+ pid=anvil.writer_access_registration(rid);
+ IF jsonb_typeof(target)='object' THEN
+  SELECT * INTO m FROM anvil.agent_missions x WHERE x.project_id=pid AND x.id=(target->>'id')::uuid AND x.registration_id=rid AND x.content_hash=target->>'contentHash';
+  IF NOT FOUND THEN RAISE EXCEPTION 'MISSION_NOT_FOUND';END IF;
+  FOR e IN SELECT value FROM jsonb_array_elements(events) LOOP
+   SELECT * INTO last FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id ORDER BY x.sequence DESC LIMIT 1;
+   IF (e->>'sequence')::integer<=COALESCE(last.sequence,0) THEN
+    SELECT * INTO old FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id AND x.sequence=(e->>'sequence')::integer;
+    IF old.event_id::text IS DISTINCT FROM e->>'eventId' OR old.kind IS DISTINCT FROM e->>'kind' OR old.payload_json IS DISTINCT FROM e->'payload' OR old.at IS DISTINCT FROM (e->>'at')::timestamptz THEN RAISE EXCEPTION 'MISSION_EVENT_CONFLICT';END IF;
+    CONTINUE;
+   END IF;
+   IF (e->>'sequence')::integer<>COALESCE(last.sequence,0)+1 THEN RAISE EXCEPTION 'MISSION_EVENT_GAP';END IF;
+   IF anvil.agent_mission_ends(last.kind) OR e->>'kind' IN('PROGRESS','EVIDENCE','ANSWERED','APPROVAL_REQUESTED','APPROVAL_APPLIED') AND last.kind='DELIVERED' OR e->>'kind'='RECEIVED' AND last.kind<>'DELIVERED' THEN RAISE EXCEPTION 'MISSION_EVENT_CONFLICT';END IF;
+   IF e->>'kind'='STOPPED' AND NOT EXISTS(SELECT 1 FROM anvil.agent_mission_stops x WHERE x.project_id=pid AND x.mission_id=m.id)
+    OR e->>'kind'='EVIDENCE' AND (m.snapshot_json->>'mode'<>'WORK' OR EXISTS(SELECT 1 FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id AND x.kind='EVIDENCE'))
+    OR e->>'kind'='APPROVAL_REQUESTED' AND (m.snapshot_json->>'mode'<>'WORK' OR EXISTS(SELECT 1 FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id AND x.kind='APPROVAL_REQUESTED' AND x.payload_json->>'approvalId'=e->'payload'->>'approvalId'))
+    OR e->>'kind'='APPROVAL_APPLIED' AND (NOT EXISTS(SELECT 1 FROM anvil.agent_mission_decisions d WHERE d.project_id=pid AND d.mission_id=m.id AND d.approval_id::text=e->'payload'->>'approvalId' AND d.decision=e->'payload'->>'decision')
+     OR EXISTS(SELECT 1 FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id AND x.kind='APPROVAL_APPLIED' AND x.payload_json->>'approvalId'=e->'payload'->>'approvalId')) THEN RAISE EXCEPTION 'MISSION_EVENT_CONFLICT';END IF;
+   IF last.sequence IS NULL AND m.expires_at<=clock_timestamp() THEN RAISE EXCEPTION 'MISSION_EXPIRED';END IF;
+   INSERT INTO anvil.agent_mission_events(project_id,mission_id,sequence,event_id,kind,payload_json,at) VALUES(pid,m.id,(e->>'sequence')::integer,(e->>'eventId')::uuid,e->>'kind',e->'payload',(e->>'at')::timestamptz);
+  END LOOP;
+ END IF;
+ RETURN(SELECT jsonb_build_object('ref',jsonb_build_object('id',x.id,'version',1,'contentHash',x.content_hash),'snapshot',x.snapshot_json,'lastSequence',COALESCE(l.sequence,0),
+   'stopRequested',EXISTS(SELECT 1 FROM anvil.agent_mission_stops z WHERE z.project_id=pid AND z.mission_id=x.id),
+   'decisions',(SELECT COALESCE(jsonb_agg(jsonb_build_object('approvalId',d.approval_id,'decision',d.decision) ORDER BY d.created_at,d.approval_id),'[]'::jsonb) FROM anvil.agent_mission_decisions d WHERE d.project_id=pid AND d.mission_id=x.id)) FROM anvil.agent_missions x
+  LEFT JOIN LATERAL(SELECT z.sequence,z.kind FROM anvil.agent_mission_events z WHERE z.project_id=pid AND z.mission_id=x.id ORDER BY z.sequence DESC LIMIT 1) l ON true
+  WHERE x.registration_id=rid AND x.project_id=pid AND NOT anvil.agent_mission_ends(l.kind) AND(x.expires_at>clock_timestamp() OR l.sequence IS NOT NULL) ORDER BY x.requested_at DESC,x.id LIMIT 1);
+END;$$;

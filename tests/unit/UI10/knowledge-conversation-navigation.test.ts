@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -54,7 +55,7 @@ async function fixture(pending=false,withDraft=true){
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const find=(name:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===name);
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let n=0;n<100&&!check();n++)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await settle();assert(check(),container.textContent);};
  const click=async(name:string)=>{const b=find(name);assert(b,name);assert(!b.disabled);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  await ui.React.act(async()=>render());await wait(()=>!!find('지식 원문 보기'));
  const source=async()=>{await click('지식 원문 보기');await wait(()=>!!find('대화 원문 보기'));await click('대화 원문 보기');await wait(()=>!!find('대화 '+cid+'에서 원문 확인'));await click('대화 '+cid+'에서 원문 확인');await wait(()=>nodes().some(n=>n.getAttribute('aria-label')==='출처 대화 원문'));};

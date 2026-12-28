@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useId,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentSession} from './editor-api.ts';
@@ -28,8 +29,8 @@ export function SourceDetachEditor({client,session,buffer,onChange,onVerified,on
   finally{running.current=false;if(mounted.current)setBusy(false);}
  }
  const locked=busy||!!buffer.pending;
- return <section className="status-card definition-editor" aria-label="문서 소스 연결 해제"><h3>문서 소스 연결 해제</h3>
-  <p>보존 대상 문서 {buffer.documentRef.id} v{buffer.documentRef.version} · 연결 {buffer.sourceLinkRef.id} v{buffer.sourceLinkRef.version}</p><p>{buffer.source.relativePath}</p><p className="meta">파일·문서·과거 이력은 삭제하지 않고 이 연결만 분리합니다. 현재 파일 내용의 일치 여부를 확인하는 작업이 아닙니다.</p>
+ return <section className="status-card definition-editor" aria-label="문서 소스 연결 해제"><div className="title-row"><h3>문서 소스 연결 해제</h3><Help><span>파일·문서·과거 이력은 삭제하지 않고 이 연결만 분리합니다.</span><span>현재 파일 내용의 일치 여부를 확인하는 작업이 아닙니다.</span></Help></div>
+  <p>보존 대상 문서 {buffer.documentRef.id} v{buffer.documentRef.version} · 연결 {buffer.sourceLinkRef.id} v{buffer.sourceLinkRef.version}</p><p>{buffer.source.relativePath}</p>
   <label htmlFor={reasonId}>연결 해제 사유</label><textarea id={reasonId} value={buffer.reason} disabled={locked} maxLength={20000} onChange={e=>onChange(p=>same(p)&&!p!.pending?{...p!,reason:e.target.value,failure:null}:p)}/>
   <label><input type="checkbox" checked={buffer.acknowledged} disabled={locked} onChange={e=>onChange(p=>same(p)&&!p!.pending?{...p!,acknowledged:e.target.checked}:p)}/>표시된 문서와 연결만 분리하며 파일·원문을 보존함을 확인했습니다</label>
   {buffer.pending?<details><summary>분리 원명령</summary><pre aria-label="분리 원명령">{JSON.stringify(buffer.pending,null,2)}</pre></details>:null}

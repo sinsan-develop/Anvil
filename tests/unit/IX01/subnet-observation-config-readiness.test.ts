@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {windowsTest} from '../../support/windows-test.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -41,7 +42,7 @@ ${body}`;
  const r=spawnSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command','$s=[Console]::In.ReadToEnd(); & ([scriptblock]::Create($s))'],{input:script,encoding:'utf8',timeout:20000,maxBuffer:32768,windowsHide:true});
  assert.equal(r.error,undefined);assert.equal(r.status,0,`RAM PowerShell exit ${r.status}`);return JSON.parse(r.stdout.trim());
 }
-test('IX01 config readiness: 두 고정 config만 원 metadata/close·alias 결박, 4KiB 한 줄',()=>{
+windowsTest('IX01 config readiness: 두 고정 config만 원 metadata/close·alias 결박, 4KiB 한 줄',()=>{
  const r=ram(String.raw`
 $line=Invoke-Ix01ConfigReadiness $binding $ports
 @{result=($line|ConvertFrom-Json -AsHashtable);wire=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($line+[char]10));opens=$state.opens;closes=$state.closes;scopeCount=$scope.Count}|ConvertTo-Json -Depth 12 -Compress
@@ -51,7 +52,7 @@ $line=Invoke-Ix01ConfigReadiness $binding $ports
  const wire=Buffer.from(r.wire,'base64');assert(wire.length<=4096);assert.equal(wire.at(-1),10);assert.equal(wire.toString('utf8').split('\n').length,2);assert(!JSON.stringify(r.result).includes('example.invalid'));assert(!JSON.stringify(r.result).includes('fixture'));assert(!JSON.stringify(r.result).includes('C:\\'));
  assert.equal(r.result.binding.attemptId,'11111111-1111-4111-8111-111111111111');
 });
-test('IX01 config readiness: 새 closure Windows/인용/tilde와 USER 불명 뒤 SYSTEM0',()=>{
+windowsTest('IX01 config readiness: 새 closure Windows/인용/tilde와 USER 불명 뒤 SYSTEM0',()=>{
  const rows=ram(String.raw`
 $out=@();foreach($path in @('C:\PRIVATE\id','D:/PRIVATE/id','"C:\PRIVATE USER\id"','"C:/PRIVATE USER/id"','~/.ssh/id','"~/.ssh/PRIVATE KEY"','~/.ssh/%h',('C:/$'+'{HOME}/id'),'\\PRIVATE_SERVER\PRIVATE\id','PRIVATE/id','"C:\PRIVATE\ KEY"')){
  $data=[Text.Encoding]::UTF8.GetBytes('IdentityFile '+$path);$state.opens=0;$state.closes=0;$scope.Clear()
@@ -62,7 +63,7 @@ $out=@();foreach($path in @('C:\PRIVATE\id','D:/PRIVATE/id','"C:\PRIVATE USER\id
  rows.forEach((r:any,i:number)=>{assert.equal(r.result.code,i<6?'CONFIG_INSPECTION_COLLECTED':'UNKNOWN');assert.equal(r.opens,1);assert.equal(r.closes,1);if(i>=6){assert.equal(r.system,0);assert.equal(r.result.reason,'PATH_UNCONFIRMED');assert.deepEqual(r.result.diagnostic,{role:'USER_CONFIG',line:1});assert(!Object.hasOwn(r.result,'alias'));}});
  assert(!JSON.stringify(rows).includes('PRIVATE'));assert(!JSON.stringify(rows).includes('HOME'));
 });
-test('IX01 config readiness: 첫 파일 불명/시간/부분 읽기 뒤 system0·원 close1',()=>{
+windowsTest('IX01 config readiness: 첫 파일 불명/시간/부분 읽기 뒤 system0·원 close1',()=>{
  const rows=ram(String.raw`
 $out=@();foreach($mode in @('access','link','foreign-write','changed','deadline','open','read','close','step-time','include','short')){
  $state.mode=$mode;$state.wall=$binding.issuedAt;$state.mono=1L;$state.opens=0;$state.closes=0;$state.observes=0;$scope.Clear()
@@ -73,7 +74,7 @@ $out=@();foreach($mode in @('access','link','foreign-write','changed','deadline'
 `);
  for(const r of rows){assert.equal(r.result.code,'UNKNOWN',r.mode);assert.equal(r.system,0,r.mode);assert(r.opens<=1);assert.equal(r.closes,r.opens-(r.mode==='open'?1:0));assert(!Object.hasOwn(r.result,'alias'));assert(!JSON.stringify(r.result).includes('PRIVATE'));if(r.mode==='include')assert.deepEqual(r.result.diagnostic,{role:'USER_CONFIG',line:1});}
 });
-test('IX01 config readiness: 두 PRESENT 첫 값 결합·system 행의 제한 진단',()=>{
+windowsTest('IX01 config readiness: 두 PRESENT 첫 값 결합·system 행의 제한 진단',()=>{
  const rows=ram(String.raw`
 $baseObserve=$ports.Observe;$baseOpen=$ports.Open
 $ports.Observe={param($path,$dir,$leaf)
@@ -92,7 +93,7 @@ $out=@();foreach($setting in @('User root','IdentityFile ~/.ssh/second')){
  assert.equal(rows[1].result.code,'UNKNOWN');assert.equal(rows[1].result.reason,'IDENTITY_SET_UNCONFIRMED');assert.deepEqual(rows[1].result.diagnostic,{role:'SYSTEM_CONFIG',line:1});assert(!Object.hasOwn(rows[1].result,'alias'));
  for(const r of rows){assert.equal(r.opens,2);assert.equal(r.closes,2);assert(!JSON.stringify(r.result).includes('second'));}
 });
-test('IX01 config readiness: 잘못된 결박은 read0, 복사/close 지연 및 60초 초과는 후속0',()=>{
+windowsTest('IX01 config readiness: 잘못된 결박은 read0, 복사/close 지연 및 60초 초과는 후속0',()=>{
  const rows=ram(String.raw`
 $out=@();foreach($mode in @('binding','window','mutate','close-late','short-window')){
  $state.wall=1800000000000L;$state.mono=1L;$state.opens=0;$state.closes=0;$state.observes=0;$scope.Clear()
@@ -116,7 +117,7 @@ test('IX01 config readiness source: 두 원 지문·함수 재사용·새 native
  const s=readFileSync(new URL(paths[2]!,base),'utf8');assert(!/Invoke-Ix01WindowsReadiness|New-Ix01WindowsReadinessNativePorts|Get-Item|Get-Acl|Get-Content|Start-Process|File\]::Open/.test(s));
  for(const name of ['Test-Ix01ReadinessObservation','Get-Ix01ReadinessMetadataHash','Test-Ix01ReadinessBudget','Read-Ix01SubnetAliasConfig'])assert(s.includes(name));
 });
-test('IX01 config readiness plan: 고정 source3·빈 승인·본문 파싱만, 신규 원 Invoke1',()=>{
+windowsTest('IX01 config readiness plan: 고정 source3·빈 승인·본문 파싱만, 신규 원 Invoke1',()=>{
  const plan=readFileSync(new URL('docs/work_packages/IX01_WINDOWS_ALIAS_CONFIG_READ_EXECUTION_PLAN.md',base),'utf8');
  const command=plan.split('```powershell\n')[1]!.split('\n```')[0]!;
  for(const p of paths){const b=historicSource(p);assert(command.includes(p));assert(command.includes(createHash('sha256').update(b).digest('hex')));assert(command.includes(`bytes=${b.length}`));}
@@ -130,7 +131,7 @@ $calls=@($a.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst
 `);
  assert.deepEqual(r,{errors:0,calls:1,opens:0,observes:0});
 });
-test('IX01 config readiness historical: 소진 1b5232a7 원 closure의 tilde 성공/drive 거절 유지',()=>{
+windowsTest('IX01 config readiness historical: 소진 1b5232a7 원 closure의 tilde 성공/drive 거절 유지',()=>{
  const rows=ram(String.raw`
 $out=@();foreach($path in @('~/.ssh/id','C:\PRIVATE\id')){
  $data=[Text.Encoding]::UTF8.GetBytes('IdentityFile '+$path);$state.opens=0;$state.closes=0;$scope.Clear()
@@ -152,7 +153,7 @@ $ports.Observe={param($path,$dir,$leaf)
 }
 $ports.Open={param($path) if($path -ceq 'C:\ProgramData\ssh\ssh_config'){$state.opens++;return [IO.MemoryStream]::new($systemData)};return &$baseOpen $path}
 `;
-test('IX01 config diagnostic: 일반 미지원은 두 파일 각1회 결합, 기본 엄격 중단은 보존',()=>{
+windowsTest('IX01 config diagnostic: 일반 미지원은 두 파일 각1회 결합, 기본 엄격 중단은 보존',()=>{
  const rows=ram(twoConfigFixture+String.raw`
 $data=[Text.Encoding]::UTF8.GetBytes("Host WSL-server
 PRIVATEUSER PRIVATE_VALUE
@@ -175,7 +176,7 @@ $out=@();foreach($diagnostic in @($false,$true)){
  const wire=Buffer.from(r.wire,'base64');assert(wire.length<=4096);assert.equal(wire.toString().split('\n').length,2);assert(!wire.toString().includes('PRIVATE'));assert(!wire.toString().includes('C:\\'));
 });
 
-test('IX01 config diagnostic: HARD stop까지 수거하고 USER 중단 뒤 SYSTEM0',()=>{
+windowsTest('IX01 config diagnostic: HARD stop까지 수거하고 USER 중단 뒤 SYSTEM0',()=>{
  const rows=ram(twoConfigFixture+String.raw`
 $out=@();foreach($stop in @('Include PRIVATE_PATH','Match exec PRIVATE_COMMAND','ProxyCommand PRIVATE_COMMAND','IdentityFile PRIVATE_PATH')){
  $data=[Text.Encoding]::UTF8.GetBytes("Host WSL-server
@@ -189,7 +190,7 @@ PRIVATELATER PRIVATE_VALUE")
 `);
  rows.forEach((r:any,i:number)=>{assert.deepEqual(decodedWire(r,'PARTIAL').stop,{code:r.result.reason,role:'USER_CONFIG',line:3});assert.equal(r.result.code,'UNKNOWN');assert.equal(r.result.readiness,'UNCONFIRMED');assert.equal(r.result.reason,['INCLUDE_UNCONFIRMED','MATCH_UNCONFIRMED','EFFECT_UNCONFIRMED','PATH_UNCONFIRMED'][i]);assert.equal(r.result.alias.role,'USER_CONFIG');assert.equal(r.result.alias.line,3);assert.equal(r.result.alias.diagnostics.length,1);assert.equal(r.opens,1);assert.equal(r.closes,1);assert.equal(r.system,0);});assert(!JSON.stringify(rows).includes('PRIVATE'));
 });
-test('IX01 config diagnostic: 전역16개/추가 여부, SYSTEM HARD와 carrier 분류는 권위0',()=>{
+windowsTest('IX01 config diagnostic: 전역16개/추가 여부, SYSTEM HARD와 carrier 분류는 권위0',()=>{
  const rows=ram(twoConfigFixture+String.raw`
 $out=@();foreach($mode in @('bounded','hard','fixed')){
  $data=[Text.Encoding]::UTF8.GetBytes($(if($mode -eq 'fixed'){"ServerAliveInterval 15
@@ -207,7 +208,7 @@ LogLevel ERROR"}else{(('PRIVATEKEY PRIVATE_VALUE'+[char]10)*18)}))
  assert.equal(rows[1].result.alias.diagnostics.length,16);assert.equal(rows[1].result.alias.additional,true);assert.equal(rows[1].result.reason,'INCLUDE_UNCONFIRMED');assert.equal(rows[1].result.alias.role,'SYSTEM_CONFIG');assert.equal(rows[1].result.alias.line,1);
  assert.equal(rows[2].result.code,'CONFIG_DIAGNOSTIC_COLLECTED');assert.equal(rows[2].result.alias.status,'COMPARISON_ONLY');assert.equal(rows[2].result.alias.additional,false);assert.deepEqual(rows[2].result.alias.diagnostics.map((v:any)=>v.code),['CARRIER_FIXED_SERVER_ALIVE_INTERVAL','CARRIER_FIXED_SERVER_ALIVE_COUNT_MAX','CARRIER_FIXED_LOG_LEVEL']);assert(!JSON.stringify(rows).includes('PRIVATE'));
 });
-test('IX01 config diagnostic: 불명 metadata/기한/close 후 읽기0 및 원 바이트 소거',()=>{
+windowsTest('IX01 config diagnostic: 불명 metadata/기한/close 후 읽기0 및 원 바이트 소거',()=>{
  const rows=ram(String.raw`
 $out=@();foreach($mode in @('access','changed','deadline','step-time','read','close')){
  $state.mode=$mode;$state.wall=$binding.issuedAt;$state.mono=1L;$state.opens=0;$state.closes=0;$state.observes=0;$scope.Clear()
@@ -230,7 +231,7 @@ $line=Invoke-Ix01ConfigReadiness $binding $ports -DiagnosticOnly
  assert.deepEqual(erased,{code:'UNKNOWN',seen:3,nonzero:0,opens:2,closes:2});
 });
 
-test('IX01 config diagnostic: SYSTEM read/close·최종 기한 불명은 USER 부분 진단을 성공으로 승격하지 않는다',()=>{
+windowsTest('IX01 config diagnostic: SYSTEM read/close·최종 기한 불명은 USER 부분 진단을 성공으로 승격하지 않는다',()=>{
  const rows=ram(twoConfigFixture+String.raw`
 $data=[Text.Encoding]::UTF8.GetBytes('PRIVATEUSER PRIVATE_VALUE');$systemData=[Text.Encoding]::UTF8.GetBytes('PRIVATESYSTEM PRIVATE_VALUE')
 $open=$ports.Open;$read=$ports.Read;$close=$ports.Close
@@ -247,7 +248,7 @@ $out=@();foreach($mode in @('system-read','system-close','final-deadline')){
 });
 
 
-test('IX01 conditional resumption: 부모 본문 exact 치환·4 pin·빈 승인·단회 진단 AST만 검산',()=>{
+windowsTest('IX01 conditional resumption: 부모 본문 exact 치환·4 pin·빈 승인·단회 진단 AST만 검산',()=>{
  const parent=readFileSync(new URL('docs/work_packages/IX01_WINDOWS_FINAL_READINESS_EXECUTION_PLAN.md',base),'utf8');
  assert.equal(createHash('sha256').update(parent).digest('hex'),'44ed1b9a16471e91c334530815db23ba27643adcb6d5360a77559b28772978d7');
  const document=readFileSync(new URL('docs/work_packages/IX01_CONDITIONAL_RESUMPTION_PLAN.md',base),'utf8');

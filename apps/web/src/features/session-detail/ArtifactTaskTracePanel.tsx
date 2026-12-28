@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {PlanRef} from '../design-trace/work-plan-api.ts';
@@ -22,7 +23,7 @@ export function ArtifactTaskTracePanel({client,session,detail,result,storage,onA
   catch(cause){if(!current())return;const e=cause instanceof ApiError?cause:new ApiError('RESPONSE_INVALID');setError(e.code);if(send)store.onChange(key,old=>old&&old.pending?.commandId===original.pending?.commandId?{...old,uncertain:original.uncertain||!isKnownDocumentRejection(e),failure:{code:e.code,status:e.status}}:old);if(e.status===401)callbacks.current.onAuthenticationLost();}
   finally{if(working.current===context)working.current=null;if(current())setBusyOwner(null);}
  }
- return <section aria-label="산출물과 고정 업무 연결"><h5>산출물과 고정 업무 연결</h5><p>사용자가 등록 파일 참조를 고정 업무에 연결합니다. bytes 검수·업무 완료·실제 산출물 출처 확인은 아닙니다.</p><p>고정 업무 {detail.confirmed?.snapshot.definition.taskRef.taskCode} · 계획 v{detail.confirmed?.snapshot.definition.taskRef.planRef.version}</p>
+ return <section aria-label="산출물과 고정 업무 연결"><div className="title-row"><h5>산출물과 고정 업무 연결</h5><Help><span>사용자가 등록 파일 참조를 고정 업무에 연결합니다.</span><span>bytes 검수·업무 완료·실제 산출물 출처 확인은 아닙니다.</span></Help></div><p>고정 업무 {detail.confirmed?.snapshot.definition.taskRef.taskCode} · 계획 v{detail.confirmed?.snapshot.definition.taskRef.planRef.version}</p>
  <label>연결할 등록 산출물<select aria-label="연결할 등록 산출물" disabled={busy||locked} value={buffer?.selected?.id??''} onChange={e=>select(e.target.value)}><option value="">선택하세요</option>{result.snapshot.manifest.artifactRefs.map((v:PlanRef)=><option key={v.id} value={v.id} disabled={v.version!==1}>{v.id} · v{v.version}</option>)}</select></label>
  <label>연결 사유<textarea aria-label="산출물 업무 연결 사유" maxLength={20000} disabled={busy||!!buffer?.pending||!!buffer?.result} value={buffer?.reason??''} onChange={e=>edit({reason:e.target.value})}/></label>
  {!buffer?.pending&&!buffer?.result?<button disabled={busy||!buffer?.selected||!buffer?.reason.trim()} onClick={()=>void action(false)}>고정 업무 대조 후 연결 준비</button>:null}

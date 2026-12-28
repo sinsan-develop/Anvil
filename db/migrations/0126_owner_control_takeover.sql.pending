@@ -1,0 +1,169 @@
+-- 소유자가 새 기기에서 비밀번호를 다시 확인하고 직접 수락하면 프로젝트의 작업 권한을 그 기기로 옮긴다.
+-- 옮길 때마다 세대와 버전을 1 올리고, 원 명령·허가·감사와 함께 지울 수 없는 기록을 남긴다.
+-- 앱 역할은 기록 표에 쓸 수 없다. 확인 함수 하나가 조건을 모두 다시 확인한 뒤에만 기록하고 옮긴다.
+-- 정식 인계의 검사와 마지막 용량 검사는 바꾸지 않는다. 원문 해시가 예상과 다르면 아무것도 바꾸지 않고 멈춘다.
+DO $check$
+DECLARE item record;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'CONTROL_TAKEOVER_MIGRATOR_REQUIRED';END IF;
+ FOR item IN SELECT * FROM (VALUES
+  ('anvil.fn15_control_transition_guard()','16b50e1a3c666c366ea3775b59c748cd'),
+  ('anvil.fn15_basis(anvil.project_control)','4127c6ad2aeb8bf2a351642a3413e26c'),
+  ('anvil.fn01_active(uuid,uuid,uuid)','dcdc2d52134d3a4417985846c50b9545'),
+  ('anvil.fn01_hash(jsonb)','b8082635f424075a6505b72c0adb1aee')
+ ) AS expected(signature,source_md5) LOOP
+  IF (SELECT pg_catalog.md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid=item.signature::pg_catalog.regprocedure) IS DISTINCT FROM item.source_md5 THEN RAISE EXCEPTION 'CONTROL_TAKEOVER_SOURCE_CHANGED: %',item.signature;END IF;
+ END LOOP;
+END;$check$;
+
+CREATE TABLE anvil.control_takeovers(
+ project_id uuid NOT NULL REFERENCES anvil.projects(id),
+ id uuid NOT NULL,
+ command_id uuid NOT NULL,
+ actor_id uuid NOT NULL REFERENCES anvil.users(id),
+ previous_client_id uuid NOT NULL REFERENCES anvil.clients(id),
+ next_client_id uuid NOT NULL REFERENCES anvil.clients(id),
+ previous_generation bigint NOT NULL CHECK(previous_generation>0),
+ next_generation bigint NOT NULL,
+ ended_sessions integer NOT NULL CHECK(ended_sessions>=0),
+ content_hash text NOT NULL CHECK(content_hash~'^[0-9a-f]{64}$'),
+ snapshot_json jsonb NOT NULL CHECK(jsonb_typeof(snapshot_json)='object'),
+ accepted_at timestamptz NOT NULL,
+ PRIMARY KEY(project_id,id),
+ UNIQUE(project_id,command_id),
+ UNIQUE(project_id,next_generation),
+ FOREIGN KEY(project_id,command_id) REFERENCES anvil.commands(project_id,id),
+ CHECK(next_generation=previous_generation+1),
+ CHECK(previous_client_id<>next_client_id)
+);
+-- 기본 권한이 앱에 준 쓰기를 거둔다. 백업 수집을 위한 읽기만 남긴다.
+REVOKE ALL ON anvil.control_takeovers FROM PUBLIC,anvil_v3_app;
+GRANT SELECT ON anvil.control_takeovers TO anvil_v3_app;
+CREATE TRIGGER control_takeover_immutable BEFORE UPDATE OR DELETE ON anvil.control_takeovers FOR EACH ROW EXECUTE FUNCTION anvil.fn15_metadata_immutable();
+
+-- 이어받기의 원 명령은 나중에 바꾸거나 지울 수 없다. 허가·감사 표는 앱에 수정·삭제 권한이 원래 없다.
+CREATE FUNCTION anvil.fn15_takeover_history_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $body$
+BEGIN
+ IF EXISTS(SELECT 1 FROM anvil.control_takeovers t WHERE t.project_id=OLD.project_id AND t.command_id=OLD.id) THEN RAISE EXCEPTION 'CONTROL_TAKEOVER_HISTORY_IMMUTABLE' USING ERRCODE='42501';END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD;END IF;RETURN NEW;
+END;$body$;
+CREATE TRIGGER control_takeover_command_history BEFORE UPDATE OR DELETE ON anvil.commands FOR EACH ROW EXECUTE FUNCTION anvil.fn15_takeover_history_guard();
+
+-- 실행이 끝났음을 증명할 자료가 없으므로 실행 관련 기록이 하나라도 있으면 옮기지 않는다.
+CREATE FUNCTION anvil.fn15_takeover_execution_present(p uuid) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $body$
+DECLARE name text;found boolean;
+BEGIN
+ FOREACH name IN ARRAY ARRAY['executions','execution_commands','execution_grants','execution_preparations','execution_start_origins','execution_start_permits','execution_challenges','execution_credentials','execution_ownership_heads','execution_ownership_events','writer_claims','project_writer_authority_heads','project_writer_authority_events','stage_runs','queue_requests','delivery_outbox','provider_session_claims','native_preparation_authorities','native_receive_tickets','native_receive_heads','normal_start_preparation_claims'] LOOP
+  EXECUTE format('SELECT EXISTS(SELECT 1 FROM anvil.%I WHERE project_id=$1)',name) INTO found USING p;
+  IF found THEN RETURN true;END IF;
+ END LOOP;
+ RETURN false;
+END;$body$;
+
+-- 화면에 보여 줄 현재 상태만 읽는다. 다른 사용자가 가진 기기의 정보는 돌려주지 않는다.
+CREATE FUNCTION anvil.fn15_takeover_status(s uuid,a uuid,c uuid,p uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $body$
+DECLARE pr anvil.projects;m anvil.project_members;pc anvil.project_control;at timestamptz;state text='UNAVAILABLE';reason text;device jsonb='null';approvals bigint=0;
+BEGIN
+ PERFORM anvil.fn01_active(s,a,c);
+ SELECT * INTO pr FROM anvil.projects WHERE id=p;
+ SELECT * INTO m FROM anvil.project_members WHERE project_id=p AND user_id=a AND revoked_at IS NULL;
+ IF pr.id IS NULL OR m.project_id IS NULL THEN PERFORM anvil.quota_error('NOT_FOUND');END IF;
+ IF m.participation IS DISTINCT FROM 'OWNER' THEN PERFORM anvil.quota_error('PROJECT_WRITE_DENIED');END IF;
+ SELECT * INTO pc FROM anvil.project_control WHERE project_id=p;
+ at=clock_timestamp();
+ IF pr.archived_at IS NOT NULL THEN reason='PROJECT_ARCHIVED';
+ ELSIF pc.project_id IS NULL OR pc.revoked_at IS NOT NULL OR pc.actor_id IS DISTINCT FROM a THEN reason='CONTROL_TAKEOVER_NOT_ALLOWED';
+ ELSIF pc.client_id=c THEN state='CURRENT';
+ ELSIF anvil.fn15_takeover_execution_present(p) THEN reason='CONTROL_TAKEOVER_EXECUTION_PRESENT';
+ ELSE state='AVAILABLE';END IF;
+ IF pc.actor_id=a AND pc.client_id<>c THEN
+  SELECT jsonb_build_object('label',k.label,'lastSeenAt',(SELECT to_char(max(x.last_seen_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM anvil.auth_sessions x WHERE x.client_id=k.id),
+   'sessionActive',EXISTS(SELECT 1 FROM anvil.auth_sessions x JOIN anvil.users u ON u.id=x.user_id WHERE x.client_id=k.id AND x.revoked_at IS NULL AND x.credential_generation=u.credential_generation AND x.idle_expires_at>at AND x.absolute_expires_at>at)) INTO device FROM anvil.clients k WHERE k.id=pc.client_id;
+  SELECT count(*) INTO approvals FROM anvil.approval_requests r WHERE r.project_id=p AND r.created_by=a AND r.client_id=pc.client_id AND r.status IN('PENDING','APPROVED') AND r.expires_at>at;
+ END IF;
+ RETURN jsonb_build_object('projectId',p,'observedAt',to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'state',state,'reason',reason,'control',CASE WHEN pc.project_id IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('generation',pc.generation,'version',pc.version) END,'previousDevice',COALESCE(device,'null'::jsonb),'approvalsToRepeat',approvals);
+END;$body$;
+
+-- 조건 확인, 옛 기기 로그인 종료, 원 명령·허가·감사·기록 저장, 권한 이동을 한 거래에서 한다.
+-- 돌려주는 끝낸 세션 번호는 서버가 설치 키를 무효로 할 때만 쓰고 응답에는 넣지 않는다.
+CREATE FUNCTION anvil.fn15_takeover_control(s uuid,a uuid,c uuid,p uuid,q jsonb) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $body$
+DECLARE pr anvil.projects;m anvil.project_members;pc anvil.project_control;moved anvil.project_control;old_command anvil.commands;at timestamptz;stamp text;request_hash text=anvil.fn01_hash(q);ended uuid[]='{}';
+ cid uuid=gen_random_uuid();oid uuid=gen_random_uuid();rid uuid=gen_random_uuid();tid uuid=gen_random_uuid();snapshot jsonb;ref jsonb;result jsonb;digest text;
+BEGIN
+ PERFORM anvil.fn01_active(s,a,c);
+ IF NOT anvil.checkpoint_keys(q,ARRAY['schemaVersion','operation','projectId','commandId','clientId','expectedGeneration','expectedVersion','endPreviousSession','reason']) OR q->'schemaVersion' IS DISTINCT FROM '1'::jsonb OR q->>'operation' IS DISTINCT FROM 'takeOverControl'
+ OR q->>'projectId' IS DISTINCT FROM p::text OR q->>'clientId' IS DISTINCT FROM c::text OR jsonb_typeof(q->'expectedGeneration') IS DISTINCT FROM 'number' OR jsonb_typeof(q->'expectedVersion') IS DISTINCT FROM 'number'
+ OR jsonb_typeof(q->'endPreviousSession') IS DISTINCT FROM 'boolean' OR jsonb_typeof(q->'reason') IS DISTINCT FROM 'string' OR length(btrim(q->>'reason')) NOT BETWEEN 1 AND 2000 THEN PERFORM anvil.quota_error('INPUT_INVALID');END IF;
+ SELECT * INTO pr FROM anvil.projects WHERE id=p FOR UPDATE;
+ SELECT * INTO m FROM anvil.project_members WHERE project_id=p AND user_id=a AND revoked_at IS NULL FOR UPDATE;
+ IF pr.id IS NULL OR m.project_id IS NULL THEN PERFORM anvil.quota_error('NOT_FOUND');END IF;
+ IF m.participation IS DISTINCT FROM 'OWNER' THEN PERFORM anvil.quota_error('PROJECT_WRITE_DENIED');END IF;
+ SELECT * INTO old_command FROM anvil.commands WHERE project_id=p AND actor_id=a AND scope_kind='PROJECT' AND command_id=(q->>'commandId')::uuid;
+ IF old_command.id IS NOT NULL THEN
+  IF old_command.operation IS DISTINCT FROM 'takeOverControl' OR old_command.request_hash IS DISTINCT FROM request_hash THEN PERFORM anvil.quota_error('IDEMPOTENCY_CONFLICT');END IF;
+  RETURN jsonb_build_object('result',old_command.result_ref,'endedSessionIds','[]'::jsonb);
+ END IF;
+ IF pr.archived_at IS NOT NULL THEN PERFORM anvil.quota_error('PROJECT_ARCHIVED');END IF;
+ IF NOT EXISTS(SELECT 1 FROM anvil.auth_sessions x WHERE x.id=s AND x.reauth_until>clock_timestamp()) THEN PERFORM anvil.quota_error('REAUTHENTICATION_REQUIRED');END IF;
+ SELECT * INTO pc FROM anvil.project_control WHERE project_id=p FOR UPDATE;
+ IF pc.project_id IS NULL OR pc.revoked_at IS NOT NULL OR pc.actor_id IS DISTINCT FROM a THEN PERFORM anvil.quota_error('CONTROL_TAKEOVER_NOT_ALLOWED');END IF;
+ IF to_jsonb(pc.generation) IS DISTINCT FROM q->'expectedGeneration' OR to_jsonb(pc.version) IS DISTINCT FROM q->'expectedVersion' THEN PERFORM anvil.quota_error('CONTROL_GENERATION_CONFLICT');END IF;
+ IF pc.client_id=c THEN PERFORM anvil.quota_error('CONTROL_TAKEOVER_NOT_ALLOWED');END IF;
+ IF anvil.fn15_takeover_execution_present(p) THEN PERFORM anvil.quota_error('CONTROL_TAKEOVER_EXECUTION_PRESENT');END IF;
+ -- 로그인도 같은 사용자 행을 잠그므로 여기서 본 세션 상태는 거래가 끝날 때까지 유지된다.
+ at=date_trunc('milliseconds',clock_timestamp());stamp=to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+ SELECT COALESCE(array_agg(x.id),'{}') INTO ended FROM anvil.auth_sessions x JOIN anvil.users u ON u.id=x.user_id WHERE x.client_id=pc.client_id AND x.revoked_at IS NULL AND x.credential_generation=u.credential_generation AND x.idle_expires_at>at AND x.absolute_expires_at>at;
+ IF cardinality(ended)>0 THEN
+  IF q->'endPreviousSession' IS DISTINCT FROM 'true'::jsonb THEN PERFORM anvil.quota_error('CONTROL_TAKEOVER_SESSION_ACTIVE');END IF;
+  UPDATE anvil.auth_sessions SET revoked_at=at WHERE id=ANY(ended);
+ END IF;
+ moved=pc;moved.client_id=c;moved.generation=pc.generation+1;moved.version=pc.version+1;moved.issued_at=at;
+ snapshot=jsonb_build_object('schemaVersion',1,'purpose','CONTROL_OWNER_TAKEOVER','id',tid,'projectId',p,'commandId',cid,'previousControl',anvil.fn15_basis(pc),'nextControl',anvil.fn15_basis(moved),'reason',q->'reason','endedSessions',cardinality(ended),'acceptedAt',stamp);
+ ref=jsonb_build_object('id',tid,'version',1,'contentHash',anvil.fn01_hash(snapshot));
+ result=jsonb_build_object('operationId',oid,'commandId',q->'commandId','projectId',p,'status','APPLIED','targetId',tid,'version',1,'data',jsonb_build_object('ref',ref,'previousControl',snapshot->'previousControl','nextControl',snapshot->'nextControl','endedSessions',cardinality(ended)),'evidenceRefs','[]'::jsonb,'warnings','[]'::jsonb,'serverReceivedAt',stamp);
+ digest=anvil.fn01_hash(jsonb_build_object('projectId',p,'actorId',a,'clientId',c,'controlGeneration',pc.generation,'requestHash',request_hash,'policyRef',NULL,'targetRef',ref));
+ INSERT INTO anvil.commands(id,scope_kind,scope_id,project_id,actor_id,client_id,operation,command_id,request_hash,operation_id,state,authorization_receipt_id,expected_version,control_generation,result_ref,completed_at)
+ VALUES(cid,'PROJECT',p,p,a,c,'takeOverControl',(q->>'commandId')::uuid,request_hash,oid,'APPLIED',rid,pc.version,pc.generation,result,at);
+ INSERT INTO anvil.authorization_receipts(id,scope_kind,scope_id,command_id,subject_ref,scope_digest) VALUES(rid,'PROJECT',p,cid,jsonb_build_object('kind','HUMAN','userId',a,'clientId',c),digest);
+ INSERT INTO anvil.audit_events(project_id,server_sequence,event_id,actor_ref,client_ref,command_id,operation_id,target_ref,outcome,reason_code,scope_digest,source_kind)
+ SELECT p,COALESCE(max(e.server_sequence),0)+1,gen_random_uuid(),jsonb_build_object('kind','HUMAN','userId',a),c,cid,oid,ref,'APPLIED','CONTROL_TAKEN_OVER',digest,'HUMAN_COMMAND' FROM anvil.audit_events e WHERE e.project_id=p;
+ INSERT INTO anvil.control_takeovers(project_id,id,command_id,actor_id,previous_client_id,next_client_id,previous_generation,next_generation,ended_sessions,content_hash,snapshot_json,accepted_at)
+ VALUES(p,tid,cid,a,pc.client_id,c,pc.generation,moved.generation,cardinality(ended),ref->>'contentHash',snapshot,at);
+ UPDATE anvil.project_control SET client_id=c,generation=moved.generation,version=moved.version,issued_at=at WHERE project_id=p;
+ RETURN jsonb_build_object('result',result,'endedSessionIds',to_jsonb(ended));
+END;$body$;
+
+-- 이어받기 기록이 이번 거래에서 원 명령·허가·감사와 함께 저장됐고 앞뒤 권한이 정확히 같은지 확인한다.
+CREATE FUNCTION anvil.fn15_takeover_matches(t anvil.control_takeovers,before_row anvil.project_control,after_row anvil.project_control) RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $body$
+ SELECT COALESCE(t.actor_id=before_row.actor_id AND t.actor_id=after_row.actor_id AND t.previous_client_id=before_row.client_id AND t.next_client_id=after_row.client_id
+  AND t.previous_generation=before_row.generation AND t.next_generation=after_row.generation AND t.accepted_at=after_row.issued_at AND t.content_hash=anvil.fn01_hash(t.snapshot_json)
+  AND t.snapshot_json->'previousControl'=anvil.fn15_basis(before_row) AND t.snapshot_json->'nextControl'=anvil.fn15_basis(after_row)
+  AND EXISTS(SELECT 1 FROM anvil.commands c JOIN anvil.authorization_receipts r ON r.id=c.authorization_receipt_id AND r.command_id=c.id JOIN anvil.audit_events e ON e.project_id=c.project_id AND e.command_id=c.id AND e.operation_id=c.operation_id AND e.scope_digest=r.scope_digest
+   WHERE c.project_id=t.project_id AND c.id=t.command_id AND c.xmin=pg_current_xact_id()::xid AND c.operation='takeOverControl' AND c.state='APPLIED' AND c.actor_id=t.actor_id AND c.client_id=t.next_client_id AND c.control_generation=t.previous_generation
+   AND c.result_ref#>>'{data,ref,contentHash}'=t.content_hash AND e.outcome='APPLIED' AND e.source_kind='HUMAN_COMMAND'),false);
+$body$;
+REVOKE ALL ON FUNCTION anvil.fn15_takeover_history_guard(),anvil.fn15_takeover_execution_present(uuid),anvil.fn15_takeover_status(uuid,uuid,uuid,uuid),anvil.fn15_takeover_control(uuid,uuid,uuid,uuid,jsonb),anvil.fn15_takeover_matches(anvil.control_takeovers,anvil.project_control,anvil.project_control) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION anvil.fn15_takeover_status(uuid,uuid,uuid,uuid),anvil.fn15_takeover_control(uuid,uuid,uuid,uuid,jsonb) TO anvil_v3_app;
+
+-- 정식 인계 갈래의 조건은 그대로다. 정식 인계와 이어받기 가운데 정확히 하나만 있어야 한다.
+CREATE OR REPLACE FUNCTION anvil.fn15_control_transition_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $body$
+DECLARE h anvil.control_handoffs;t anvil.control_takeovers;pc anvil.project_control;
+BEGIN
+ IF to_jsonb(NEW) IS NOT DISTINCT FROM to_jsonb(OLD) THEN RETURN NEW;END IF;
+ IF NEW.project_id IS DISTINCT FROM OLD.project_id OR OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NOT NULL
+ OR NEW.generation IS DISTINCT FROM OLD.generation+1 OR NEW.version IS DISTINCT FROM OLD.version+1 THEN RAISE EXCEPTION 'FN15_CONTROL_CAS_INCOMPLETE' USING ERRCODE='23514';END IF;
+ SELECT * INTO h FROM anvil.control_handoffs stored WHERE stored.project_id=NEW.project_id AND stored.previous_generation=OLD.generation AND stored.next_generation=NEW.generation AND stored.xmin=pg_current_xact_id()::xid;
+ SELECT * INTO t FROM anvil.control_takeovers stored WHERE stored.project_id=NEW.project_id AND stored.previous_generation=OLD.generation AND stored.next_generation=NEW.generation AND stored.xmin=pg_current_xact_id()::xid;
+ IF (h.id IS NULL)=(t.id IS NULL) THEN RAISE EXCEPTION 'FN15_CONTROL_CAS_INCOMPLETE' USING ERRCODE='23514';END IF;
+ IF t.id IS NOT NULL THEN
+  IF anvil.fn15_takeover_matches(t,OLD,NEW) IS NOT TRUE THEN RAISE EXCEPTION 'FN15_CONTROL_CAS_INCOMPLETE' USING ERRCODE='23514';END IF;
+ ELSIF (h.snapshot_json->'previousControl' IS NOT DISTINCT FROM anvil.fn15_basis(OLD)) IS NOT TRUE
+ OR(h.snapshot_json->'nextControl' IS NOT DISTINCT FROM anvil.fn15_basis(NEW)) IS NOT TRUE OR(h.accepted_at IS NOT DISTINCT FROM NEW.issued_at) IS NOT TRUE
+ OR NOT anvil.fn15_command_complete(NEW.project_id,h.command_id) THEN RAISE EXCEPTION 'FN15_CONTROL_CAS_INCOMPLETE' USING ERRCODE='23514';END IF;
+ IF TG_WHEN='AFTER' THEN
+  SELECT * INTO pc FROM anvil.project_control WHERE project_id=NEW.project_id;
+  IF pc.project_id IS NULL OR anvil.fn15_basis(pc) IS DISTINCT FROM anvil.fn15_basis(NEW) OR pc.issued_at IS DISTINCT FROM NEW.issued_at OR pc.revoked_at IS NOT NULL
+  OR NOT anvil.fn15_storage_complete(NEW.project_id) OR NOT anvil.quota_complete(NEW.project_id) THEN RAISE EXCEPTION 'FN15_CONTROL_CAS_INCOMPLETE' USING ERRCODE='23514';END IF;
+ END IF;
+ RETURN NEW;
+END;$body$;

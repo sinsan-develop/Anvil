@@ -1,3 +1,4 @@
+import {readServerOrigin} from '../../../contracts/server-origin.ts';
 import {request,type RequestOptions} from 'node:https';
 import type {ClientRequest,IncomingMessage} from 'node:http';
 import {canonicalJson,contentHash,parseWireJson} from '../../../contracts/canonical.ts';
@@ -18,8 +19,8 @@ export class SourceReadHttpsClient {
  readonly #origin:string;readonly #ca:string;readonly #scope:SourceReadScopeV1;readonly #grant:RuntimeRefV1;readonly #request:SourceReadRequestFactory;readonly #now:()=>number;
  #state='INIT';#challenge:{id:string;payload:SourceReadChallengeV1}|null=null;#credential:string|null=null;#credentialExpiry:string|null=null;#permit:SourceReadPermitV1|null=null;#cancelPending:(()=>void)|null=null;
  constructor(options:{origin:string;ca:string;scope:unknown;grantRef:RuntimeRefV1},dependencies:{request?:SourceReadRequestFactory;now?:()=>number}={}){
-  try{const url=new URL(options.origin);if(url.protocol!=='https:'||url.port!=='3830'||url.origin!==options.origin||url.username||url.password||url.pathname!=='/'||url.search||url.hash||typeof options.ca!=='string'||!options.ca||Buffer.byteLength(options.ca)>65536)throw Error();
-   this.#scope=readSourceReadScopeV1(options.scope);if(!refV1(options.grantRef)||options.grantRef.version!==1||options.grantRef.contentHash!==contentHash(canonicalJson(this.#scope)))throw Error();this.#grant={...options.grantRef};this.#origin=url.origin;this.#ca=options.ca;
+  try{const origin=readServerOrigin(options.origin);if(typeof options.ca!=='string'||!options.ca||Buffer.byteLength(options.ca)>65536)throw Error();
+   this.#scope=readSourceReadScopeV1(options.scope);if(!refV1(options.grantRef)||options.grantRef.version!==1||options.grantRef.contentHash!==contentHash(canonicalJson(this.#scope)))throw Error();this.#grant={...options.grantRef};this.#origin=origin;this.#ca=options.ca;
   }catch{throw new SourceReadHttpsError('SOURCE_READ_CONFIG_INVALID');}
   this.#request=dependencies.request??request;this.#now=dependencies.now??Date.now;
  }

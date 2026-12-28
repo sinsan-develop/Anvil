@@ -1,4 +1,5 @@
 import test,{before,after} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -75,7 +76,7 @@ async function mount(mode:'MATCH'|'MISMATCH'|'DENIED'|'UNAUTHENTICATED'='MATCH')
  const button=(text:string)=>nodes().find(node=>node.tagName==='BUTTON'&&node.textContent===text);
  const link=()=>nodes().find(node=>node.tagName==='A'&&node.textContent===label);
  const flush=async()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const until=async(check:()=>boolean)=>{for(let i=0;i<60&&!check();i++)await flush();assert(check(),container.textContent);};
+ const until=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await flush();assert(check(),container.textContent);};
  const onAuthenticationLost=()=>{authLost++;},isCurrent=()=>current;
  const render=async(projectId=pid)=>ui.React.act(async()=>root.render(ui.React.createElement(ui.Component,{client,projectId,change,onAuthenticationLost,isCurrent})));
  const click=async(node:MemoryNode|undefined)=>{assert(node);let navigable=false;await ui.React.act(async()=>{navigable=node.dispatchEvent({type:'click',bubbles:true,button:0});});return navigable;};

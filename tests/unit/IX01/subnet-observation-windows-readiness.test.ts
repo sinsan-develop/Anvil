@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {windowsTest} from '../../support/windows-test.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {spawnSync,execFileSync} from 'node:child_process';
@@ -54,7 +55,7 @@ $ports=@{
 }
 `;
 
-test('IX01 Windows readiness RAM: 원 PS 파서·8역할·고정 경로·해시 수거, 준비 권위 발급0',()=>{
+windowsTest('IX01 Windows readiness RAM: 원 PS 파서·8역할·고정 경로·해시 수거, 준비 권위 발급0',()=>{
  const binding={attemptId:'11111111-1111-4111-8111-111111111111',approvalHash:'a'.repeat(64),planHash:'b'.repeat(64),sourceHash:'6847d094d436d246983a8ea353c0705541b4fd4c312f596ab78b5ff3efea8cc3',issuedAt:1800000000000,expiresAt:1800000060000};
  const r=ram(fixture+String.raw`
 $binding.sourceHash='6847d094d436d246983a8ea353c0705541b4fd4c312f596ab78b5ff3efea8cc3'
@@ -76,7 +77,7 @@ $line=Invoke-Ix01WindowsReadiness -Binding $binding -Ports $ports
  assert.equal(comparison.identity.imageSha256,r.result.files[0].sha256);
 });
 
-test('IX01 Windows readiness RAM: 첫 불명·교체·링크·ACL·한도 실패 뒤 다음 읽기0, 원 stream close',()=>{
+windowsTest('IX01 Windows readiness RAM: 첫 불명·교체·링크·ACL·한도 실패 뒤 다음 읽기0, 원 stream close',()=>{
  const r=ram(fixture+String.raw`
 $out=@();foreach($mode in @('missing-image','access','link','parent-link','foreign-write','oversize','changed','deadline','open','read','close','step-time')){
  $state.mode=$mode;$state.wall=$binding.issuedAt;$state.mono=1L;$state.opens=0;$state.closes=0;$state.reads=0;$state.observes=0
@@ -87,7 +88,7 @@ $out=@();foreach($mode in @('missing-image','access','link','parent-link','forei
  for(const v of r){assert.equal(v.result.code,'UNKNOWN',v.mode);assert(v.opens<=1,v.mode);assert.equal(v.closes,v.opens-(v.mode==='open'?1:0),v.mode);assert(!JSON.stringify(v.result).includes('PRIVATE'));}
 });
 
-test('IX01 Windows readiness RAM: Include/custom trust/Match exec·지원 밖 설정은 추가 파일0',()=>{
+windowsTest('IX01 Windows readiness RAM: Include/custom trust/Match exec·지원 밖 설정은 추가 파일0',()=>{
  const r=ram(fixture+String.raw`
 $out=@();foreach($setting in @('Include PRIVATE_PATH','UserKnownHostsFile PRIVATE_PATH','GlobalKnownHostsFile PRIVATE_PATH','KnownHostsCommand PRIVATE_COMMAND','Match exec PRIVATE_COMMAND','ProxyCommand PRIVATE_COMMAND','IdentityAgent PRIVATE_PATH','Host *?',('Host WSL-server'+[char]10+' Unknown PRIVATE_VALUE'))){
  $data=[Text.Encoding]::UTF8.GetBytes($setting);$state.opens=0;$state.closes=0;$state.observes=0
@@ -98,7 +99,7 @@ $out=@();foreach($setting in @('Include PRIVATE_PATH','UserKnownHostsFile PRIVAT
  for(const v of r){assert.equal(v.result.code,'UNKNOWN');assert.equal(v.opens,2);assert.equal(v.closes,2);assert(v.result.files.length<=2);assert(!JSON.stringify(v.result).includes('PRIVATE'));}
 });
 
-test('IX01 Windows readiness RAM: 잘못된 결박·기한은 관측0, strict UTF8 및 실제 전체 문자열 한도',()=>{
+windowsTest('IX01 Windows readiness RAM: 잘못된 결박·기한은 관측0, strict UTF8 및 실제 전체 문자열 한도',()=>{
  const r=ram(fixture+String.raw`
 $out=@();foreach($mode in @('attempt','hash','extra','future','expired','window','utf8','config-nul')){
  $q=$binding.Clone();$state.opens=0;$state.closes=0;$state.observes=0
@@ -116,7 +117,7 @@ test('IX01 Windows readiness source: 외부 명령/쓰기·자동 진입0, 원 �
  assert(s.includes('FileMode]::Open'));assert(s.includes('FileAccess]::Read'));assert(s.includes('FileShare]::Read'));assert(s.includes('8192'));assert(s.includes('UNKNOWN'));
 });
 
-test('IX01 Windows readiness RAM: 공개 trust subset·UTF8·행/본문 경계, 원문 반환0',()=>{
+windowsTest('IX01 Windows readiness RAM: 공개 trust subset·UTF8·행/본문 경계, 원문 반환0',()=>{
  const r=ram(fixture+String.raw`
 $algorithm=[Text.Encoding]::ASCII.GetBytes('ssh-ed25519')
 $blob=[byte[]]::new(4+$algorithm.Length+1);$blob[3]=[byte]$algorithm.Length;[Array]::Copy($algorithm,0,$blob,4,$algorithm.Length)
@@ -129,7 +130,7 @@ ConvertTo-Json -InputObject $out -Compress
  assert.deepEqual(r,['SUBSET_ONLY','SUBSET_ONLY','TEXT_UNCONFIRMED','TEXT_UNCONFIRMED','TRUST_UNCONFIRMED','TRUST_UNCONFIRMED','TEXT_UNCONFIRMED']);
 });
 
-test('IX01 Windows readiness RAM: 원 결박 복사·짧은 읽기/길이 변경·close 지연 이후 후속0',()=>{
+windowsTest('IX01 Windows readiness RAM: 원 결박 복사·짧은 읽기/길이 변경·close 지연 이후 후속0',()=>{
  const r=ram(fixture+String.raw`
 $out=@();foreach($mode in @('mutate','short','extra-byte','close-late','clock-backward','parent-omitted','ledger-acl')){
  $state.wall=1800000000000L;$state.mono=1L;$state.opens=0;$state.closes=0;$state.observes=0

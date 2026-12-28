@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import { useEffect, useRef, useState } from 'react';
 import { ApiClient, ApiError } from '../../api/client.ts';
 import { capabilityNames, listCandidates, readCandidate, type CandidateView, type Ref } from '../connections/api.ts';
@@ -40,13 +41,12 @@ export function TransferTargetCandidates({ client, confirmed, onAuthenticationLo
     } finally { if (active()) { flight.current = null; setPending(bind(false)); } }
   }
   const requirements = confirmed.snapshot.definition.requiredCapabilities;
-  return <section aria-label="이전 대상 후보 비교"><h3>이전 대상 후보 비교</h3>
-    <p>보관된 연결 후보를 검토합니다. 대상 채택·새 세션 생성·Agent 호출·이전·재개는 수행하지 않습니다.</p>
+  return <section aria-label="이전 대상 후보 비교"><div className="title-row"><h3>이전 대상 후보 비교</h3><Help><span>보관된 연결 후보를 검토합니다.</span><span>대상 채택·새 세션 생성·Agent 호출·이전·재개는 수행하지 않습니다.</span></Help></div>
     <p>고정 임무 요구: {requirements.length ? requirements.map(code => capabilityNames[code as keyof typeof capabilityNames] ?? code).join(', ') : '명시 요구 없음 · 필요한 능력이 없다는 판정은 아닙니다.'}</p>
     <button type="button" disabled={busy} onClick={() => void load(null)}>이전 대상 후보 목록 조회</button>
     {busy ? <p role="status">이전 후보 조회 중 · 앞선 후보 원문 숨김</p> : null}
     {failure ? <p role="alert">{failure} · 후보 미확인. 실제 이전 가능으로 처리하지 않습니다.</p> : null}
-    {found ? <><p>목록 관측 {found.observedAt} · 후보 원문 무결성은 별도 조회합니다.</p>
+    {found ? <><p>목록 관측 {found.observedAt} <Help>후보 원문 무결성은 별도 조회합니다.</Help></p>
       {!found.items.length ? <p>이 페이지의 이전 대상 후보 없음</p> : <ul>{found.items.map(item => <li key={item.ref.id}><p>{item.label} · v{item.ref.version} · {item.expiresAt} · NOT_READY</p><button type="button" disabled={busy} onClick={() => void load(item.ref)}>{item.label} 고정 후보 검토</button></li>)}</ul>}
       {found.nextCursor ? <button type="button" disabled={busy} onClick={() => void load(null, found.nextCursor)}>다음 이전 대상 후보</button> : null}
     </> : null}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {windowsTest} from '../../support/windows-test.ts';
 import test from 'node:test';
 import fs,{mkdir,lstat,readdir,realpath,unlink,rmdir} from 'node:fs/promises';
 import {syncBuiltinESMExports} from 'node:module';
@@ -7,7 +8,7 @@ import {SyntheticFileClientStore} from '../../../apps/connector/runtime/executio
 const mode=process.env.ANVIL_C3_CLIENT_FILE_REVIEW_MODE??'RED';assert(['RED','GREEN'].includes(mode));
 const root=mode==='GREEN'?'D:\\tmp\\anvil-v3-c3-client-file-review-green-qa-01':'D:\\tmp\\anvil-v3-c3-client-file-review-red-qa-01',id='11111111-1111-4111-8111-111111111111',scope={projectId:id,executionId:id,executionGeneration:1},key={...scope,requestKey:'b'.repeat(64)},limits={maxBytes:1048576,maxRequests:10};
 
-test('callback 예외로 미완료 append를 남기면 lock 보존·재진입 거절·늦은 연산의 poison 유지',async()=>{
+windowsTest('callback 예외로 미완료 append를 남기면 lock 보존·재진입 거절·늦은 연산의 poison 유지',async()=>{
  await assert.rejects(lstat(root),(e:NodeJS.ErrnoException)=>e.code==='ENOENT');assert.equal((await realpath('D:\\tmp')).toUpperCase(),'D:\\TMP');await mkdir(root,{mode:0o700});const rootId=await lstat(root),dir=join(root,'abandon');await mkdir(dir,{mode:0o700});
  const native=fs.lstat;let pending:Promise<void>|undefined,release!:()=>void,delaying=false,gated=false,txSaved:any;const gate=new Promise<void>(r=>release=r);
  try{

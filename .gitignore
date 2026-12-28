@@ -1,5 +1,6 @@
 node_modules/
 apps/web/dist/
+apps/connector/dist/
 .av3-data/
 .env
 .env.*

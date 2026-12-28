@@ -1,4 +1,5 @@
 import test,{after,before} from 'node:test';
+import {waitLimit} from '../../support/wait-limit.ts';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {build} from 'vite';
@@ -189,7 +190,7 @@ test('React 근거 파일에서만 명시 역추적, 다음 페이지, 닫기와
   withContext?{...props,session,traceDetail:f.detail}:props)));
  const click=async(label:string)=>{const n=button(label);assert(n,label);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const settle=async(check:()=>boolean)=>{
-  for(let i=0;i<80&&!check();i++)await ui.React.act(async()=>{await new Promise(resolve=>setImmediate(resolve));});
+  for(const within=waitLimit();!check()&&within();)await ui.React.act(async()=>{await new Promise(resolve=>setImmediate(resolve));});
   assert(check());
  };
  const open='시험 근거에서 원 설계 위치 확인',close='시험 근거 설계 위치 닫기';

@@ -1,3 +1,4 @@
+import {throughWriterFunctions} from './writer-function-model.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildApp} from '../../../apps/server/app.ts';
@@ -41,7 +42,7 @@ test('0070 RESERVED는 회수 없는 ACTIVE 교체를 막고 fresh EMPTY_AT/RECL
 
 import {ProjectWriterAuthorityRepository,type WriterPersistenceSource} from '../../../apps/server/modules/executions/project-writer-authority.ts';
 async function persistenceFixture(requireApproval=false){const base=routeFixture();await base.app.close();let data={events:[] as any[],heads:[] as any[],commands:[] as any[],receipts:[] as any[],audits:[] as any[]},failEvent=0,commitUnknown=false,failHead=false,revokeAfterWrite=false,registrationActive=true,clockOffset=0,advanceOnWrite=0,consumptionMode='NORMAL';let approvalState:any=null;const calls:string[]=[];const epoch=Date.parse('2030-01-01T00:00:00.000Z'),started=performance.now(),clockDate=()=>new Date(epoch+performance.now()-started+clockOffset);let transactionAt=clockDate();const date=()=>new Date(transactionAt),json=(v:any)=>v===null?null:JSON.parse(v);
- const db={async query(sql:string,args:any[]=[]):Promise<any>{calls.push(sql);
+ const db={async query(sql:string,args:any[]=[]):Promise<any>{calls.push(sql);const through=await throughWriterFunctions(sql,args,(s,a)=>db.query(s,a));if(through)return through;
   if(requireApproval&&sql.includes('FROM anvil.permission_policies p JOIN anvil.permission_policy_versions')){const r=await base.db.query(sql,args);const row:any=structuredClone(r.rows[0]);assert.ok(row&&Array.isArray(row.rules_json));row.rules_json=[{...row.rules_json[0],operations:['establishProjectWriterBoundary','revokeProjectWriterAuthority'],disposition:'REQUIRE_APPROVAL'},{...row.rules_json[0],ruleId:'writer_read',operations:['readProjectWriterAuthority'],disposition:'AUTO'}];row.content_hash=writerHash({rules:row.rules_json,reason:row.reason,reviewRefs:row.review_refs});return {rows:[row]};}
   if(sql==='SELECT clock_timestamp() at')return {rows:[{at:clockDate()}]};
   if(sql.includes('FROM anvil.approval_requests r JOIN anvil.commands c'))return {rows:approvalState?[structuredClone(approvalState.row)]:[]};

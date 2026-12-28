@@ -116,7 +116,7 @@ async function mountConfirmedReview(){
  function render(){root.render(visible?ui.React.createElement(ui.ResultReviewEditor,{...props,reviews:{buffers:{[key]:buffer},onChange:(_key:string,change:any)=>{const commit=()=>{buffer=typeof change==='function'?change(buffer):change;render();};if(state.defer)commits.push(commit);else commit();}}}):null);}
  const nodes=(n=container):MemoryNode[]=>[n,...n.childNodes.flatMap((c:MemoryNode)=>nodes(c))];
  const button=(text:string)=>nodes().find(n=>n.tagName==='BUTTON'&&n.textContent===text);
- async function waitFor(check:()=>boolean){const deadline=Date.now()+2000;while(!check()&&Date.now()<deadline)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});assert(check(),container.textContent);}
+ async function waitFor(check:()=>boolean){const deadline=Date.now()+10000;while(!check()&&Date.now()<deadline)await ui.React.act(async()=>{await new Promise(r=>setTimeout(r,2));});assert(check(),container.textContent);}
  async function click(text:string){const n=button(text);assert(n,text);assert(!n.disabled);await ui.React.act(async()=>handler(n)());}
  await ui.React.act(async()=>render());
  return{props,calls,state,commits,button,click,waitFor,buffer:()=>buffer,text:()=>container.textContent,lost:()=>lost,unavailable:()=>unavailable,

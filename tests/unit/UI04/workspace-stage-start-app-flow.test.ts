@@ -86,6 +86,8 @@ function fixture(){
    return Response.json({operationId:f.decisionId,commandId:command.commandId,projectId:pid,status:'APPLIED',targetId:ref.id,version:1,data:receipt,evidenceRefs:[],warnings:[],serverReceivedAt:f.at});
   }
   if(['/permission-policy','/execution-preparation-state','/role-bindings/','/context?','/context/','/connection-candidates/','/capability-reports/','/limit-policies/'].some(part=>path.includes(part)))return protectedTransport.client.transport(url,init);
+  if(path==='/api/v1/projects/'+pid+'/agent-runs')return Response.json({projectId:pid,run:null,ready:[],observedAt:new Date().toISOString()});
+  if(path.startsWith('/api/v1/projects/'+pid+'/agent-missions?assignmentId='))return Response.json({projectId:pid,assignmentId:path.split('=')[1],busy:false,items:[],observedAt:new Date().toISOString()});
   q.unexpected.push(path);return Response.json({code:'NOT_FOUND'},{status:404});
  };
  return{...q,pid,draft,f,project,decision,application,applicationRef,holdDraft(){holdDraft=deferred<Response>();return holdDraft;},role(mismatch=false){const fresh=seed(),roles=structuredClone(fresh.state.roles),binding=structuredClone(fresh.state.bindings[0]!);roles[1]!.snapshot.stageRef.applicationRef=applicationRef;roles[1]!.ref.contentHash=H(roles[1]!.snapshot);binding.snapshot.roleRef=roles[1]!.ref;binding.snapshot.assignmentRef=mismatch?{...f.confirmed.ref,contentHash:'f'.repeat(64)}:f.confirmed.ref;binding.snapshot.connectionRef=f.connection.ref;binding.ref.contentHash=H(binding.snapshot);f.state.roles=roles;f.state.bindings=[binding];},sessionRoute:sessionDetailHref(pid,draft.ref),workspace:'#/projects/'+pid+'/workspace',mobile:'#/projects/'+pid+'/mobile',
@@ -97,7 +99,7 @@ test('App UI04는 현재 단계의 확정 임무와 UI05의 동일 원 요청과
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))];
  const button=(label:string)=>nodes().find(n=>n.tagName==='BUTTON'&&(n.textContent===label||n.getAttribute('aria-label')===label));
  const settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{const until=Date.now()+2000;while(!check()&&Date.now()<until)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{const until=Date.now()+10000;while(!check()&&Date.now()<until)await settle();assert(check(),container.textContent);};
  const click=async(label:string)=>{const n=button(label);assert(n,label);assert(!n.disabled,label);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0}));};
  const link=async(label:string)=>{const n=nodes().find(n=>n.tagName==='A'&&n.textContent===label);assert(n,label);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0}));};
  const change=async(n:MemoryNode,target:{value?:string;checked?:boolean})=>{const key=Object.keys(n).find(k=>k.startsWith('__reactProps'));assert(key);await ui.React.act(async()=>(n as any)[key].onChange({target}));};
@@ -244,7 +246,7 @@ test('App UI04는 현재 단계의 확정 임무와 UI05의 동일 원 요청과
 
 
 async function mountAssignmentReturn(q:ReturnType<typeof fixture>){
- location.hash=q.sessionRoute;const container=document.createElement('main');document.body.appendChild(container);const root=ui.createRoot(container),nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],button=(label:string)=>nodes().find(n=>n.tagName==='BUTTON'&&(n.textContent===label||n.getAttribute('aria-label')===label)),settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));}),wait=async(check:()=>boolean)=>{const end=Date.now()+2000;while(!check()&&Date.now()<end)await settle();assert(check(),container.textContent);},click=async(label:string)=>{const n=button(label);assert(n,label);assert(!n.disabled,label);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0}));},arrival=async()=>{await click('작업공간에서 이 임무 대조');await ui.React.act(async()=>{for(const f of events.get('hashchange')??[])f();});await wait(()=>!!button('전달받은 임무 정확 재조회'));};
+ location.hash=q.sessionRoute;const container=document.createElement('main');document.body.appendChild(container);const root=ui.createRoot(container),nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],button=(label:string)=>nodes().find(n=>n.tagName==='BUTTON'&&(n.textContent===label||n.getAttribute('aria-label')===label)),settle=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));}),wait=async(check:()=>boolean)=>{const end=Date.now()+10000;while(!check()&&Date.now()<end)await settle();assert(check(),container.textContent);},click=async(label:string)=>{const n=button(label);assert(n,label);assert(!n.disabled,label);await ui.React.act(async()=>n.dispatchEvent({type:'click',button:0}));},arrival=async()=>{await click('작업공간에서 이 임무 대조');await ui.React.act(async()=>{for(const f of events.get('hashchange')??[])f();});await wait(()=>!!button('전달받은 임무 정확 재조회'));};
  await ui.React.act(async()=>root.render(ui.React.createElement(ui.App)));await wait(()=>!!button('단계 요청 작성'));
  return{container,nodes,button,settle,wait,click,arrival,async close(){await ui.React.act(async()=>root.unmount());document.body.removeChild(container);}};
 }

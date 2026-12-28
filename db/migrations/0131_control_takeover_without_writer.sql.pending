@@ -1,0 +1,25 @@
+-- 소유자가 다른 브라우저에서 작업 권한을 이어받을 때, 이미 끝난 쓰기 기록 때문에 영구히 막히지 않게 한다.
+-- 함수 하나만 바꾸고 표·열·행·권한은 바꾸지 않는다. 원문 해시가 다르면 멈춘다.
+DO $fix$
+DECLARE edit record;body text;definition text;changed text;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'CONTROL_TAKEOVER_MIGRATOR_REQUIRED';END IF;
+ SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid='anvil.fn15_takeover_execution_present(uuid)'::pg_catalog.regprocedure;
+ IF pg_catalog.md5(body)<>'686cbc923dfd3bee772d5351518737e2' OR pg_catalog.strpos(definition,'AS $function$'||body)=0 THEN RAISE EXCEPTION 'CONTROL_TAKEOVER_SOURCE_CHANGED';END IF;
+ changed=body;
+ FOR edit IN SELECT * FROM (VALUES
+  (1,'''project_writer_authority_heads'',''project_writer_authority_events'',',''),
+  (2,'''native_preparation_authorities'',',''),
+  (3,' RETURN false;',' -- 쓰기 권한은 기록이 있는지가 아니라 남아 있는지로 본다. 회수까지 확인됐거나 경계만 확인한 상태면 넘겨줄 실행이 없다.
+ IF EXISTS(SELECT 1 FROM anvil.project_writer_authority_heads h WHERE h.project_id=p) THEN
+  RETURN NOT EXISTS(SELECT 1 FROM anvil.project_writer_authority_heads h WHERE h.project_id=p AND(h.phase IN(''EMPTY_AT'',''RECLAIMED_AT'') OR h.phase=''UNKNOWN'' AND h.lease_id IS NULL));
+ END IF;
+ -- 아직 경계를 확인하지 못했으면 경계 요청 말고 다른 기록이 없어야 한다.
+ RETURN EXISTS(SELECT 1 FROM anvil.native_preparation_authorities n WHERE n.project_id=p)
+  OR EXISTS(SELECT 1 FROM anvil.project_writer_authority_events e WHERE e.project_id=p AND(e.kind IN(''BOUNDARY_OBSERVATION_REQUESTED'',''BOUNDARY_OBSERVATION_ACCEPTED'')) IS NOT TRUE);')
+ ) v(ord,old_text,new_text) ORDER BY ord LOOP
+  IF pg_catalog.length(changed)-pg_catalog.length(pg_catalog.replace(changed,edit.old_text,''))<>pg_catalog.length(edit.old_text) THEN RAISE EXCEPTION 'CONTROL_TAKEOVER_SOURCE_CHANGED: %',edit.ord;END IF;
+  changed=pg_catalog.replace(changed,edit.old_text,edit.new_text);
+ END LOOP;
+ EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);
+END;$fix$;

@@ -1,3 +1,4 @@
+import {Help} from '../../shell/Help.ts';
 import { createElement as h } from 'react';
 import type { WorkPlanView, PlanRef } from '../design-trace/work-plan-api.ts';
 
@@ -11,7 +12,7 @@ export function WorkPlanTaskOriginal({ plan, taskCode }: { plan: WorkPlanView; t
  const reference = (title: string, value: PlanRef) => h('div', { key: title }, h('dt', null, title), h('dd', null, value.id + ' · v' + value.version + ' · ' + value.contentHash));
  return h('details', { 'aria-label': '선택한 작업계획 업무 원문' },
   h('summary', null, '선택 업무 상세: ' + task.taskCode + ' · ' + task.title),
-  h('p', { className: 'meta' }, '저장된 계획 정의입니다. 실제 권한·선행 완료·실행 준비를 판정하지 않습니다. 초안을 준비하거나 기존 입력을 변경하지 않습니다.'),
+  h(Help,{showLabel:true,children:'저장된 계획 정의입니다. 실제 권한·선행 완료·실행 준비를 판정하지 않습니다. 초안을 준비하거나 기존 입력을 변경하지 않습니다.'}),
   h('dl', null,
    reference('고정 작업계획', plan.ref), reference('작업계획 문서', plan.documentRef), reference('근거 설계', plan.designRef),
    h('div', null, h('dt', null, '업무 유형 · 책임 역할'), h('dd', null, task.type + ' · ' + task.ownerRole)),

@@ -24,5 +24,5 @@ test('입력의 출처 미지정·빈 검수·문서 부재를 산출물 또는 
 });
 test('저장 정의는 변경 없이 텍스트로만 표시하며 편집·실행 요소를 만들지 않는다', () => {
  const items = [{ itemId: '<img src=x>', formRef: ref, required: true, reviewCriteria: ['<script>alert(1)</script>'] }], before = JSON.stringify(items), html = render('입력', items);
- assert.equal(JSON.stringify(items), before); assert.ok(html.includes('&lt;img')); assert.ok(html.includes('&lt;script&gt;')); assert.doesNotMatch(html, /<(button|input|textarea|select|script|img)\b/);
+ assert.equal(JSON.stringify(items), before); assert.ok(html.includes('&lt;img')); assert.ok(html.includes('&lt;script&gt;')); assert.doesNotMatch(html, /<(button(?! type="button" class="help-tip-trigger)|input|textarea|select|script|img)\b/);
 });

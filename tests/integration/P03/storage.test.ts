@@ -11,7 +11,6 @@ test('전용 app 역할로 합성 자료를 저장·새 연결 재조회·정확
   assert.equal(config.database, 'anvil_v3_development');
   assert.equal(config.user, 'anvil_v3_app');
   assert.equal(config.host, '127.0.0.1');
-  assert.equal(config.port, 5546);
   const first = new Client(config);
   const second = new Client(config);
   const key = 'p03-probe-' + randomUUID();

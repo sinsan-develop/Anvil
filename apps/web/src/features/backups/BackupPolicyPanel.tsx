@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState}from'react';
 import {ApiClient,ApiError}from'../../api/client.ts';
 import type{DocumentSession}from'../design-trace/editor-api.ts';
@@ -47,7 +48,7 @@ export function BackupPolicyPanel({client,session,projectId,buffer,approvalReque
  async function prepare(){const b=ensure(),t=start();if(!b||!t)return;try{const next=await prepareBackupPolicy(client,b,session,()=>current(t)&&live.current.buffer===b);if(current(t))commit(b,next);}catch(e){fail(e,t);}finally{finish(t);}}
  async function send(){const b=work,t=start();if(!b||!t)return;let sent:BackupPolicyBuffer|null=null;try{sent=markBackupPolicyDispatch(b);if(!commit(b,sent))return;const original=sent,next=await sendBackupPolicy(client,original,session,()=>current(t)&&live.current.buffer===original);if(current(t))commit(original,next);}catch(e){if(sent&&current(t)&&live.current.buffer===sent)commit(sent,failBackupPolicy(sent,e instanceof ApiError?e:new ApiError('RESPONSE_INVALID')));fail(e,t);}finally{finish(t);}}
  async function bind(){const b=work,t=start();if(!b||!t)return;try{const next=await bindBackupPolicyApproval(client,b,session,requestId||approvalRequestId||'',()=>current(t)&&live.current.buffer===b);if(current(t))commit(b,next);}catch(e){fail(e,t);}finally{finish(t);}}
- return <section className="status-card" aria-label="수동 백업 정책"><h2>수동 백업 정책</h2><details><summary>보관·실행 범위</summary><p>정책 metadata만 보관합니다. 실제 백업·자동삭제·키 검사·전체 복원 검증과 실행 허가를 뜻하지 않습니다. 현재 전체 프로필 공급이 미연결이면 새 저장을 막습니다.</p></details>
+ return <section className="status-card" aria-label="수동 백업 정책"><div className="title-row"><h2>수동 백업 정책</h2><Help>정책 metadata만 보관합니다. 실제 백업·자동삭제·키 검사·전체 복원 검증과 실행 허가를 뜻하지 않습니다. 현재 전체 프로필 공급이 미연결이면 새 저장을 막습니다.</Help></div>
  {!projectId?<p>프로젝트를 선택하세요.</p>:<>
  <button disabled={loading||unresolved} onClick={()=>begin()}>새 수동 정책 작성</button>
  <button disabled={loading} onClick={()=>void list()}>수동 정책 목록 조회</button>{listed?.nextCursor?<button disabled={loading} onClick={()=>void list(true)}>다음 수동 정책 목록</button>:null}

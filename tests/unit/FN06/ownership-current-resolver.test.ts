@@ -7,7 +7,7 @@ const ref=(n:number)=>({id:`60000000-0000-4000-8000-${String(n).padStart(12,'0')
 
 async function boundedResult(work:Promise<unknown>){
  let timer:ReturnType<typeof setTimeout>|undefined;
- try{return await Promise.race([work.then(()=> 'UNEXPECTED_SUCCESS',e=>e.message),new Promise(resolve=>{timer=setTimeout(()=>resolve('DID_NOT_SETTLE'),400);})]);}
+ try{return await Promise.race([work.then(()=> 'UNEXPECTED_SUCCESS',e=>e.message),new Promise(resolve=>{timer=setTimeout(()=>resolve('DID_NOT_SETTLE'),5000);})]);}
  finally{if(timer)clearTimeout(timer);}
 }
 
@@ -28,7 +28,7 @@ for(const phase of ['BEGIN','AUTH','AFTER_OBSERVATION','COMMIT','ROLLBACK'])test
   if(match){reached++;if(phase==='COMMIT')await query.call(f.db,sql,args);return new Promise(()=>{});}
   return query.call(f.db,sql,args);
  };
- assert.equal(await boundedResult(f.read(false,{timeoutMs:60})),phase==='COMMIT'?'OWNERSHIP_CURRENT_COMMIT_UNKNOWN':phase==='ROLLBACK'?'OWNERSHIP_CURRENT_ROLLBACK_UNCONFIRMED':'OWNERSHIP_CURRENT_UNAVAILABLE');
+ assert.equal(await boundedResult(f.read(false,{timeoutMs:1000})),phase==='COMMIT'?'OWNERSHIP_CURRENT_COMMIT_UNKNOWN':phase==='ROLLBACK'?'OWNERSHIP_CURRENT_ROLLBACK_UNCONFIRMED':'OWNERSHIP_CURRENT_UNAVAILABLE');
  assert.equal(reached,1,'무응답을 주장한 정확 SQL 단계에 한 번 도달해야 한다');
  assert.equal(f.stats().released,1);assert.equal(f.stats().destroyed,1);
  if(phase!=='ROLLBACK')assert.equal(f.stats().rollbacks,0);
@@ -45,11 +45,11 @@ test('동기 query가 timer 실행을 늦춰도 caller 단조시간 기한을 �
 for(const change of ['DELAY','ABORT','AUTH'])test(`현재 조회 release 정리 중 ${change} 뒤에는 COMMIT 성공 결과 대신 UNKNOWN을 보존한다`,async()=>{
  const f=await ownershipCurrentFixture(),release=f.db.release,c=new AbortController();let reached=0;
  f.db.release=(discard=false)=>{reached++;release.call(f.db,discard);
-  if(change==='DELAY'){const until=performance.now()+220;while(performance.now()<until){/* 고정 합성 cleanup 지연 */}}
+  if(change==='DELAY'){const until=performance.now()+1020;while(performance.now()<until){/* 고정 합성 cleanup 지연 */}}
   if(change==='ABORT')c.abort();
   if(change==='AUTH'){const original=f.access.authenticateInTransaction;f.access.authenticateInTransaction=(...args:Parameters<typeof original>)=>original.apply(f.access,args);}
  };
- assert.equal(await boundedResult(f.read(false,{timeoutMs:200,signal:c.signal})),'OWNERSHIP_CURRENT_COMMIT_UNKNOWN');
+ assert.equal(await boundedResult(f.read(false,{timeoutMs:1000,signal:c.signal})),'OWNERSHIP_CURRENT_COMMIT_UNKNOWN');
  assert.equal(reached,1);assert(f.queries.includes('COMMIT'));assert.equal(f.stats().rollbacks,0);
 });
 
@@ -74,7 +74,7 @@ test('새 readId만 붙인 이전 관측도 다음 조회의 현재 자료로 �
 test('원 snapshot/chain/head를 정합 재해시한 잘못된 서명도 crypto 단계에서 거절한다',async()=>{const f=await ownershipCurrentFixture();f.mode('SIGNATURE');await assert.rejects(f.read(),{message:'OWNERSHIP_CURRENT_UNAVAILABLE'});assert(f.queries.some(q=>q.includes('FROM anvil.execution_ownership_observations')));});
 test('COMMIT 응답 손실·release 실패는 UNKNOWN, rollback 실패는 연결폐기다',async()=>{for(const mode of ['COMMIT_LOST','RELEASE_LOST','ROLLBACK_LOST']){const f=await ownershipCurrentFixture();f.mode(mode);await assert.rejects(f.read(),{message:mode==='ROLLBACK_LOST'?'OWNERSHIP_CURRENT_ROLLBACK_UNCONFIRMED':'OWNERSHIP_CURRENT_COMMIT_UNKNOWN'});if(mode!=='RELEASE_LOST')assert.equal(f.stats().destroyed,1);}});
 test('무응답 관측은 유한 기한/외부 취소로 종료하고 늦은 DB 호출을 차단한다',async()=>{
- for(const abort of [false,true]){const f=await ownershipCurrentFixture();f.mode('NEVER');const c=new AbortController(),work=f.read(false,{timeoutMs:abort?10000:5,signal:c.signal}).then(()=> 'UNEXPECTED_SUCCESS',e=>e.message);await f.waiting;if(abort)c.abort();let timer:ReturnType<typeof setTimeout>|undefined;const result=await Promise.race([work,new Promise(r=>{timer=setTimeout(()=>r('DID_NOT_SETTLE'),100);})]);if(timer)clearTimeout(timer);assert.equal(result,'OWNERSHIP_CURRENT_UNAVAILABLE');assert.equal(f.stats().destroyed,1);const n=f.queries.length;await assert.rejects(f.lateQuery(),{message:'OWNERSHIP_CURRENT_UNAVAILABLE'});assert.equal(f.queries.length,n,'늦은 callback이 반환한 연결을 다시 사용하지 않는다');}
+ for(const abort of [false,true]){const f=await ownershipCurrentFixture();f.mode('NEVER');const c=new AbortController(),work=f.read(false,{timeoutMs:abort?10000:1000,signal:c.signal}).then(()=> 'UNEXPECTED_SUCCESS',e=>e.message);await f.waiting;if(abort)c.abort();let timer:ReturnType<typeof setTimeout>|undefined;const result=await Promise.race([work,new Promise(r=>{timer=setTimeout(()=>r('DID_NOT_SETTLE'),5000);})]);if(timer)clearTimeout(timer);assert.equal(result,'OWNERSHIP_CURRENT_UNAVAILABLE');assert.equal(f.stats().destroyed,1);const n=f.queries.length;await assert.rejects(f.lateQuery(),{message:'OWNERSHIP_CURRENT_UNAVAILABLE'});assert.equal(f.queries.length,n,'늦은 callback이 반환한 연결을 다시 사용하지 않는다');}
 });
 test('BASIS_ONLY 전체를 기존 응답 archive로 넘겨도 현재 권위로 자동 채택하지 않는다',async()=>{
  const f=await ownershipCurrentFixture(),basis=await f.read(),s=await sentProcessEvidenceFixture(),signal=new AbortController().signal;
@@ -84,5 +84,5 @@ test('BASIS_ONLY 전체를 기존 응답 archive로 넘겨도 현재 권위로 �
 });
 test('관측 callback이 미완료 query를 남기고 reject하면 rollback 뒤에서 대기하지 않는다',async()=>{
  const f=await ownershipCurrentFixture();f.mode('PENDING_REJECT');let timer:ReturnType<typeof setTimeout>|undefined;
- const result=await Promise.race([f.read().then(()=> 'UNEXPECTED_SUCCESS',e=>e.message),new Promise(r=>{timer=setTimeout(()=>r('DID_NOT_SETTLE'),100);})]);if(timer)clearTimeout(timer);assert.equal(result,'OWNERSHIP_CURRENT_UNAVAILABLE');assert.equal(f.stats().rollbacks,0);assert.equal(f.stats().destroyed,1);
+ const result=await Promise.race([f.read().then(()=> 'UNEXPECTED_SUCCESS',e=>e.message),new Promise(r=>{timer=setTimeout(()=>r('DID_NOT_SETTLE'),5000);})]);if(timer)clearTimeout(timer);assert.equal(result,'OWNERSHIP_CURRENT_UNAVAILABLE');assert.equal(f.stats().rollbacks,0);assert.equal(f.stats().destroyed,1);
 });

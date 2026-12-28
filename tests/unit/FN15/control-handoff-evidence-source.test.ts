@@ -43,3 +43,12 @@ test('생성계보·정확 issuer집합·공유fence의 폐쇄관측은 같은 D
   const copy=structuredClone(packet);mutate(copy.emptyClosure.snapshot);copy.emptyClosure.contentHash=g.controlHash(copy.emptyClosure.snapshot);let allowed=false;try{allowed=(await collect(copy)).transferState==='READY';}catch{}assert.equal(allowed,false);
  }
 });
+test('서버 기록으로 판정하면 쓰기 권한이 회수되고 하는 임무가 없을 때만 READY이고, 남은 이유를 함께 알린다',async()=>{
+ const m=await load(),requestRef={id,version:1,contentHash:'a'.repeat(64)},baseControl={actorId:id,clientId:id,generation:1,version:1},scope={projectId:id,requestRef,baseControl,sessionId:id,actorId:id,clientId:id},at='2026-11-03T00:00:00.000Z';
+ const packet={projectId:id,requestRef,baseControl,writer:{head:null,events:[],commands:[],receipts:[],audits:[],approvals:[]},executions:[],pendingCommands:[],pendingApprovals:[],checkpoints:[],proofBasis:null};
+ const collect=async(idle:unknown,ledger=true)=>{const lease=new m.HandoffBudget(30000,{now:()=>Date.parse(at),monotonic:()=>0}),db={query:async(sql:string)=>({rows:[{packet:/fn15_handoff_idle/.test(sql)?idle:packet}]})};try{return await m.createControlHandoffEvidenceSource({ledger}).collect(db as never,scope,lease);}finally{await lease.close();}};
+ const idle={projectId:id,requestRef,gaps:[] as string[]},ready=await collect(idle);assert.equal(ready.transferState,'READY');assert.equal(ready.collections.activeExecutions.state,'VERIFIED_CURRENT');
+ assert.equal((await collect(idle,false)).transferState,'UNKNOWN');
+ for(const code of ['WRITER_AUTHORITY_ACTIVE','PC_CONNECTED','AGENT_MISSION_OPEN']){const v=await collect({...idle,gaps:[code]});assert.equal(v.transferState,'UNKNOWN');assert(v.gaps.includes(code));}
+ for(const bad of [null,{...idle,gaps:['x']},{...idle,projectId:'22222222-2222-4222-8222-222222222222'},{projectId:id,requestRef}])await assert.rejects(collect(bad));
+});

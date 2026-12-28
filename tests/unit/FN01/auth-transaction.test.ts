@@ -71,3 +71,31 @@ test('공통 transaction은 callback·COMMIT·rollback·release 실패의 원 �
 test('감사 뒤 Result failure의 업무상 거절은 정상 COMMIT 후 원429이며 미확정 완료는 UNKNOWN으로 구분한다',async()=>{
  for(const confirmed of [true,false]){const f=ownedTransactionFixture();if(!confirmed)f.setResponse({command:'ROLLBACK'});await assert.rejects(f.access.login('source-test','합성 입력','합성 클라이언트','source-only'),error=>confirmed?error instanceof AuthFailure&&error.message==='AUTH_RATE_LIMITED'&&error.statusCode===429:error instanceof Error&&error.message==='TRANSACTION_STATE_UNKNOWN');const audit=f.queries.findIndex(q=>q.startsWith('INSERT INTO anvil.auth_audit_events'));assert.ok(audit>=0);assert.ok(audit<f.queries.indexOf('COMMIT'));assert.equal(f.queries.includes('ROLLBACK'),!confirmed);assert.equal(f.queries.at(-1),'RELEASE');assert.equal(f.releases.length,1);assert.equal(f.releases[0]?.message,confirmed?undefined:'TRANSACTION_STATE_UNKNOWN');}
 });
+
+function loginFixture(){
+ type Row={bucket_kind:string;bucket_key:string;window_start:Date;attempt_count:number;blocked_until:Date|null};let rows:Row[]=[];
+ const db={async query(sql:string,a:any[]=[]){
+  if(sql.includes('auth_attempt_windows')){
+   if(/^DELETE.*window_start</.test(sql)){const now=a[0].getTime();rows=rows.filter(r=>now-r.window_start.getTime()<15*60_000||r.blocked_until!==null&&r.blocked_until.getTime()>now);return{rows:[]};}
+   if(sql.startsWith('DELETE')){rows=rows.filter(r=>r.bucket_kind!==a[0]||r.bucket_key!==a[1]);return{rows:[]};}
+   if(sql.startsWith('INSERT')){rows.push({bucket_kind:a[0],bucket_key:a[1],window_start:a[2],attempt_count:a[3],blocked_until:a[4]});return{rows:[]};}
+   if(sql.includes('count(*)'))return{rows:[{count:rows.length}]};
+   return{rows:rows.filter(r=>r.bucket_kind===a[0]&&r.bucket_key===a[1])};
+  }
+  return{command:sql,rows:[]};
+ },release(){}} as unknown as PoolClient;
+ const access=new AccessRepository({connect:async()=>db} as unknown as Pool,{installationId:'44444444-4444-4444-8444-444444444444',key:Buffer.alloc(32,7)});
+ const attempt=(name:string,source:string)=>access.login(name,'synthetic-wrong-password','test',source).then(()=>'OK',e=>e.message as string);
+ return{attempt,seed(age:number,blocked:number|null){const now=Date.now();rows=Array.from({length:10000},(_,i)=>({bucket_kind:'SOURCE',bucket_key:'old-'+i,window_start:new Date(now-age),attempt_count:5,blocked_until:blocked===null?null:new Date(now+blocked)}));},count:()=>rows.length};
+}
+
+test('지난 로그인 실패 기록이 쌓여도 새 접속을 막지 않고, 아직 막고 있는 기록은 지우지 않는다',async()=>{
+ const f=loginFixture();f.seed(16*60_000,null);assert.equal(await f.attempt('owner','203.0.113.7'),'AUTH_REQUIRED');assert.equal(f.count(),2);
+ f.seed(16*60_000,60_000);assert.equal(await f.attempt('owner','203.0.113.7'),'AUTH_RATE_LIMITED');assert.equal(f.count(),10000);
+});
+
+test('IPv6는 한 회선(/64)을 한 접속자로 센다',async()=>{
+ const f=loginFixture();for(let i=1;i<=5;i++)assert.equal(await f.attempt('name-'+i,'2001:db8:0:1::'+i),'AUTH_REQUIRED');
+ assert.equal(await f.attempt('name-6','2001:0db8:0000:0001:aaaa:bbbb:cccc:dddd'),'AUTH_RATE_LIMITED');assert.equal(await f.attempt('name-7','2001:db8:0:2::1'),'AUTH_REQUIRED');
+ for(let i=1;i<=5;i++)await f.attempt('four-'+i,'::ffff:203.0.113.7');assert.equal(await f.attempt('four-6','::ffff:203.0.113.8'),'AUTH_REQUIRED');
+});

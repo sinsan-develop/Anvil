@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
 import test from 'node:test';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
@@ -73,7 +74,7 @@ async function mount(refs:any[]=sources){
  const initial=()=>{const b=ui.newBaselineBuffer(pid,session,3,null);b.input={baseRef:null,source:{kind:'NONE_SELECTED',declarationRef:null,sourceRootRef:null,snapshotRef:null,grantRef:null,unverifiedReason:'관측하지 않았다'},items:[{itemId:'F1',title:'명시 기능',designRef:null,featureState:'PARTIAL',evidenceRefs:[],limitations:'나머지 미확인',reason:'사람 분류'},{itemId:'F2',title:'보존할 기능',designRef:{id:id(90),version:1,contentHash:'f'.repeat(64)},featureState:'NOT_IMPLEMENTED',evidenceRefs:[],limitations:'미구현',reason:'대기'}],coverageReason:'범위 미확인',reason:'명시 기준선'};return b;};
  function Harness(){const[b,setB]=ui.React.useState(initial),[view,setView]=ui.React.useState(settings);current=b;external={setB,setView};return ui.React.createElement(ui.ProjectBaselinePanel,{client,projectId:view.projectId,session:view.session,buffer:b,onChange:(edit:any)=>setB((previous:any)=>{const next=typeof edit==='function'?edit(previous):edit;return rejectApply&&next?.input?.items[0]?.designRef&&!previous?.input?.items[0]?.designRef?previous:next;}),onAuthenticationLost:()=>{auth++;}});}
  const nodes=(n:MemoryNode=container):MemoryNode[]=>[n,...n.childNodes.flatMap(c=>nodes(c))],buttons=(text:string)=>nodes().filter(n=>n.tagName==='BUTTON'&&n.textContent===text),flush=()=>ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});
- const wait=async(check:()=>boolean)=>{for(let i=0;i<180&&!check();i++)await flush();assert.ok(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{for(const within=waitLimit();!check()&&within();)await flush();assert.ok(check(),container.textContent);};
  const click=async(text:string,index=0)=>{const b=buttons(text)[index];assert.ok(b,text);assert.equal(b.disabled,false,text);await ui.React.act(async()=>b.dispatchEvent({type:'click',button:0,bubbles:true}));};
  const close=async()=>{if(closed)return;closed=true;const errors:unknown[]=[];try{if(root)await ui.React.act(async()=>root.unmount());root=null;}catch(e){errors.push(e);}try{await release();}catch(e){errors.push(e);}try{assert.deepEqual(unexpected,[]);}catch(e){errors.push(e);}if(errors.length)throw new AggregateError(errors,'MEMORY_SCREEN_CLOSE_FAILED');};
  try{await ui.React.act(async()=>root.render(ui.React.createElement(Harness)));await wait(()=>!!buttons('설계 문서 선택')[0]&&!buttons('설계 문서 선택')[0]!.disabled);}catch(e){await close();throw e;}

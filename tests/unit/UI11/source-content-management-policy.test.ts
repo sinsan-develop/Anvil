@@ -15,8 +15,12 @@ import * as policyApi from '../../../apps/web/src/features/connections/candidate
 const pid='11111111-1111-4111-8111-111111111111',uid='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333';
 const session={user:{id:uid},clientId:uid,csrfToken:'C'.repeat(43)},expiry='2099-01-01T00:00:00.000Z';
 const additions=[['defineSourceContentPolicy','소스 내용 정책 관리 저장'],['readSourceContentPolicyManagementOrigin','소스 내용 정책 관리 출처 내부 조회']] as const;
-// a68074173(이해 자료 탐색 정책)·17710eb91(불변 인계본)이 이 기준 이후 PROJECT_PREPARATION에 추가한 목적.
-const laterPreparationAdditions=[['a68074173',['readNormalUnderstandingResponse']],['17710eb91',['createTransferManifest','readTransferManifest']]] as const;
+// 이해 자료 탐색 정책과 불변 인계본이 이 기준 이후 PROJECT_PREPARATION에 추가한 목적. 원래 커밋은 branch에서 빠져 git이 지울 수 있으므로 둘이 병합된 커밋을 본다.
+const laterPreparationAdditions=[['08c299657',['readNormalUnderstandingResponse','createTransferManifest','readTransferManifest']]] as const;
+// 2026-12-24 승인: 화면만으로 쓰기 권한 전 과정을 진행할 수 있게 더한 목적.
+const writerAdditions=[['establishProjectWriterBoundary','쓰기 경계 확인 요청'],['revokeProjectWriterAuthority','쓰기 권한 회수 요청'],['readProjectWriterAuthority','쓰기 권한 상태 조회']] as const;
+// C3 읽기 전용 임무와 C4 중지·승인·파일 작업(2026-12-25)이 더한 목적.
+const missionAdditions=[['requestAgentMission','읽기 전용 임무 요청'],['reviewAgentMission','임무 답변 확인'],['requestAgentWork','파일 작업 요청'],['requestSourceFile','작업 폴더의 파일 확인'],['startAgentRun','여러 임무 이어서 요청'],['stopAgentMission','임무 중지'],['decideAgentMissionApproval','명령·파일 변경 승인']] as const;
 const ops=additions.map(([op])=>op),hash=(v:unknown)=>contentHash(canonicalJson(v));
 const preserved={ruleId:'KEEP',subjectRef:{kind:'HUMAN',userId:uid},operations:['registerConnection'],targetScopes:[{kind:'PROJECT',projectId:pid}],disposition:'DENY',limitPolicyRef:null,expiresAt:expiry};
 function policy(rules:Record<string,any>[]){const body={rules,reason:'기존 정책 보존',reviewRefs:[]};return {...body,ref:{id,version:1,contentHash:hash(body)},createdAt:'2026-11-20T00:00:00.000Z'};}
@@ -35,7 +39,7 @@ function fixture(){
 }
 
 test('고정 기존 표에서 PROJECT_MATERIAL 두 목적만 추가, 모든 다른 프로필·기본값 불변',async()=>{
- const raw=execFileSync('git',['show','3820600d:apps/web/src/features/connections/policy-editor-profile.ts'],{encoding:'utf8'});
+ const raw=execFileSync('git',['show','bbd20aa54:apps/web/src/features/connections/policy-editor-profile.ts'],{encoding:'utf8'});
  const before=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(raw)).toString('base64'));
  const expected=before.policyEditorOperations;
  assert.deepEqual(policyEditorOperations.PROJECT_MATERIAL.filter(([op])=>ops.includes(op as typeof ops[number])),additions);
@@ -43,8 +47,10 @@ test('고정 기존 표에서 PROJECT_MATERIAL 두 목적만 추가, 모든 다�
  for(const profile of Object.keys(policyEditorOperations) as PolicyEditorProfile[]){
   if(profile==='PROJECT_PREPARATION'){
    // 이후 별도 승인 커밋이 PROJECT_PREPARATION에만 추가한 목적은 그 도입 커밋 원문과 같아야 하고, 나머지는 기준표와 같아야 한다.
-   const laterOps=new Set<string>(laterPreparationAdditions.flatMap(([,names])=>names));
+   const laterOps=new Set<string>([...laterPreparationAdditions.flatMap(([,names])=>names),...writerAdditions.map(([op])=>op),...missionAdditions.map(([op])=>op)]);
    assert.deepEqual(policyEditorOperations[profile].filter(([op])=>!laterOps.has(op)),expected[profile]);
+   assert.deepEqual(policyEditorOperations[profile].filter(([op])=>writerAdditions.some(([added])=>added===op)),writerAdditions);
+   assert.deepEqual(policyEditorOperations[profile].filter(([op])=>missionAdditions.some(([added])=>added===op)),missionAdditions);
    for(const [commit,names] of laterPreparationAdditions){
     const introduced=(await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(execFileSync('git',['show',commit+':apps/web/src/features/connections/policy-editor-profile.ts'],{encoding:'utf8'}))).toString('base64'))).policyEditorOperations.PROJECT_PREPARATION;
     for(const name of names)assert.deepEqual(policyEditorOperations[profile].filter(([op])=>op===name),introduced.filter(([op]:[string,string])=>op===name));

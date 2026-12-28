@@ -1,0 +1,132 @@
+-- 사용자 사이의 작업 권한 인계가 실제 DB에서 끝까지 되게 한다. 표·열·기존 행과 앱의 표 권한은 바꾸지 않는다.
+DO $check$BEGIN IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'HANDOFF_MIGRATOR_REQUIRED';END IF;END;$check$;
+
+-- 내부: 요청의 대상이거나 지금 담당인 사람만 통과한다. fn15_handoff_scope와 같은 조건이다. 그 함수는 소유 역할이 달라 저장 함수가 부를 수 없었다.
+CREATE FUNCTION anvil.fn15_handoff_party(s uuid,a uuid,c uuid,p uuid,r jsonb,fresh boolean) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE q anvil.control_handoff_source_requests;pc anvil.project_control;member record;session record;
+BEGIN
+ IF session_user<>'anvil_v3_app' THEN RAISE EXCEPTION 'FN15_APP_SESSION_REQUIRED' USING ERRCODE='42501';END IF;PERFORM anvil.fn01_active(s,a,c);
+ SELECT id,user_id,client_id,reauth_until INTO session FROM anvil.auth_sessions WHERE id=s AND user_id=a AND client_id=c;SELECT project_id,user_id,participation,revoked_at INTO member FROM anvil.project_members WHERE project_id=p AND user_id=a;
+ SELECT * INTO pc FROM anvil.project_control WHERE project_id=p;SELECT * INTO q FROM anvil.control_handoff_source_requests WHERE project_id=p AND id=(r->>'id')::uuid AND version=(r->>'version')::bigint AND content_hash=r->>'contentHash';
+ IF member.user_id IS NULL OR member.revoked_at IS NOT NULL OR member.participation NOT IN('OWNER','HANDOFF_ELIGIBLE') OR q.id IS NULL OR r->>'version'<>'1' OR NOT EXISTS(SELECT 1 FROM anvil.projects WHERE id=p AND archived_at IS NULL) THEN RAISE EXCEPTION 'FN15_TARGET_REQUIRED' USING ERRCODE='42501';END IF;
+ IF ((q.snapshot_json->'targetActorRef'->>'userId'=a::text AND q.snapshot_json->'targetClientRef'->>'clientId'=c::text) OR(pc.actor_id=a AND pc.client_id=c AND pc.revoked_at IS NULL AND q.snapshot_json->'baseControl'=anvil.fn15_basis(pc) AND(member.participation='OWNER' OR anvil.fn15_grant_current(p,a,c,pc.generation,pc.version)))) IS NOT TRUE THEN RAISE EXCEPTION 'FN15_TARGET_REQUIRED' USING ERRCODE='42501';END IF;
+ IF fresh AND(pc.project_id IS NULL OR q.expires_at<=clock_timestamp() OR session.reauth_until IS NULL OR session.reauth_until<=clock_timestamp() OR pc.revoked_at IS NOT NULL OR q.snapshot_json->'baseControl'<>anvil.fn15_basis(pc)) THEN RAISE EXCEPTION 'FN15_CURRENT_REQUIRED';END IF;
+END;$$;
+REVOKE ALL ON FUNCTION anvil.fn15_handoff_party(uuid,uuid,uuid,uuid,jsonb,boolean) FROM PUBLIC,anvil_v3_app;
+CREATE OR REPLACE FUNCTION anvil.fn15_control_storage_reserve(s uuid,a uuid,c uuid,p uuid,h text,b bigint,v jsonb) RETURNS TABLE(plan_hash text,reserved_bytes bigint) LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE account anvil.project_storage_accounts;request jsonb;payload jsonb;projection jsonb;meta bigint;self_bytes bigint;at timestamptz;kind text;
+BEGIN
+ PERFORM anvil.fn01_active(s,a,c);PERFORM id FROM anvil.projects WHERE id=p AND archived_at IS NULL FOR UPDATE;
+ SELECT * INTO account FROM anvil.project_storage_accounts WHERE project_id=p FOR UPDATE;
+ IF account.project_id IS NULL OR account.coverage_state<>'VERIFIED' OR NOT anvil.quota_complete(p) THEN RAISE EXCEPTION 'PROJECT_STORAGE_QUOTA_UNVERIFIED';END IF;
+ request=v->'command';kind=request->>'operation';
+ IF kind NOT IN('prepareControlHandoff','acceptControl') OR v->'subject' IS DISTINCT FROM jsonb_build_object('actorId',a,'clientId',c,'sessionId',s,'credentialGeneration',(SELECT credential_generation FROM anvil.auth_sessions WHERE id=s))
+ OR request->>'clientId' IS DISTINCT FROM c::text OR request->>'projectId' IS DISTINCT FROM p::text OR v->'commandRef' IS DISTINCT FROM jsonb_build_object('id',request->>'commandId','version',1,'contentHash',anvil.fn01_hash(request)) THEN RAISE EXCEPTION 'FN15_STORAGE_SUBJECT_REQUIRED';END IF;
+ PERFORM anvil.fn15_handoff_party(s,a,c,p,request->'payload'->'requestRef',true);
+ payload=v-ARRAY['metadataBytes','reservationBytes','reservedBytes','planHash'];
+ IF h IS DISTINCT FROM anvil.fn01_hash(payload) OR h IS DISTINCT FROM v->>'planHash' OR b IS DISTINCT FROM(v->>'reservedBytes')::bigint OR v->>'projectId' IS DISTINCT FROM p::text OR jsonb_typeof(v->'rows') IS DISTINCT FROM 'array' OR jsonb_array_length(v->'rows') NOT BETWEEN 1 AND 10 THEN RAISE EXCEPTION 'FN15_STORAGE_PLAN_INVALID';END IF;
+ at=(v->>'createdAt')::timestamptz;SELECT sum((x->>'bytes')::bigint) INTO meta FROM jsonb_array_elements(v->'rows') x;self_bytes=(v->>'reservationBytes')::bigint;
+ IF b<>meta+self_bytes OR meta IS DISTINCT FROM(v->>'metadataBytes')::bigint OR b<0 OR b>10737418240 OR EXISTS(SELECT 1 FROM anvil.fn15_storage_reservations z WHERE z.project_id=p AND z.command_id=(request->>'commandId')::uuid) THEN RAISE EXCEPTION 'FN15_STORAGE_PLAN_INVALID';END IF;
+ IF EXISTS(SELECT 1 FROM anvil.control_handoff_source_commands old WHERE old.project_id=p AND old.command_id=(request->>'commandId')::uuid) THEN RAISE EXCEPTION 'FN15_COMMAND_NAMESPACE_CONFLICT';END IF;
+ projection=jsonb_build_object('project_id',p,'command_id',request->>'commandId','command_ref',v->'commandRef','plan_json',payload,'plan_hash',h,'phase','RESERVED','metadata_bytes',meta,'reservation_bytes',self_bytes,'reserved_bytes',b,'settled_bytes',NULL,'created_at',to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'updated_at',NULL);
+ IF self_bytes<>anvil.fn15_cost_bytes(projection) THEN RAISE EXCEPTION 'FN15_STORAGE_SELF_COST_INVALID';END IF;
+ -- Factual의 실제 reservation 자체와 Ffuture의 미생성 metadata는 중복하지 않는다.
+ PERFORM anvil.document_source_capacity(p,0,0,b);
+ INSERT INTO anvil.fn15_storage_reservations(project_id,command_id,command_ref,plan_json,plan_hash,phase,metadata_bytes,reservation_bytes,reserved_bytes,settled_bytes,created_at,updated_at) VALUES(p,(request->>'commandId')::uuid,v->'commandRef',payload,h,'RESERVED',meta,self_bytes,b,NULL,at,NULL);
+ UPDATE anvil.project_storage_accounts SET used_bytes=used_bytes+self_bytes,held_bytes=held_bytes+meta,updated_at=clock_timestamp() WHERE project_id=p;
+ RETURN QUERY SELECT h,b;
+END;$$;
+
+-- 넘겨도 되는 상태인지 서버의 기록으로 판정한다. 쓰기 권한이 회수됐고 PC 연결이 해제됐고 하는 중인 임무가 없어야 한다. PC 연결은 등록한 사람만 해제할 수 있어 남겨 두면 새 담당이 연결할 수 없다. 기기를 옮길 때와 같은 기준에 임무를 더했다.
+CREATE FUNCTION anvil.fn15_handoff_idle(s uuid,a uuid,c uuid,p uuid,r jsonb) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE gaps jsonb='[]';
+BEGIN
+ PERFORM anvil.fn15_handoff_party(s,a,c,p,r,true);
+ IF anvil.fn15_takeover_execution_present(p) THEN gaps=gaps||'["WRITER_AUTHORITY_ACTIVE"]'::jsonb;
+ ELSIF EXISTS(SELECT 1 FROM anvil.project_writer_authority_heads w WHERE w.project_id=p AND anvil.writer_registration_state((w.registration_ref->>'id')::uuid)<>'ENDED') THEN gaps=gaps||'["PC_CONNECTED"]'::jsonb;END IF;
+ IF anvil.agent_mission_busy(p) THEN gaps=gaps||'["AGENT_MISSION_OPEN"]'::jsonb;END IF;
+ RETURN jsonb_build_object('projectId',p,'requestRef',r,'gaps',gaps);
+END;$$;
+REVOKE ALL ON FUNCTION anvil.fn15_handoff_idle(uuid,uuid,uuid,uuid,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION anvil.fn15_handoff_idle(uuid,uuid,uuid,uuid,jsonb) TO anvil_v3_app;
+
+-- 표의 크기 검사가 앱에 막힌 함수를 불러 저장이 언제나 실패했다. 계산이 같고 앱이 이미 쓰는 함수로 바꾼다. 상한은 같다.
+ALTER TABLE anvil.control_handoff_protected_summaries DROP CONSTRAINT control_handoff_protected_summaries_body_json_check,
+ ADD CONSTRAINT control_handoff_protected_summaries_body_json_check CHECK(octet_length(convert_to(anvil.checkpoint_canonical(body_json),'UTF8'))<=2097152);
+ALTER TABLE anvil.control_handoff_acceptance_commands DROP CONSTRAINT control_handoff_acceptance_commands_command_json_check,
+ ADD CONSTRAINT control_handoff_acceptance_commands_command_json_check CHECK(octet_length(convert_to(anvil.checkpoint_canonical(command_json),'UTF8'))<=2097152);
+
+-- 저장 계획에는 명령이 command라는 이름으로 들어가는데 완결 검사가 다른 이름을 찾아 언제나 실패했다. 나머지 조건은 그대로다.
+CREATE OR REPLACE FUNCTION anvil.fn15_command_complete(p uuid,cid uuid) RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE c anvil.control_handoff_acceptance_commands;q anvil.control_handoff_source_requests;z anvil.fn15_storage_reservations;sm anvil.control_handoff_protected_summaries;h anvil.control_handoffs;rr anvil.control_handoff_acceptance_receipts;aa anvil.control_handoff_acceptance_audits;expected jsonb;k text;part jsonb;command_ref jsonb;receipt_ref jsonb;
+BEGIN
+ SELECT * INTO c FROM anvil.control_handoff_acceptance_commands WHERE project_id=p AND command_id=cid;
+ IF c.command_id IS NULL OR c.command_hash IS DISTINCT FROM anvil.fn01_hash(c.command_json) OR c.result_hash IS DISTINCT FROM anvil.fn01_hash(c.result_json)
+ OR c.command_json->>'projectId' IS DISTINCT FROM p::text OR c.command_json->>'commandId' IS DISTINCT FROM cid::text OR c.command_json->>'operation' IS DISTINCT FROM c.operation OR c.command_json->>'clientId' IS DISTINCT FROM c.client_id::text
+ OR c.command_json->'schemaVersion' IS DISTINCT FROM '1'::jsonb OR c.reauth_until IS NULL OR c.created_at>=c.reauth_until OR octet_length(convert_to(anvil.fn01_json(c.command_json),'UTF8'))>2097152 THEN RETURN false;END IF;
+ IF NOT EXISTS(SELECT 1 FROM anvil.auth_sessions a WHERE a.id=c.session_id AND a.user_id=c.actor_id AND a.client_id=c.client_id AND a.credential_generation=c.credential_generation AND c.created_at<a.idle_expires_at AND c.created_at<a.absolute_expires_at) THEN RETURN false;END IF;
+ SELECT * INTO q FROM anvil.control_handoff_source_requests WHERE project_id=p AND id=(c.command_json->'payload'->'requestRef'->>'id')::uuid AND version=1 AND content_hash=c.command_json->'payload'->'requestRef'->>'contentHash';
+ IF q.id IS NULL OR c.created_at>=q.expires_at OR c.command_json->'payload'->'requestRef' IS DISTINCT FROM jsonb_build_object('id',q.id,'version',1,'contentHash',q.content_hash) THEN RETURN false;END IF;
+ SELECT * INTO z FROM anvil.fn15_storage_reservations WHERE project_id=p AND command_id=cid;
+ IF z.command_id IS NULL OR z.phase IS DISTINCT FROM 'SETTLED' OR z.plan_json->'command' IS DISTINCT FROM c.command_json OR z.plan_json->'subject' IS DISTINCT FROM jsonb_build_object('actorId',c.actor_id,'clientId',c.client_id,'sessionId',c.session_id,'credentialGeneration',c.credential_generation) THEN RETURN false;END IF;
+ SELECT * INTO rr FROM anvil.control_handoff_acceptance_receipts WHERE project_id=p AND command_id=cid;SELECT * INTO aa FROM anvil.control_handoff_acceptance_audits WHERE project_id=p AND command_id=cid;
+ IF rr.id IS NULL OR aa.id IS NULL OR rr.content_hash IS DISTINCT FROM anvil.fn01_hash(rr.body_json) OR aa.content_hash IS DISTINCT FROM anvil.fn01_hash(aa.body_json) THEN RETURN false;END IF;
+ command_ref=jsonb_build_object('id',cid,'version',1,'contentHash',c.command_hash);receipt_ref=jsonb_build_object('id',rr.id,'version',1,'contentHash',rr.content_hash);
+ IF c.operation='prepareControlHandoff' THEN
+  IF EXISTS(SELECT 1 FROM anvil.control_handoffs WHERE project_id=p AND command_id=cid) THEN RETURN false;END IF;
+  SELECT * INTO sm FROM anvil.control_handoff_protected_summaries WHERE project_id=p AND source_command_id=cid;
+  IF sm.source_command_id IS NULL OR sm.request_id IS DISTINCT FROM q.id OR sm.observed_at IS DISTINCT FROM c.created_at OR sm.valid_until>q.expires_at OR sm.valid_until>sm.observed_at+interval '10 minutes' OR sm.valid_until<=sm.observed_at
+  OR sm.content_hash IS DISTINCT FROM anvil.fn01_hash(sm.body_json) OR c.result_json IS DISTINCT FROM jsonb_build_object('ref',jsonb_build_object('id',q.id,'version',sm.version,'contentHash',sm.content_hash),'snapshot',sm.body_json)
+  OR sm.body_json->'schemaVersion' IS DISTINCT FROM '2'::jsonb OR sm.body_json->>'purpose' IS DISTINCT FROM 'CONTROL_HANDOFF_PROTECTED_SUMMARY' OR sm.body_json->>'projectId' IS DISTINCT FROM p::text
+  OR sm.body_json->'requestRef' IS DISTINCT FROM c.command_json->'payload'->'requestRef' OR sm.body_json->'baseControl' IS DISTINCT FROM q.snapshot_json->'baseControl' OR sm.body_json->'summaryVersion' IS DISTINCT FROM to_jsonb(sm.version)
+  OR sm.body_json->'targetActorRef' IS DISTINCT FROM q.snapshot_json->'targetActorRef' OR sm.body_json->'targetClientRef' IS DISTINCT FROM q.snapshot_json->'targetClientRef'
+  OR c.actor_id::text IS DISTINCT FROM sm.body_json->'baseControl'->>'actorId' OR c.client_id::text IS DISTINCT FROM sm.body_json->'baseControl'->>'clientId'
+  OR sm.body_json->'executionAuthorized' IS DISTINCT FROM 'false'::jsonb OR sm.body_json->'dispatchPerformed' IS DISTINCT FROM 'false'::jsonb OR sm.body_json->'controlTransferred' IS DISTINCT FROM 'false'::jsonb THEN RETURN false;END IF;
+  expected=jsonb_build_object('schemaVersion',1,'purpose','CONTROL_PROTECTED_SUMMARY_RECEIPT','id',rr.id,'projectId',p,'commandRef',command_ref,'summaryRef',c.result_json->'ref','recordedAt',to_char(c.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
+  IF rr.body_json IS DISTINCT FROM expected OR aa.body_json IS DISTINCT FROM jsonb_build_object('schemaVersion',1,'purpose','CONTROL_PROTECTED_SUMMARY_AUDIT','id',aa.id,'projectId',p,'commandRef',command_ref,'receiptRef',receipt_ref,'recordedAt',expected->'recordedAt') THEN RETURN false;END IF;
+ ELSIF c.operation='acceptControl' THEN
+  IF EXISTS(SELECT 1 FROM anvil.control_handoff_protected_summaries WHERE project_id=p AND source_command_id=cid) THEN RETURN false;END IF;
+  SELECT * INTO h FROM anvil.control_handoffs WHERE project_id=p AND command_id=cid;
+  SELECT * INTO sm FROM anvil.control_handoff_protected_summaries WHERE project_id=p AND request_id=q.id AND version=h.summary_version AND content_hash=h.summary_hash;
+  IF h.id IS NULL OR sm.source_command_id IS NULL OR NOT anvil.fn15_grant_complete(p,cid) OR h.accepted_at IS DISTINCT FROM c.created_at OR h.accepted_at>=sm.valid_until OR sm.body_json->>'transferState' IS DISTINCT FROM 'READY'
+  OR h.snapshot_json->'previousControl' IS DISTINCT FROM q.snapshot_json->'baseControl' OR h.next_generation IS DISTINCT FROM h.previous_generation+1
+  OR c.command_json->'payload'->'summaryVersion' IS DISTINCT FROM to_jsonb(sm.version) OR c.actor_id::text IS DISTINCT FROM q.snapshot_json->'targetActorRef'->>'userId' OR c.client_id::text IS DISTINCT FROM q.snapshot_json->'targetClientRef'->>'clientId' THEN RETURN false;END IF;
+ ELSE RETURN false;END IF;
+ RETURN true;
+EXCEPTION WHEN OTHERS THEN RETURN false;END;$$;
+
+-- 권한 규칙을 처음 저장한 사람만 다음 버전을 만들 수 있어, 소유자로서 이어받은 담당은 자기 권한을 저장할 수 없었다.
+-- 바꾸는 사람은 지금 명령을 보낸 사람으로 본다. 현재 담당·소유자·세대·명령·버전 검사는 그대로다.
+CREATE OR REPLACE FUNCTION anvil.guard_project_policy_write() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE writer uuid=NEW.created_by; policy_id uuid; target_version bigint; cmd_id text;
+BEGIN
+  IF current_user<>'anvil_v3_app' THEN RETURN NEW; END IF;
+  cmd_id=current_setting('anvil.command_id',true);
+  IF TG_TABLE_NAME='permission_policies' THEN policy_id=NEW.id; target_version=NEW.head_version;
+    IF TG_OP='UPDATE' THEN writer=current_setting('anvil.actor_id',true)::uuid; END IF;
+  ELSE policy_id=NEW.policy_id; target_version=NEW.version;
+    IF NEW.command_id::text IS DISTINCT FROM cmd_id OR NEW.client_id::text IS DISTINCT FROM current_setting('anvil.client_id',true) THEN
+      RAISE EXCEPTION 'POLICY_COMMAND_REQUIRED' USING ERRCODE='42501';
+    END IF;
+    IF NOT EXISTS(SELECT 1 FROM anvil.commands c WHERE c.id=NEW.command_id AND c.result_ref->'data'->'ref'->>'contentHash'=NEW.content_hash) THEN
+      RAISE EXCEPTION 'POLICY_CONTENT_HASH_MISMATCH' USING ERRCODE='42501';
+    END IF;
+  END IF;
+  IF writer::text IS DISTINCT FROM current_setting('anvil.actor_id',true)
+    OR NOT EXISTS(SELECT 1 FROM anvil.project_control pc
+      JOIN anvil.project_members m ON m.project_id=pc.project_id AND m.user_id=pc.actor_id
+      JOIN anvil.commands c ON c.project_id=pc.project_id AND c.actor_id=pc.actor_id AND c.client_id=pc.client_id
+      JOIN anvil.authorization_receipts r ON r.id=c.authorization_receipt_id AND r.command_id=c.id AND r.scope_kind='PROJECT' AND r.scope_id=pc.project_id
+      WHERE pc.project_id=NEW.project_id AND pc.actor_id=writer AND pc.revoked_at IS NULL AND m.revoked_at IS NULL AND m.participation='OWNER'
+        AND pc.client_id::text=current_setting('anvil.client_id',true) AND c.control_generation=pc.generation
+        AND c.id::text=cmd_id AND c.operation='savePermissionPolicy' AND c.state='APPLIED' AND c.expected_version=target_version-1
+        AND c.result_ref->'data'->'ref'->>'id'=policy_id::text AND (c.result_ref->'data'->'ref'->>'version')::bigint=target_version) THEN
+    RAISE EXCEPTION 'POLICY_CURRENT_OWNER_REQUIRED' USING ERRCODE='42501';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- 요약을 만든 뒤 30초 안에 다른 사람이 수락해야 해서 두 사람이 쓸 수 없었다. 수락할 때 상태를 다시 조사해 대조하므로 10분으로 늘린다.
+ALTER TABLE anvil.control_handoff_protected_summaries DROP CONSTRAINT control_handoff_protected_summaries_check,
+ ADD CONSTRAINT control_handoff_protected_summaries_check CHECK(valid_until>observed_at AND valid_until<=observed_at+interval '10 minutes');

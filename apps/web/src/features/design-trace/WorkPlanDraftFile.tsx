@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError} from '../../api/client.ts';
 import type {DocumentBuffer,DocumentSession} from './editor-api.ts';
@@ -26,7 +27,7 @@ export function WorkPlanDraftFile({buffer,session,disabled,onApply}:{buffer:Docu
   }catch(cause){if(active())setError({buffer:captured,code:cause instanceof ApiError?cause.code:'WORK_PLAN_DRAFT_FILE_INVALID'});}
   finally{flight.current=false;if(live.current)setBusy(false);}
  }
- return <section aria-label="작업계획 초안 파일 입력"><p className="meta">현재 documentRef·designRef·screenReviewRefs와 같은 기존 저장 payload만 읽습니다. UTF-8 JSON 최대 2MiB, 업무 tasks와 reason만 교체합니다. 파일은 권한·내용검토·확정·실행의 증거가 아니며 가져온 뒤 별도 저장·서버 검사를 거칩니다. 알려진 비밀만 거절하며 완전한 탐지는 아닙니다.</p>
+ return <section aria-label="작업계획 초안 파일 입력"><Help showLabel>현재 documentRef·designRef·screenReviewRefs와 같은 기존 저장 payload만 읽습니다. UTF-8 JSON 최대 2MiB, 업무 tasks와 reason만 교체합니다. 파일은 권한·내용검토·확정·실행의 증거가 아니며 가져온 뒤 별도 저장·서버 검사를 거칩니다. 알려진 비밀만 거절하며 완전한 탐지는 아닙니다.</Help>
   <label>작업계획 초안 JSON 가져오기<input type="file" accept=".json,application/json" disabled={disabled||busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void read(file);}}/></label>
   <button type="button" disabled={disabled||busy} onClick={prepare}>작업계획 초안 파일 준비</button>
   {shown?<><p>UTF-8 JSON {shown.size} bytes · 가져오기 형식만 확인 · 계획 구조/내용·권한 미검수 · 서버 저장 아님</p><a href={shown.url} download="anvil-work-plan-draft.json">작업계획 초안 JSON 내려받기</a></>:null}

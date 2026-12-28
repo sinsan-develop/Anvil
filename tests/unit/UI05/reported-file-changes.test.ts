@@ -8,7 +8,7 @@ test('변경 탐색은 보고된 경로·종류·hash와 등록diff 참조를 �
  const {ReportedFileChanges}=await import(file),changes=[{path:'src/<script>x</script>.ts',kind:'MODIFIED',diffRef:ref,beforeHash:null,afterHash:'b'.repeat(64)},{path:'src/new.ts',kind:'ADDED',diffRef:null,beforeHash:null,afterHash:null},{path:'src/old.ts',kind:'DELETED',diffRef:{...ref,id:'22000000-0000-4000-8000-000000000002'},beforeHash:'c'.repeat(64),afterHash:null}],before=structuredClone(changes);
  const html=renderToStaticMarkup(createElement(ReportedFileChanges,{changes,artifacts:[ref]}));
  for(const text of ['제출 변경 파일 보고 탐색','보고 변경 종류','보고 경로 찾기','MODIFIED','ADDED','DELETED','변경 전 hash 미보고','diff 근거 참조 미보고','동일 제출의 등록 diff 참조 일치','등록 diff 참조 연결 미확인','실제 파일 변경·Git diff 검증이 아닙니다'])assert.ok(html.includes(text),text);
- assert.match(html,/&lt;script&gt;/);assert.doesNotMatch(html,/<script>|href=|<button/);assert.deepEqual(changes,before);
+ assert.match(html,/&lt;script&gt;/);assert.doesNotMatch(html,/<script>|href=|<button(?! type="button" class="help-tip-trigger)/);assert.deepEqual(changes,before);
 });
 test('잘못된 행·목록은 누락을 드러내고 정상 변경이나 완료로 승격하지 않는다',async()=>{
  const {ReportedFileChanges}=await import(file),html=renderToStaticMarkup(createElement(ReportedFileChanges,{changes:[{path:'../private',kind:'MODIFIED'}],artifacts:[]}));

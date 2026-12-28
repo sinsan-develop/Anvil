@@ -1,0 +1,23 @@
+-- 쓰기 권한 기록이 쌓일수록 저장이 느려지는 문제를 고친다. 함수 하나만 바꾸고 표·열·행·권한·한도는 바꾸지 않는다.
+-- 사건을 넣을 때마다 전체 기록을 정규 글자로 다시 만들어 크기를 쟀다. jsonb의 글자는 빈칸과 긴 숫자 때문에 정규 글자보다 짧을 수 없으므로,
+-- 먼저 그 길이로 보고 한도를 넘을 때만 정확한 크기를 잰다. 거절하는 조건은 같다. 원문 해시가 다르면 멈춘다.
+DO $fix$
+DECLARE edit record;body text;definition text;changed text;
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'WRITER_CAPACITY_MIGRATOR_REQUIRED';END IF;
+ SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid='anvil.writer_authority_final()'::pg_catalog.regprocedure;
+ IF pg_catalog.md5(body)<>'b40d0e56cfde25853484ec7a088b14fa' OR pg_catalog.strpos(definition,'AS $function$'||body)=0 THEN RAISE EXCEPTION 'WRITER_CAPACITY_SOURCE_CHANGED';END IF;
+ changed=body;
+ FOR edit IN SELECT * FROM (VALUES
+  (1,' SELECT count(*),COALESCE(sum(octet_length(convert_to(anvil.execution_authority_canonical(',
+   ' SELECT count(*),COALESCE(sum(octet_length(convert_to(jsonb_build_object(''ref'',jsonb_build_object(''id'',x.id,''version'',x.version,''contentHash'',x.content_hash),''snapshot'',anvil.writer_authority_event_snapshot(x))::text,''UTF8''))),0) INTO n,b FROM anvil.project_writer_authority_events x WHERE project_id=p;
+ IF h.project_id IS NOT NULL THEN b=b+octet_length(convert_to(jsonb_build_object(''ref'',jsonb_build_object(''id'',h.id,''version'',h.head_generation,''contentHash'',h.content_hash),''snapshot'',anvil.writer_authority_head_snapshot(h))::text,''UTF8''));END IF;
+ IF n<=10000 AND b<=67108864 THEN RETURN NULL;END IF;
+ -- 빠른 값이 한도를 넘었을 때만 정확한 크기를 잰다.
+ SELECT count(*),COALESCE(sum(octet_length(convert_to(anvil.execution_authority_canonical(')
+ ) v(ord,old_text,new_text) ORDER BY ord LOOP
+  IF pg_catalog.length(changed)-pg_catalog.length(pg_catalog.replace(changed,edit.old_text,''))<>pg_catalog.length(edit.old_text) THEN RAISE EXCEPTION 'WRITER_CAPACITY_SOURCE_CHANGED: %',edit.ord;END IF;
+  changed=pg_catalog.replace(changed,edit.old_text,edit.new_text);
+ END LOOP;
+ EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);
+END;$fix$;

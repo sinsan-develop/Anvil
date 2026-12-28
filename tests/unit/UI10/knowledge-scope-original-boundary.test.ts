@@ -71,7 +71,7 @@ async function fixture(managed=false){
  const button=(name:string)=>{const b=nodes(n=>n.tagName==='BUTTON'&&n.textContent===name)[0];assert(b,'버튼 없음: '+name+' / '+container.textContent);return b;};
  const click=async(b:any)=>{assert(!b.disabled,'비활성 버튼');await ui.React.act(async()=>{b.dispatchEvent({type:'click',button:0,bubbles:true});});};
  const settle=async()=>{await ui.React.act(async()=>{await new Promise(r=>setImmediate(r));});};
- const wait=async(check:()=>boolean)=>{const end=Date.now()+2000;while(!check()&&Date.now()<end)await settle();assert(check(),container.textContent);};
+ const wait=async(check:()=>boolean)=>{const end=Date.now()+10000;while(!check()&&Date.now()<end)await settle();assert(check(),container.textContent);};
  const shown=()=>nodes(n=>n.getAttribute('aria-label')==='지식 관련 고정 원문'),status=()=>nodes(n=>n.getAttribute('role')==='status'),alerts=()=>nodes(n=>n.getAttribute('role')==='alert');
  const open=async(which:'A'|'B')=>{const b=nodes(n=>{if(n.tagName!=='BUTTON'||n.textContent!=='지식 원문 보기')return false;let p=n.parentNode;while(p&&p.tagName!=='LI')p=p.parentNode;return p?.textContent.includes('지식 '+which);})[0];assert(b,'지식 선택 없음');await click(b);await wait(()=>nodes(n=>n.getAttribute('aria-label')==='보관 지식 원문'&&n.textContent===which+' 부모본문').length===1);};
  await ui.React.act(async()=>root.render(managed?ui.React.createElement(ManagedPage):ui.React.createElement(ui.KnowledgePage,props)));await wait(()=>nodes(n=>n.tagName==='BUTTON'&&n.textContent==='지식 원문 보기').length===2);

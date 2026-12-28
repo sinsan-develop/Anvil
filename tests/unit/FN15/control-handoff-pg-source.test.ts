@@ -19,7 +19,7 @@ const pg = await import(pgPath).catch((error: NodeJS.ErrnoException) => {
   throw error;
 });
 const sourceMigrationId = '0041_control_handoff_source';
-const sourceMigrationChecksum = 'c6bd081fc7a70f8eaa68ac673cce6f8e41549d98f2c3e5bb3c22833874b0e522';
+const sourceMigrationChecksum = '6d4ff443936004655c6eb4bbc478fce55c87f763074a0570df303526fd5c7ec3';
 const token = 't'.repeat(43);
 const csrf = 'c'.repeat(43);
 const command = () => ({ schemaVersion: 1 as const, operation: 'requestControl' as const,

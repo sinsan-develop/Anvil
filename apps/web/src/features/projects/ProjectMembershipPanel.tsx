@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {useRef,useState,useEffect} from 'react';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {readMembershipPage,readMembershipDetail,prepareMembership,sendMembership,membershipOwned,type MembershipUI,type MembershipPage,type MembershipItem} from './membership-api.ts';
@@ -18,7 +19,7 @@ export function ProjectMembershipPanel({client,projectId,management,disabled,onA
  function send(){if(!buffer)return;void work(async live=>{await sendMembership(buffer,session,confirmed,(expected,next)=>management.onChange(projectId,expected,next),live);});}
  const editable=!buffer&&!busy;
  return <section aria-label="프로젝트 참여권한 관리"><button type="button" disabled={disabled||busy} onClick={()=>{setOpen(displayKey);load();}}>참여권한 관리 열기 · 명시 조회</button>
- {shown?<><button type="button" disabled={busy} onClick={()=>setOpen(null)}>관리 표시 닫기 · 원 명령 보존</button><p>현재 OWNER의 제어·최근 재인증·명시 정책이 필요합니다. 개인 프로필 검색·초대·자동 제어 이전은 하지 않습니다.</p><p>내 사용자 식별코드 {session.user.id}</p>
+ {shown?<><button type="button" disabled={busy} onClick={()=>setOpen(null)}>관리 표시 닫기 · 원 명령 보존</button><Help showLabel>현재 OWNER의 제어·최근 재인증·명시 정책이 필요합니다. 개인 프로필 검색·초대·자동 제어 이전은 하지 않습니다.</Help><p>내 사용자 식별코드 {session.user.id}</p>
  <label><input type="checkbox" checked={revoked} disabled={busy} onChange={e=>{setRevoked(e.target.checked);setPage(null);}}/>회수된 관계 이력 조회</label><button type="button" disabled={busy} onClick={()=>load()}>참여자 목록 조회</button>
  {page?.key===displayKey?<><ul>{page.value.items.map((item,n)=><li key={item.userId+':'+item.memberRef.version+':'+n}>{item.userId} · {item.participation} · v{item.memberRef.version} · {item.revokedAt?'회수됨':'활성'}<button disabled={!!item.revokedAt||!editable||!!page.historyUser} onClick={()=>choose(item)}>이 관계 역할 변경</button><button disabled={busy} onClick={()=>load(null,item)}>고정 이력 조회</button><button disabled={busy} onClick={()=>void work(async live=>{const v=await readMembershipDetail(client,projectId,item.memberRef,live);if(live())setDetail({key:displayKey,text:JSON.stringify(v.snapshot,null,2)});})}>정확 버전 원문 조회</button></li>)}</ul>{page.value.hasMore?<button disabled={busy} onClick={()=>load(page.value.nextCursor)}>다음 참여자·이력</button>:null}</>:null}
  {detail?.key===displayKey?<details open><summary>불변 참여관계 원문 · 현재 권한과 구분</summary><pre>{detail.text}</pre></details>:null}

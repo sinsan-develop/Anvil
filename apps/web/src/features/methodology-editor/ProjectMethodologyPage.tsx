@@ -1,3 +1,4 @@
+import { Help } from '../../shell/Help.ts';
 import {StoredMethodReviewRead} from './StoredMethodReviewRead.tsx';
 import type {MethodLookup} from './project-methodology-review-api.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
@@ -136,9 +137,8 @@ export function ProjectMethodologyPage({ client, projectId, session, buffer, onC
   const limitAccess = source?.scope==='PROJECT' && 'projectId' in source && source.projectId===projectId && selectedNode && !loading && !error ? {client,projectId,userId:session.user.id,clientId:session.clientId,sourceRef:source.ref,onAuthenticationLost} : undefined;
   async function select(load:()=>Promise<MethodVersion>,lookup?:MethodLookup){if(loading||!pageCurrent())return;clearSavedRead();const captured=lookup?structuredClone(lookup):null,ticket=++selectionSequence.current,current=()=>pageCurrent()&&ticket===selectionSequence.current;setLoading(true);setError(null);setSource(null);setOverflow(null);setShowOverflow(false);try{const value=await load();if(current())setSource({owner:selectionContext,value});}catch(cause){if(current()){failed(cause);if(captured&&cause instanceof ApiError&&cause.code==='METHOD_REVIEW_PAGINATION_NOT_READY'&&cause.status===412)setOverflow({owner:selectionContext,lookup:captured});}}finally{if(current())setLoading(false);}}
   return <>
-    <section aria-label="프로젝트 전용 방법론 조회"><h2>프로젝트 전용 방법론</h2>
-      <p className="meta">공통 원본과 기존 적용본은 유지됩니다. 저장·내용 검토·확정은 적용 전환이나 Agent 실행이 아닙니다.</p>
-      <section aria-label="고정 적용본 조회" className="status-card"><h3>현재 고정 적용본</h3>{appliedRef === undefined ? <p>적용본 조회 미확인</p> : appliedRef === null ? <p>확인된 적용본 없음</p> : <><p>적용 세대 {appliedRef.version}</p><p className="meta">{appliedRef.id} · {appliedRef.contentHash}</p><p className="meta">아래 편집·확정 후보와 별개인 적용 snapshot 참조입니다.</p></>}</section>
+    <section aria-label="프로젝트 전용 방법론 조회"><div className="title-row"><h2>프로젝트 전용 방법론</h2><Help><span>공통 원본과 기존 적용본은 유지됩니다.</span><span>저장·내용 검토·확정은 적용 전환이나 Agent 실행이 아닙니다.</span></Help></div>
+      <section aria-label="고정 적용본 조회" className="status-card"><h3>현재 고정 적용본</h3>{appliedRef === undefined ? <p>적용본 조회 미확인</p> : appliedRef === null ? <p>확인된 적용본 없음</p> : <><p>적용 세대 {appliedRef.version}</p><p className="meta">{appliedRef.id} · {appliedRef.contentHash}</p><Help showLabel>아래 편집·확정 후보와 별개인 적용 snapshot 참조입니다.</Help></>}</section>
       {!loading&&!error&&appliedRef?<AppliedMethodOriginal key={JSON.stringify([projectId,session.user.id,session.clientId,session.csrfToken,appliedRef])} client={client} projectId={projectId} expected={appliedRef}
         onOpenStage={onOpenAppliedStage?choice=>{
           const current=latestApplied.current,ref=choice.applicationRef;
@@ -159,7 +159,7 @@ export function ProjectMethodologyPage({ client, projectId, session, buffer, onC
       <MethodGraphCanvas graph={source.graph} selectedId={source.graph.nodes.some(node => node.nodeId === nodeId) ? nodeId : source.graph.entryNodeId} onSelect={setNodeId} label="프로젝트 방법론 원본 흐름" />
       {selectedNode ? <section aria-label="전용 원본 선택 단계 상세"><StoredNodeDefinition node={selectedNode} formAccess={formAccess} limitAccess={limitAccess} /><StoredNodeRoutes graph={source.graph} nodeId={selectedNode.nodeId} /></section> : null}
       <details key={JSON.stringify(source.ref)} open={opened?.value?true:undefined}><summary>절차 원문과 구조 검사</summary>{source.graph.nodes.map(node => <div key={node.nodeId}><h4>{node.name}</h4><p>{node.purpose}</p><ul>{node.completionCriteria.map((value, index) => <li key={index}>{value}</li>)}</ul></div>)}<StoredMethodValidation graph={source.graph} validation={source.validation} onSelect={setNodeId} /></details>
-      {superseded||savedHistorical?<p>이 버전의 원문과 구조 검사 기록을 표시합니다. 내용 검토·확정·적용에는 최신 버전을 선택하세요.</p>:null}
+      {superseded||savedHistorical?<p>내용 검토·확정·적용에는 최신 버전을 선택하세요. <Help>이 버전의 원문과 구조 검사 기록을 표시합니다.</Help></p>:null}
       <p>{source.confirmation ? '이 버전의 확정 이력 있음 · 적용 여부와 별도' : '이 버전의 별도 확정 이력 없음'}</p></section> : null}
     {source?.scope==='PROJECT'&&headVersion?<MethodVersionComparison key={`${projectId}:${source.ref.id}:${source.ref.version}:${source.ref.contentHash}`} client={client} projectId={projectId} base={source} maxVersion={headVersion} onAuthenticationLost={onAuthenticationLost}/>:null}
     <CommonMethodEditor client={client} projectId={projectId} session={session} source={source} buffer={buffer} onChange={onChange} gateway={gateway} onAuthenticationLost={onAuthenticationLost} onSaved={() => resetLists(false)} onProjectSaved={recordSaved}/>

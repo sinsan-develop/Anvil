@@ -16,28 +16,29 @@ import { readDocumentStageOptions } from '../../../apps/web/src/features/design-
 import { readDocument } from '../../../apps/web/src/features/design-trace/api.ts';
 import { newDocument, prepareDocumentSave, continueDocumentSave, editDocument } from '../../../apps/web/src/features/design-trace/editor-api.ts';
 import { prepareDocumentProposal, continueDocumentProposal, compareDocumentProposal, prepareProposalApplication, applyDocumentProposal } from '../../../apps/web/src/features/design-trace/proposal-api.ts';
+import {createQaProject,requireDisposableDb} from '../support/disposable-db.ts';
 
 // 결함 검출: 단계/양식/프로젝트 혼동, 현재 적용본의 자동 교체와 과거 문서 연결 손실.
 test('문서는 실제 고정 적용 단계·정확 양식에만 연결되고 과거 버전과 미연결 초안을 보존한다', async () => {
   if (!process.env.ANVIL_DB_CONFIG || !process.env.ANVIL_MIGRATOR_CONFIG) throw Error('ACTUAL_PROTECTED_DB_REQUIRED_NOT_SKIP');
   const pool = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_DB_CONFIG, 'utf8')), 'app'));
   const admin = new Pool(validateDevelopmentDbConfig(JSON.parse(await readFile(process.env.ANVIL_MIGRATOR_CONFIG, 'utf8')), 'migrator'));
-  const users = [randomUUID(), randomUUID()], projects = [randomUUID(), randomUUID()], applications = [randomUUID(), randomUUID()], ownedUsers: string[] = [], ownedProjects: string[] = [];
+  await requireDisposableDb(pool, admin);
+  const users = [randomUUID(), randomUUID()], projects = [randomUUID(), randomUUID()], applications: string[] = [], ownedProjects: string[] = [];
   const root = join(tmpdir(), 'anvil-v3-document-qa-' + users[0]), access = new AccessRepository(pool, { installationId: randomUUID(), key: randomBytes(32) });
   const app = buildApp({}, undefined, { repository: access, origin: 'https://localhost:3830', artifactRoot: root }); let rootCreated = false;
   try {
     const password = randomBytes(32).toString('base64url'), phc = await hashPassword(password);
-    for (const id of users) { await pool.query("INSERT INTO anvil.users(id,login_name,normalized_login_name,display_name,status) VALUES($1,$2,$2,'단계 문서 합성 QA','ACTIVE')", [id, 'qa-document-storage-' + id]); ownedUsers.push(id); await pool.query('INSERT INTO anvil.password_credentials(user_id,argon2_phc,credential_generation) VALUES($1,$2,1)', [id, phc]); }
+    for (const id of users) { await pool.query("INSERT INTO anvil.users(id,login_name,normalized_login_name,display_name,status) VALUES($1,$2,$2,'단계 문서 합성 QA','ACTIVE')", [id, 'qa-document-storage-' + id]);  await pool.query('INSERT INTO anvil.password_credentials(user_id,argon2_phc,credential_generation) VALUES($1,$2,1)', [id, phc]); }
     let own = await access.login('qa-document-storage-' + users[0], password, '단계 문서 QA', 'qa-document-storage-' + users[0]);
     const other = await access.login('qa-document-storage-' + users[1], password, '다른 프로젝트', 'qa-document-storage-' + users[1]);
     const original = (await admin.query("SELECT v.* FROM anvil.methodology_versions v WHERE v.definition_id='a6f20000-0000-4000-8000-000000000001' AND v.version=2")).rows[0];
     const sourceRef = { id: original.definition_id, version: 2, contentHash: original.content_hash }, snapshot = { name: original.name, purpose: original.purpose, graph: original.graph_json, sourceRef }, snapshotHash = contentHash(canonicalJson(snapshot));
     const node = snapshot.graph.nodes.find((n: any) => n.outputs.length > 0), formRef = node.outputs[0].formRef;
-    for (const [index, project] of projects.entries()) {
-      await admin.query("INSERT INTO anvil.projects(id,name,purpose,desired_outcome) VALUES($1,'단계 연결 합성 QA','불변 자료','실제 단계 연결')", [project]); ownedProjects.push(project);
-      await admin.query("INSERT INTO anvil.project_members(project_id,user_id,participation) VALUES($1,$2,'OWNER')", [project, users[index]]);
-      await admin.query('INSERT INTO anvil.project_control(project_id,actor_id,client_id,generation) VALUES($1,$2,$3,1)', [project, users[index], index ? other.clientId : own.clientId]);
-      await admin.query('INSERT INTO anvil.project_methodologies(id,project_id,application_version,source_definition_id,source_version,source_hash,snapshot_json,snapshot_hash,created_by) VALUES($1,$2,1,$3,2,$4,$5,$6,$7)', [applications[index], project, sourceRef.id, sourceRef.contentHash, JSON.stringify(snapshot), snapshotHash, users[index]]);
+    for (let [index, project] of projects.entries()) {
+      project=await createQaProject(access,index ? other : own,{name:'단계 연결 합성 QA',purpose:'불변 자료',desiredOutcome:'실제 단계 연결'});projects[index]=project; ownedProjects.push(project);
+      const applied = (await admin.query('SELECT id,source_hash,snapshot_hash FROM anvil.project_methodologies WHERE project_id=$1 AND application_version=1', [project])).rows[0];
+      assert.equal(applied.source_hash, sourceRef.contentHash); assert.equal(applied.snapshot_hash, snapshotHash); applications[index] = applied.id;
     }
     own = await access.reauthenticate(own.token, own.csrfToken, password, 'qa-document-storage-' + users[0]);
     const headers = (s = own) => ({ host: 'localhost:3830', origin: 'https://localhost:3830', cookie: '__Host-anvil.sid=' + s.token, 'x-anvil-csrf': s.csrfToken });
@@ -113,20 +114,8 @@ test('문서는 실제 고정 적용 단계·정확 양식에만 연결되고 �
     await admin.query('UPDATE anvil.project_methodologies SET snapshot_hash=$2 WHERE id=$1', [applications[0], snapshotHash]);
     assert.equal((await pool.query('SELECT count(*)::int n FROM anvil.delivery_outbox WHERE project_id=ANY($1::uuid[])', [ownedProjects])).rows[0].n, 0);
   } finally {
-    await app.close(); const db = await admin.connect();
-    try {
-      await db.query('BEGIN'); await db.query('SET CONSTRAINTS ALL DEFERRED');
-      for (const table of ['document_proposal_selections', 'document_proposals', 'document_version_events', 'document_artifact_links', 'document_versions', 'documents', 'artifacts', 'project_methodologies', 'audit_events']) await db.query('DELETE FROM anvil.' + table + ' WHERE project_id=ANY($1::uuid[])', [ownedProjects]);
-      await db.query('UPDATE anvil.permission_policies SET head_version=head_version+1 WHERE project_id=ANY($1::uuid[])', [ownedProjects]);
-      for (const table of ['permission_policy_versions', 'permission_policies']) await db.query('DELETE FROM anvil.' + table + ' WHERE project_id=ANY($1::uuid[])', [ownedProjects]);
-      await db.query('UPDATE anvil.commands SET authorization_receipt_id=NULL WHERE project_id=ANY($1::uuid[])', [ownedProjects]);
-      await db.query('DELETE FROM anvil.authorization_receipts WHERE scope_id=ANY($1::uuid[])', [ownedProjects]);
-      for (const table of ['commands', 'project_control', 'project_members']) await db.query('DELETE FROM anvil.' + table + ' WHERE project_id=ANY($1::uuid[])', [ownedProjects]);
-      await db.query('DELETE FROM anvil.projects WHERE id=ANY($1::uuid[])', [ownedProjects]);
-      await db.query('DELETE FROM anvil.auth_audit_events WHERE subject_ref=ANY($1::uuid[])', [ownedUsers]);
-      for (const table of ['auth_sessions', 'clients', 'password_credentials']) await db.query('DELETE FROM anvil.' + table + ' WHERE user_id=ANY($1::uuid[])', [ownedUsers]);
-      await db.query('DELETE FROM anvil.users WHERE id=ANY($1::uuid[])', [ownedUsers]); await db.query('COMMIT');
-    } catch (e) { await db.query('ROLLBACK'); throw e; }
-    finally { db.release(); await pool.end(); await admin.end(); if (rootCreated) { const stat = await lstat(root); if (stat.isSymbolicLink() || !stat.isDirectory() || await realpath(root) !== root || root !== join(tmpdir(), 'anvil-v3-document-qa-' + users[0])) throw Error('QA_ROOT_CHANGED_PRESERVE'); await rm(root, { recursive: true }); } }
+    // 자료는 일회용 DB와 함께 버린다.
+    await app.close(); await pool.end(); await admin.end();
+    if (rootCreated) { const stat = await lstat(root); if (stat.isSymbolicLink() || !stat.isDirectory() || await realpath(root) !== root || root !== join(tmpdir(), 'anvil-v3-document-qa-' + users[0])) throw Error('QA_ROOT_CHANGED_PRESERVE'); await rm(root, { recursive: true }); }
   }
 });

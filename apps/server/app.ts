@@ -21,12 +21,18 @@ import {registerCommonSetupRoutes} from './modules/user-common-setup/routes.ts';
 import type {DocumentSourceObservationPort} from './modules/documents/document-source-observation.ts';
 import {registerDesktopRuntimeCatalogue,type RuntimeCatalogueReadSource} from './modules/runtime-catalogue/desktop-runtime-catalogue-routes.ts';
 import {registerNativePreparationRoutes,type NativePreparationRoutesOptions} from './modules/executions/native-preparation-routes.ts';
+import {registerConnectorSetup} from './modules/connections/connector-setup.ts';
+import {registerAgentMissionRoutes} from './modules/executions/agent-mission-routes.ts';
+import {registerSourceFileRoutes} from './modules/documents/source-file-routes.ts';
+import {registerProjectFullBackupRoutes} from './modules/backups/project-full-backup-routes.ts';
+import {sourceFileObservations} from './modules/documents/source-files.ts';
 import {registerWriterAuthorityRoutes,type WriterAuthorityRoutesOptions} from './modules/executions/project-writer-authority-routes.ts';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import { readFile } from 'node:fs/promises';
 import type { ServerOptions as HttpsOptions } from 'node:https';
 import { registerAccessRoutes, type AccessRoutesOptions } from './modules/access/routes.ts';
 import { AuthFailure } from './modules/access/repository.ts';
+import { authorizationCheckFailure, reportAuthorizationCheckFailure } from './http/db-failure.ts';
 import { registerProjectRoutes } from './modules/projects/routes.ts';
 import { registerDocumentRoutes } from './modules/documents/routes.ts';
 import { registerMethodologyRoutes } from './modules/methodologies/routes.ts';
@@ -45,6 +51,7 @@ import type {SyntheticHumanExecutionPorts} from './modules/executions/project-ru
 import {registerProviderClaimHistoryRoutes} from './modules/executions/provider-session-claim-history-routes.ts';
 import {registerUnderstandingHistoryRoutes} from './modules/executions/understanding-history-routes.ts';
 import { registerControlHandoffRoutes, type ControlHandoffRoutesOptions } from './modules/control-handoff/routes.ts';
+import { registerControlTakeoverRoutes } from './modules/control-handoff/takeover-routes.ts';
 
 /** 명시 내부 ownership 조립이며 공개 GET reader는 이 권위를 대신하지 않는다. */
 export interface NativeWorkerOwnershipOptions {store:NativeWorkerDeploymentStore}
@@ -90,7 +97,7 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('cache-control', 'no-store');
     reply.header('x-content-type-options', 'nosniff');
-    reply.header('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    reply.header('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     return payload;
   });
   if(normalPages)registerNormalCommandPages(app,normalPages);
@@ -118,21 +125,26 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   registerDesktopRuntimeCatalogue(app,runtimeCatalogue);
   registerWorkerDeploymentRoutes(app,workerDeployment);
   app.get('/api/v1/health', async () => ({ status: 'ok', scope: 'process', version: '0.1.0' }));
-  if (access) { registerNormalUnderstandingReadRoutes(app,access); registerAccessRoutes(app, access); registerProjectRoutes(app, access, syntheticExecution,documentObservation,normalExecution,normalGrantRevocation,normalInstruction,normalStop,normalUnderstandingReview); registerDocumentRoutes(app, access); registerMethodologyRoutes(app, access); registerCommonMethodologyWrites(app, access); registerCommonSetupRoutes(app,access); registerProjectFileRoutes(app, access); registerConnectorRegistrationRoutes(app,access); registerSourceReadRoutes(app,access); registerProviderClaimHistoryRoutes(app,access); }
+  if (access) { registerNormalUnderstandingReadRoutes(app,access); registerAccessRoutes(app, access); registerProjectRoutes(app, access, syntheticExecution,documentObservation??(writerAuthority?.connector?sourceFileObservations():undefined),normalExecution,normalGrantRevocation,normalInstruction,normalStop,normalUnderstandingReview); registerDocumentRoutes(app, access); registerMethodologyRoutes(app, access); registerCommonMethodologyWrites(app, access); registerCommonSetupRoutes(app,access); registerProjectFileRoutes(app, access); registerConnectorRegistrationRoutes(app,access); registerSourceReadRoutes(app,access); registerProviderClaimHistoryRoutes(app,access); }
   if(access)registerUnderstandingHistoryRoutes(app,access,syntheticExecution?.understandingHistory,normalUnderstandingReview?new NormalUnderstandingReviews(access.repository):undefined);
   if(nativePreparation?.enabled===true)registerNativePreparationRoutes(app,nativePreparation,access);
   if(nativeReceive?.enabled===true){if(nativeReceive.service instanceof NativeFirstReceiveService&&nativePreparation?.preparations)nativeReceive.service.connectNativeCommand(nativePreparation.preparations);registerNativeFirstReceiveRoutes(app,nativeReceive,access);}
   else if(access){const service=new NativeFirstReceiveService(access.repository,undefined,Date.now,nativePreparation?.preparations??null,undefined,access.origin);if(nativePreparation?.preparations)service.connectNativeCommand(nativePreparation.preparations);registerNativeFirstReceiveRoutes(app,{enabled:true,service},access);}
   if(writerAuthority?.enabled===true)registerWriterAuthorityRoutes(app,writerAuthority,access);
+  if(access&&writerAuthority?.connector){registerAgentMissionRoutes(app,access,writerAuthority.connector.runtime);registerSourceFileRoutes(app,access);}
+  if(access&&writerAuthority?.setup)registerConnectorSetup(app,access,writerAuthority.setup);
+  if(writerAuthority?.connector&&nativePreparation?.enabled!==true)registerNativePreparationRoutes(app,{enabled:true,preparations:writerAuthority.connector.preparations},access);
+  if (access) registerControlTakeoverRoutes(app, access);
+  if (access) registerProjectFullBackupRoutes(app, access);
   if (controlHandoff?.enabled === true) registerControlHandoffRoutes(app, controlHandoff);
   if (webRoot) {
     app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(await readFile(new URL('index.html', webRoot))));
     app.get<{ Params: { name: string } }>('/assets/:name', async (request, reply) => {
       const { name } = request.params;
-      if (!/^[a-zA-Z0-9_-]+\.(js|css)$/.test(name)) return reply.callNotFound();
+      if (!/^[a-zA-Z0-9_-]+\.(js|css|woff2)$/.test(name)) return reply.callNotFound();
       try {
         const body = await readFile(new URL('assets/' + name, webRoot));
-        return reply.type(name.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8').send(body);
+        return reply.type(name.endsWith('.js') ? 'text/javascript; charset=utf-8' : name.endsWith('.css') ? 'text/css; charset=utf-8' : 'font/woff2').send(body);
       } catch { return reply.callNotFound(); }
     });
   }
@@ -142,9 +154,10 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   }));
   app.setErrorHandler((error, request, reply) => {
     const declared = typeof error === 'object' && error !== null && 'statusCode' in error ? Number(error.statusCode) : 0;
-    const status = declared >= 400 && declared < 500 ? declared : 503;
+    const status = declared >= 400 && declared < 500 ? declared : 503, unchecked = authorizationCheckFailure(error);
+    if (unchecked) reportAuthorizationCheckFailure(request.id, unchecked);
     return reply.code(status).send({
-      code: error instanceof AuthFailure ? error.message : status === 413 ? 'PAYLOAD_TOO_LARGE' : status >= 500 ? 'STORAGE_FAILED' : 'INPUT_INVALID',
+      code: error instanceof AuthFailure ? error.message : unchecked ? 'AUTHORIZATION_CHECK_FAILED' : status === 413 ? 'PAYLOAD_TOO_LARGE' : status >= 500 ? 'STORAGE_FAILED' : 'INPUT_INVALID',
       message: '요청을 처리하지 못했습니다', requestId: request.id, targetId: null,
       retryDisposition: status >= 500 ? 'reconcile-first' : 'not-retryable', details: {},
     });

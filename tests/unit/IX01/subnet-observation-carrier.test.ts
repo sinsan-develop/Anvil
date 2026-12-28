@@ -1,12 +1,12 @@
 import test from 'node:test';
+import {subnetObservationSource} from '../../support/subnet-observation-source.ts';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {readFileSync} from 'node:fs';
 const epoch=1_800_000_000_000,sourceHead='ed877b59a492c26b39440ffd034740c934d986e9';
 const observation={proof:{attemptId:'11111111-1111-4111-8111-111111111111',bundleHash:'da375f17e1ccfbc4a1bd85af108ee82c0a8398a061dced888427725223bb6d8d',approvalHash:'c'.repeat(64)},window:{issuedAt:epoch,expiresAt:epoch+60000},ip:{location:'USR_SBIN',sha256:'a'.repeat(64)}};
 const identity={imageSha256:'d'.repeat(64),configurationSha256:'e'.repeat(64),knownHostsSha256:'f'.repeat(64)};
 let original:Uint8Array|undefined;
-async function bundle(){if(original)return original;const {buildSubnetObservationNativeBundle}=await import('../../../scripts/qa-ix01-subnet-observation-bundle.ts');return original=(await buildSubnetObservationNativeBundle(p=>readFileSync(new URL('../../../'+p,import.meta.url)))).bytes;}
+async function bundle(){if(original)return original;const {buildSubnetObservationNativeBundle}=await import('../../../scripts/qa-ix01-subnet-observation-bundle.ts');return original=(await buildSubnetObservationNativeBundle(subnetObservationSource)).bytes;}
 class Child extends EventEmitter{stdin=new EventEmitter();stdout=new EventEmitter();constructor(){super();this.on('error',()=>{});this.stdin.on('error',()=>{});this.stdout.on('error',()=>{});}}
 async function fixture(mode='normal'){
  const m=await import('../../../scripts/qa-ix01-subnet-observation-carrier.ts');const raw=await bundle(),prepared=m.prepareSubnetObservationCarrier(raw,observation,sourceHead,identity);

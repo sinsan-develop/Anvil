@@ -20,6 +20,10 @@ test('기존 후보 전용 규칙만 명시 개정하며 혼합·다른 주체 �
  const p=policy();p.rules.push(rule('CANDIDATE',['registerConnection']));p.ref.contentHash=contentHash(canonicalJson({rules:p.rules,reason:p.reason,reviewRefs:[]}));const b=buffer(p);b.draft.replaceRuleId='CANDIDATE';b.draft.ruleId='CANDIDATE';b.draft.disposition='AUTO';const next=await fn('prepareCandidatePolicy',client(p,[]),b,session);assert.equal(next.pending.payload.rules.length,2);assert.deepEqual(next.pending.payload.rules[0],p.rules[0]);assert.equal(next.pending.payload.rules[1].disposition,'AUTO');
  for(const replaceRuleId of ['DOC','NO_SUCH_RULE']){const x=buffer(p);x.draft.replaceRuleId=replaceRuleId;x.draft.ruleId=replaceRuleId;await assert.rejects(fn('prepareCandidatePolicy',client(p,[]),x,session));}
 });
+test('담당이 바뀐 뒤에는 이전 담당의 규칙을 보내지 않고 자기 규칙만 저장한다',async()=>{
+ const p=policy();p.rules.push({...rule('OLD'),subjectRef:{kind:'HUMAN',userId:id}});p.ref.contentHash=contentHash(canonicalJson({rules:p.rules,reason:p.reason,reviewRefs:[]}));
+ const next=await fn('prepareCandidatePolicy',client(p,[]),buffer(p),session);assert.deepEqual(next.pending.payload.rules.map((r:any)=>r.ruleId),['DOC',next.draft.ruleId]);assert.doesNotThrow(()=>materialRules(next.pending.payload.rules,pid,uid));
+});
 test('다른client·미확인/동결·미확인행동·비밀·기한·확인누락·현재버전/세대 변경은 거절한다',async()=>{
  for(const mutate of [(b:any)=>b.ownerClientId=id,(b:any)=>b.uncertain=true,(b:any)=>b.pending={},(b:any)=>b.draft.operations=['authorizeExecution'],(b:any)=>b.draft.operations=[],(b:any)=>b.draft.reason='password=must-not-send',(b:any)=>b.draft.expiresAt='2020-01-01T00:00:00.000Z',(b:any)=>b.draft.acknowledged=false,(b:any)=>b.draft.acknowledged=1]){const b=buffer();mutate(b);await assert.rejects(fn('prepareCandidatePolicy',client(null,[]),b,session));}
  await assert.rejects(fn('prepareCandidatePolicy',client(policy(),[]),buffer(),session));await assert.rejects(fn('prepareCandidatePolicy',client(null,[],3),buffer(),session));

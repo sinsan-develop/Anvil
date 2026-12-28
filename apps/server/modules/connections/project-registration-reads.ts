@@ -39,8 +39,9 @@ export class ProjectRegistrationReads{
   if(!rules.length||rules.some(r=>r.disposition==='DENY'))throw new AuthFailure('PROJECT_OPERATION_DENIED',403);
   return{control,policy,now,rules,validUntil:Math.min(...rules.map(r=>Date.parse(r.expiresAt)))};
  }
- async #record(db:PoolClient,actor:AuthenticatedIdentity,pid:string,id:string,lock=false){
-  const row=(await db.query('SELECT r.*,h.owner_user_id,h.client_id host_client,h.credential_generation host_credential_generation,h.generation,h.host_label,h.host_fingerprint,h.public_key_spki,h.status connector_state,h.revoked_at host_revoked_at,c.operation created_operation,c.actor_id created_actor,c.client_id created_client,c.state created_state,c.result_ref created_result FROM anvil.connector_registrations r JOIN anvil.connectors h ON h.project_id=r.project_id AND h.id=r.connector_id AND h.registration_id=r.id JOIN anvil.commands c ON c.project_id=r.project_id AND c.id=r.created_command_id WHERE r.project_id=$1 AND r.id=$2 AND r.requested_by=$3 AND r.client_id=$4'+(lock?' FOR SHARE OF r,h':''),[pid,id,actor.actorId,actor.clientId])).rows[0];
+ /** 사람이 보는 목록과 상세에서만 anyClient로 이전 브라우저에서 만든 자기 등록도 읽는다. 작업 권한은 #authority가 확인한다. 실행 준비는 만든 브라우저의 등록만 쓴다. */
+ async #record(db:PoolClient,actor:AuthenticatedIdentity,pid:string,id:string,lock=false,anyClient=false){
+  const row=(await db.query('SELECT r.*,h.owner_user_id,h.client_id host_client,h.credential_generation host_credential_generation,h.generation,h.host_label,h.host_fingerprint,h.public_key_spki,h.status connector_state,h.revoked_at host_revoked_at,c.operation created_operation,c.actor_id created_actor,c.client_id created_client,c.state created_state,c.result_ref created_result FROM anvil.connector_registrations r JOIN anvil.connectors h ON h.project_id=r.project_id AND h.id=r.connector_id AND h.registration_id=r.id JOIN anvil.commands c ON c.project_id=r.project_id AND c.id=r.created_command_id WHERE r.project_id=$1 AND r.id=$2 AND r.requested_by=$3'+(anyClient?'':' AND r.client_id=$4')+(lock?' FOR SHARE OF r,h':''),anyClient?[pid,id,actor.actorId]:[pid,id,actor.actorId,actor.clientId])).rows[0];
   if(!row)throw new AuthFailure('NOT_FOUND',404);
   try{
    const s=row.scope_json,created=row.created_result?.data,projection=trustScopeProjection(s);
@@ -93,9 +94,9 @@ export class ProjectRegistrationReads{
   if(basis.length!==1||basis[0].ok!==true||r.state!=='ISSUED'||r.connector_state!=='TRUSTED'||r.revoked_at||r.host_revoked_at||!r.public_key_spki||Number(r.credential_generation)!==actor.credentialGeneration||Number(r.control_generation)!==Number(control.generation)||!(r.expires_at instanceof Date)||r.expires_at<=now)throw new AuthFailure('NATIVE_CONTEXT_CHANGED',409);
   return{observedMono,registrationRef:registrationRef(r),connectorRef:connectorRef(r,Number(r.generation)),hostPublicKeyFingerprint:publicKeyFingerprint(r.public_key_spki),expiresAt:r.expires_at.toISOString(),observedAt:now.toISOString()};
  }
- async read(db:PoolClient,actor:AuthenticatedIdentity,pid:string,id:string){
+ async read(db:PoolClient,actor:AuthenticatedIdentity,pid:string,id:string,anyClient=false){
   if(!uuid.test(id))throw new AuthFailure('INPUT_INVALID',400);
-  const auth=await this.#authority(db,actor,pid),r=await this.#record(db,actor,pid,id),now=auth.now;
+  const auth=await this.#authority(db,actor,pid),r=await this.#record(db,actor,pid,id,false,anyClient),now=auth.now;
   const credential=(await db.query('SELECT issued_at,expires_at,revoked_at FROM anvil.connector_credentials WHERE project_id=$1 AND registration_id=$2',[pid,id])).rows[0];
   const reasons:string[]=[];
   if(r.revoked_at||r.connector_state==='REVOKED')reasons.push('REVOKED');
@@ -116,8 +117,8 @@ export class ProjectRegistrationReads{
   const filter={query:canonicalJson({view:'HOST_TRUST_REGISTRATIONS_ONLY',projectId:pid,clientId:actor.clientId,policyRef:auth.policy.ref,validUntil:auth.validUntil,controlGeneration:Number(auth.control.generation),order:'created_at_desc,id_desc'}),archived:false,limit};
   let position:{at:string;id:string}|null=null;
   if(cursor!==null){try{position=codec.read(cursor,actor.actorId,filter,auth.now);}catch{throw new AuthFailure('CURSOR_INVALID',400);}}
-  const rows=(await db.query("SELECT r.id,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') cursor_at FROM anvil.connector_registrations r WHERE r.project_id=$1 AND r.requested_by=$2 AND r.client_id=$3 AND ($4::timestamptz IS NULL OR (r.created_at,r.id)<($4::timestamptz,$5::uuid)) ORDER BY r.created_at DESC,r.id DESC LIMIT $6",[pid,actor.actorId,actor.clientId,position?.at??null,position?.id??null,limit+1])).rows;
-  const items=[];for(const hit of rows.slice(0,limit)){const r=await this.#record(db,actor,pid,hit.id);items.push({registrationRef:registrationRef(r),connectorRef:connectorRef(r,Number(r.generation)),hostLabel:r.host_label,state:r.state,derivedExpired:r.expires_at<=auth.now,expiresAt:r.expires_at.toISOString(),proofedAt:r.proofed_at?.toISOString()??null,revokedAt:r.revoked_at?.toISOString()??null});}
+  const rows=(await db.query("SELECT r.id,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') cursor_at FROM anvil.connector_registrations r WHERE r.project_id=$1 AND r.requested_by=$2 AND ($3::timestamptz IS NULL OR (r.created_at,r.id)<($3::timestamptz,$4::uuid)) ORDER BY r.created_at DESC,r.id DESC LIMIT $5",[pid,actor.actorId,position?.at??null,position?.id??null,limit+1])).rows;
+  const items=[];for(const hit of rows.slice(0,limit)){const r=await this.#record(db,actor,pid,hit.id,false,true);items.push({registrationRef:registrationRef(r),connectorRef:connectorRef(r,Number(r.generation)),hostLabel:r.host_label,state:r.state,derivedExpired:r.expires_at<=auth.now,expiresAt:r.expires_at.toISOString(),proofedAt:r.proofed_at?.toISOString()??null,revokedAt:r.revoked_at?.toISOString()??null});}
   const hasMore=rows.length>limit,last=rows.slice(0,limit).at(-1);
   // 기존 codec의 30분 상한보다 현재 정책 기한이 이르면 cursor 역시 그 시각에 만료한다.
   return{view:'HOST_TRUST_REGISTRATIONS_ONLY',items,hasMore,nextCursor:hasMore?codec.create(actor.actorId,filter,{at:last!.cursor_at,id:last!.id},new Date(Math.min(auth.now.getTime(),auth.validUntil-30*60000))):null,observedAt:auth.now.toISOString()};
