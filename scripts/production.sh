@@ -45,7 +45,7 @@ nothing_there(){
  [ "$(free_kb "$HOME")" -gt 3145728 ] || fail DISK_SPACE_LOW
 }
 # 이번 실행이 만든 것만 되돌린다. nothing_there를 통과한 뒤에만 건다.
-undo(){ local code=$?; trap - EXIT; [ $code -eq 0 ] || { docker rm -f "$C" >/dev/null 2>&1 || true; docker volume rm "$V" >/dev/null 2>&1 || true; rm -rf "$R"; echo INSTALL_UNDONE >&2; }; exit $code; }
+undo(){ local code=$?; trap - EXIT; trap '' HUP INT TERM; [ $code -eq 0 ] || { docker rm -f "$C" >/dev/null 2>&1 || true; docker volume rm "$V" >/dev/null 2>&1 || true; rm -rf "$R"; echo INSTALL_UNDONE >&2; }; exit $code; }
 database(){
  mkdir -p "$R/artifacts" "$R/exports"
  # 관리자 비밀번호는 컨테이너를 만들 때만 쓰고 바로 무효로 한다. 관리는 컨테이너 안에서만 하고 앱은 전용 역할로 접속한다.
@@ -60,7 +60,8 @@ install(){
  database; "$NODE" scripts/setup-wsl-development.ts --create-db; "$NODE" scripts/migrate-development.ts >/dev/null; schema
  echo "INSTALLED migrations=$(echo 'SELECT count(*) FROM anvil.schema_migrations' | sql)"
 }
-service(){
+service(){ [ ! -f "$R/rollback" ] || fail 'UPDATE_INCOMPLETE update를 다시 실행한다'; start; }
+start(){
  installed || fail NOT_INSTALLED; [ -f "$R/auth.json" ] || fail FIRST_LOGIN_REQUIRED; source_ready; origin_same
  echo 'SELECT 1' | sql >/dev/null 2>&1 || fail DB_NOT_RUNNING
  mkdir -p "$(dirname "$UNIT")"
@@ -93,7 +94,7 @@ WantedBy=default.target
 EOF
  # 로그인하지 않아도 서버가 켜질 때 함께 켜지게 한다. 예행연습에서는 이 컴퓨터 설정을 바꾸지 않는다.
  [ -n "$HOOK" ] || loginctl enable-linger
- systemctl --user daemon-reload; systemctl --user enable -q "$N"; systemctl --user restart "$N"; health; echo "SERVICE_READY $ORIGIN"
+ systemctl --user daemon-reload; systemctl --user enable -q "$N"; systemctl --user restart "$N"; health; rm -f "$R/rollback"; echo "SERVICE_READY $ORIGIN"
 }
 first_login(){
  installed || fail NOT_INSTALLED
@@ -108,7 +109,7 @@ backup(){
  # 사본과 압축 파일이 함께 놓인다. 디스크가 차면 같은 서버의 다른 서비스도 멈춘다.
  need=$(( $(du -skc "$R/artifacts" "$R/exports" | tail -1 | cut -f1) + $(echo "SELECT pg_database_size('anvil_v3_production')/1024" | sql) ))
  [ "$(free_kb "$to")" -gt $((need*2+1048576)) ] || fail DISK_SPACE_LOW
- name=$N-backup-$(date +%Y%m%d-%H%M%S).tar.gz; w=$(mktemp -d "$to/.making-$N.XXXXXX"); trap 'systemctl --user kill -s CONT "$N" 2>/dev/null || true; rm -rf "'"$w"'"' EXIT
+ name=$N-backup-$(date +%Y%m%d-%H%M%S).tar.gz; w=$(mktemp -d "$to/.making-$N.XXXXXX"); trap 'trap "" HUP INT TERM; systemctl --user kill -s CONT "$N" 2>/dev/null || true; rm -rf "'"$w"'"' EXIT
  # 앱은 임시 파일과 채택이 끝난 초안을 지운다. DB와 파일이 어긋나지 않게 두 가지를 복사하는 동안만 앱을 멈춰 둔다.
  mkdir "$w/data"; systemctl --user kill -s STOP "$N" 2>/dev/null || true
  docker exec "$C" pg_dump -U postgres -Fc anvil_v3_production >"$w/data/db.dump"
@@ -120,7 +121,7 @@ backup(){
  (cd "$w/data"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
  tar -C "$w/data" -czf "$w/$name" .; tar -tzf "$w/$name" >/dev/null; mv "$w/$name" "$to/$name"
  # 새 백업이 끝난 뒤에만 이 이름의 14일 지난 파일을 지운다. 업데이트 때 만든 것도 함께 본다.
- mkdir -p "$HOME/backups"; find "$to" "$HOME/backups" -maxdepth 1 -type f -name "$N-backup-*.tar.gz" -mtime +13 ! -name "$name" -delete; echo "BACKUP_READY $to/$name $(stat -c %s "$to/$name")"
+ mkdir -p "$HOME/backups"; find "$to" "$HOME/backups" -maxdepth 1 -type f -name "$N-backup-*.tar.gz" -mtime +13 ! -name "$name" -delete; echo "$to/$name" >"$R/last-backup"; echo "BACKUP_READY $to/$name $(stat -c %s "$to/$name")"
 }
 restore(){
  local file=${1:-} size; [ -f "$file" ] || fail BACKUP_FILE_REQUIRED; file=$(readlink -f "$file"); source_ready; nothing_there
@@ -133,11 +134,20 @@ restore(){
  rmdir "$R/artifacts" "$R/exports"; mv "$R/restore/artifacts" "$R/restore/exports" "$R/restore/auth.json" "$R/"; rm -rf "$R/restore"
  "$NODE" scripts/setup-wsl-development.ts --issue-credentials; schema; echo RESTORED
 }
+update_failed(){
+ [ $? -ne 0 ] || return 0
+ echo "UPDATE_FAILED 앱은 꺼져 있다. 원인을 고쳐 update를 다시 실행한다" >&2
+ if [ -f "$R/rollback" ]; then echo "되돌리려면 이전 tag로 바꿔 빌드하고 remove 뒤 $(cat "$R/rollback") 파일을 restore한다" >&2
+ else echo "DB는 바뀌지 않았다. remove하지 않는다. 되돌리려면 이전 tag로 바꿔 빌드하고 service를 실행한다" >&2; fi
+}
 update(){
  installed || fail NOT_INSTALLED; source_ready; origin_same; mkdir -p "$HOME/backups"
  # 실패하면 꺼 둔다. 중간까지 바뀐 DB 위에서 서버가 다시 켜질 때 앱이 저절로 켜지지 않게 한다.
- trap '[ $? -eq 0 ] || echo "UPDATE_FAILED 앱은 꺼져 있다. 원인을 고쳐 update를 다시 실행하거나, 이전 tag로 바꿔 빌드하고 remove 뒤 $HOME/backups의 방금 백업을 restore한다" >&2' EXIT
- systemctl --user disable --now -q "$N"; (backup "$HOME/backups"); schema; service
+ trap update_failed EXIT
+ systemctl --user disable --now -q "$N"; (backup "$HOME/backups")
+ # 여러 번 실패해도 처음 바꾸기 전의 백업을 가리킨다. 그 뒤의 백업은 이미 새 코드에 맞춰져 이전 tag로 되살릴 수 없다.
+ [ -f "$R/rollback" ] || cp "$R/last-backup" "$R/rollback"
+ schema; start
 }
 status(){ docker ps -a --filter "name=^$C$" --format '{{.Names}} {{.Status}}'; systemctl --user is-active "$N" || true; [ ! -d "$R" ] || du -sh "$R" | cut -f1; }
 remove(){
