@@ -16,7 +16,7 @@ set -euo pipefail
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 umask 077; cd "$(dirname "$(readlink -f "$0")")/.."
 N=${ANVIL_PRODUCTION_NAME:-anvil-production} DBPORT=${ANVIL_PRODUCTION_DB_PORT:-55840}
-NODE=${ANVIL_NODE:-/opt/node-v24.22.1-linux-x64/bin/node} IMAGE=pgvector/pgvector:0.8.2-pg15
+NODE=${ANVIL_NODE:-/opt/node-v24.22.1-linux-$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x64)/bin/node} IMAGE=pgvector/pgvector:0.8.2-pg15
 fail(){ echo "$1" >&2; exit 1; }
 [[ $N =~ ^anvil-[a-z0-9-]{1,40}$ && $DBPORT =~ ^[0-9]{4,5}$ ]] || fail PRODUCTION_NAME_INVALID
 case $N in anvil-dev*|anvil-qa*|anvil-v3*) fail PRODUCTION_NAME_INVALID;; esac
