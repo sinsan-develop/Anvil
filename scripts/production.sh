@@ -1,6 +1,8 @@
 #!/bin/bash
 # 운영 서버에 Anvil을 설치하고 백업·복원한다. 전용 DB 컨테이너와 전용 폴더만 쓰고 다른 서비스는 건드리지 않는다.
 # 서버는 그 컴퓨터 안(127.0.0.1)에서만 듣는다. 밖에서는 SSH 통로로 접속한다. 인증서는 사람이 먼저 만든다.
+# 도메인으로 쓰려면 install 때 ANVIL_PRODUCTION_ORIGIN=https://도메인 과 ANVIL_PRODUCTION_NETWORK=중계 서버(Nginx Proxy Manager)의
+# Docker 망 이름을 준다. 그 망의 게이트웨이 주소에서만 듣는다. 중계 서버가 host 망이면 host라고 적는다. 정한 값은 적어 두고 다음에도 쓴다.
 #  install          : 빈 상태로 DB와 스키마를 만든다. 이미 있으면 아무것도 바꾸지 않고 멈춘다
 #  first-login      : 첫 사용자 등록 자료를 만든다. 30분 안에 쓴다. 등록 전이면 다시 만들 수 있다
 #  service          : 사용자 서비스로 등록하고 켠다. 관리자 권한은 쓰지 않는다
@@ -13,12 +15,14 @@ set -euo pipefail
 # 연결이 끊겨도 실패로 끝나게 한다. 이 줄이 없으면 만들던 것을 되돌리지 않는다.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 umask 077; cd "$(dirname "$(readlink -f "$0")")/.."
-N=${ANVIL_PRODUCTION_NAME:-anvil-production} DBPORT=${ANVIL_PRODUCTION_DB_PORT:-55840} ORIGIN=${ANVIL_PRODUCTION_ORIGIN:-https://127.0.0.1:3840}
+N=${ANVIL_PRODUCTION_NAME:-anvil-production} DBPORT=${ANVIL_PRODUCTION_DB_PORT:-55840}
 NODE=${ANVIL_NODE:-/opt/node-v24.22.1-linux-x64/bin/node} IMAGE=pgvector/pgvector:0.8.2-pg15
 fail(){ echo "$1" >&2; exit 1; }
 [[ $N =~ ^anvil-[a-z0-9-]{1,40}$ && $DBPORT =~ ^[0-9]{4,5}$ ]] || fail PRODUCTION_NAME_INVALID
 case $N in anvil-dev*|anvil-qa*|anvil-v3*) fail PRODUCTION_NAME_INVALID;; esac
 R=$HOME/.local/share/$N C=$N-pg V=$N-pgdata UNIT=$HOME/.config/systemd/user/$N.service PORT=3830 HOOK=
+saved(){ [ ! -f "$R/site" ] || sed -n "$1p" "$R/site"; }
+ORIGIN=${ANVIL_PRODUCTION_ORIGIN:-$(saved 1)}; ORIGIN=${ORIGIN:-https://127.0.0.1:3840} NET=${ANVIL_PRODUCTION_NETWORK:-$(saved 2)}
 # 인증서 폴더: 개인키 위치를 적은 tls.env, 서버 인증서 server.crt, 발급 기관의 공개 인증서 ca.crt.
 TLS=${ANVIL_PRODUCTION_TLS:-$HOME/.local/share/$N-tls}
 # 예행연습에서만 쓴다. 이미 도는 개발 앱과 포트가 겹치지 않게 한다.
@@ -26,6 +30,17 @@ if [ -n "${ANVIL_QA_PORT:-}" ]; then [ "$N" != anvil-production ] || fail PRODUC
 export ANVIL_DATABASE_TARGET=production ANVIL_DEV_ROOT=$R ANVIL_PG_CONTAINER=$C ANVIL_PG_PORT=$DBPORT ANVIL_DB_CONFIG=$R/migrator.json ANVIL_ORIGIN=$ORIGIN
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 
+keep_site(){ printf '%s\n' "$ORIGIN" "$NET" >"$R/site"; }
+# 어디에서 듣고 누구를 중계 서버로 믿을지 정한다.
+listen(){
+ HOST=127.0.0.1 PROXY=
+ case $NET in
+ '') [[ $ORIGIN =~ ^https://(127\.0\.0\.1|localhost):[0-9]+$ ]] || fail 'PROXY_NETWORK_REQUIRED 도메인을 쓰려면 ANVIL_PRODUCTION_NETWORK를 정한다';;
+ host) PROXY=127.0.0.1;;
+ *) read -r HOST PROXY < <(docker network inspect "$NET" -f '{{range .IPAM.Config}}{{.Gateway}} {{.Subnet}}{{"\n"}}{{end}}' 2>/dev/null | grep -v : | head -1) || true
+  [ -n "$HOST" ] && [ -n "$PROXY" ] || fail "PROXY_NETWORK_NOT_FOUND $NET";;
+ esac
+}
 free_kb(){ df --output=avail -k "$1" | tail -1; }
 # 첫 등록 때 정한 주소와 다르면 앱이 켜지지 않는다. 서비스를 건드리기 전에 확인한다.
 origin_same(){ [ "$("$NODE" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).origin' "$R/auth.json")" = "$ORIGIN" ] || fail ORIGIN_MISMATCH; }
@@ -53,21 +68,21 @@ database(){
  # 첫 기동은 준비 뒤 한 번 다시 켜진다. TCP로 연속해서 답할 때까지 기다린다.
  local ok=0; for _ in $(seq 120); do if docker exec "$C" pg_isready -q -h 127.0.0.1 -U postgres; then ok=$((ok+1)); [ $ok -lt 4 ] || { echo 'ALTER ROLE postgres PASSWORD NULL' | sql postgres; return; }; else ok=0; fi; sleep 0.5; done; fail DB_NOT_READY
 }
-health(){ for _ in $(seq 60); do curl -fsS --cacert "$TLS/ca.crt" "https://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1 && return; sleep 0.5; done; systemctl --user disable --now -q "$N"; fail "SERVER_NOT_READY journalctl --user -u $N -n 30"; }
+health(){ for _ in $(seq 60); do curl -fsS --cacert "$TLS/ca.crt" --connect-to "::$HOST:$PORT" "https://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1 && return; sleep 0.5; done; systemctl --user disable --now -q "$N"; fail "SERVER_NOT_READY journalctl --user -u $N -n 30"; }
 
 install(){
- source_ready; nothing_there; trap undo EXIT
- database; "$NODE" scripts/setup-wsl-development.ts --create-db; "$NODE" scripts/migrate-development.ts >/dev/null; schema
+ source_ready; listen; nothing_there; trap undo EXIT
+ database; keep_site; "$NODE" scripts/setup-wsl-development.ts --create-db; "$NODE" scripts/migrate-development.ts >/dev/null; schema
  echo "INSTALLED migrations=$(echo 'SELECT count(*) FROM anvil.schema_migrations' | sql)"
 }
 service(){ [ ! -f "$R/rollback" ] || fail 'UPDATE_INCOMPLETE update를 다시 실행한다'; start; }
 start(){
- installed || fail NOT_INSTALLED; [ -f "$R/auth.json" ] || fail FIRST_LOGIN_REQUIRED; source_ready; origin_same
+ installed || fail NOT_INSTALLED; [ -f "$R/auth.json" ] || fail FIRST_LOGIN_REQUIRED; source_ready; origin_same; listen; keep_site
  echo 'SELECT 1' | sql >/dev/null 2>&1 || fail DB_NOT_RUNNING
  mkdir -p "$(dirname "$UNIT")"
  cat >"$UNIT" <<EOF
 [Unit]
-Description=Anvil server ($N, loopback only)
+Description=Anvil server ($N, $HOST only)
 StartLimitIntervalSec=0
 
 [Service]
@@ -75,6 +90,8 @@ WorkingDirectory=$PWD
 EnvironmentFile=$TLS/tls.env
 Environment=ANVIL_DATABASE_TARGET=production
 Environment=ANVIL_ORIGIN=$ORIGIN
+Environment=ANVIL_HOST=$HOST
+${PROXY:+Environment=ANVIL_PROXY=$PROXY}
 Environment=ANVIL_TLS_CERT=$TLS/server.crt
 Environment=ANVIL_TLS_CA=$TLS/ca.crt
 Environment=ANVIL_DB_CONFIG=$R/app.json
@@ -94,13 +111,13 @@ WantedBy=default.target
 EOF
  # 로그인하지 않아도 서버가 켜질 때 함께 켜지게 한다. 예행연습에서는 이 컴퓨터 설정을 바꾸지 않는다.
  [ -n "$HOOK" ] || loginctl enable-linger
- systemctl --user daemon-reload; systemctl --user enable -q "$N"; systemctl --user restart "$N"; health; rm -f "$R/rollback"; echo "SERVICE_READY $ORIGIN"
+ systemctl --user daemon-reload; systemctl --user enable -q "$N"; systemctl --user restart "$N"; health; rm -f "$R/rollback"; echo "SERVICE_READY $ORIGIN${PROXY:+ 중계 서버에 적을 곳: https $HOST $PORT}"
 }
 first_login(){
- installed || fail NOT_INSTALLED
+ installed || fail NOT_INSTALLED; listen
  [ "$(echo 'SELECT count(*) FROM anvil.users' | sql)" = 0 ] || fail USER_ALREADY_REGISTERED
  echo 'DELETE FROM anvil.installation_claims WHERE consumed_at IS NULL AND NOT EXISTS(SELECT 1 FROM anvil.users)' | sql; rm -f "$R/auth.json" "$R/bootstrap.json"
- "$NODE" scripts/setup-wsl-development.ts --init-auth; [ ! -f "$UNIT" ] || { systemctl --user restart "$N"; health; }
+ "$NODE" scripts/setup-wsl-development.ts --init-auth; keep_site; [ ! -f "$UNIT" ] || start
 }
 backup(){
  local to=${1:-} name w need; installed && [ -f "$R/auth.json" ] && [ -f "$R/commit" ] || fail NOT_INSTALLED; [ -d "$to" ] || fail BACKUP_FOLDER_REQUIRED; to=$(readlink -f "$to")
@@ -141,7 +158,7 @@ update_failed(){
  else echo "DB는 바뀌지 않았다. remove하지 않는다. 되돌리려면 이전 tag로 바꿔 빌드하고 service를 실행한다" >&2; fi
 }
 update(){
- installed || fail NOT_INSTALLED; source_ready; origin_same; mkdir -p "$HOME/backups"
+ installed || fail NOT_INSTALLED; source_ready; origin_same; listen; mkdir -p "$HOME/backups"
  # 실패하면 꺼 둔다. 중간까지 바뀐 DB 위에서 서버가 다시 켜질 때 앱이 저절로 켜지지 않게 한다.
  trap update_failed EXIT
  systemctl --user disable --now -q "$N"; (backup "$HOME/backups")
@@ -161,5 +178,5 @@ remove(){
 }
 case ${1:-} in
 install) install;; service) service;; first-login) first_login;; backup) backup "${2:-}";; restore) restore "${2:-}";; update) update;; status) status;; remove) remove "${2:-}";;
-*) sed -n 4,11p "$0"; exit 2;;
+*) sed -n 6,13p "$0"; exit 2;;
 esac

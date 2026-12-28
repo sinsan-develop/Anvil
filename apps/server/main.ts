@@ -36,8 +36,8 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
     if (parts !== 'OFF' && !access) throw Error('EXECUTION_PARTS_NEED_LOGIN');
     // 꺼져 있으면 실행 부품 코드를 불러오지도 않는다.
     const writer = parts === 'OFF' ? undefined : { enabled: true as const, connector: new (await import('./modules/executions/writer-authority-source.ts')).WriterConnectorService(access!.repository, parts.runtime),
-      setup: { origin: config.origin, ca: await setupCa(config.tlsCert, config.tlsCa), runtime: parts.runtime, bundle: new URL('../connector/dist/bundle.json', import.meta.url) } };
-    app = buildApp({ https: { key, cert } }, new URL('../web/dist/', import.meta.url), access, undefined, access && { enabled: true, origin: access.origin, source: createControlHandoffPgSource({ pool: pool!, access: access.repository, enabled: true, protectedEvidence: createControlHandoffEvidenceSource({ ledger: true }) }) }, writer);
+      setup: { origin: config.origin, ca: await setupCa(config.tlsCert, config.tlsCa, config.proxy !== null), runtime: parts.runtime, bundle: new URL('../connector/dist/bundle.json', import.meta.url) } };
+    app = buildApp({ https: { key, cert }, ...(config.proxy && { trustProxy: config.proxy }) }, new URL('../web/dist/', import.meta.url), access, undefined, access && { enabled: true, origin: access.origin, source: createControlHandoffPgSource({ pool: pool!, access: access.repository, enabled: true, protectedEvidence: createControlHandoffEvidenceSource({ ledger: true }) }) }, writer);
     app.addHook('onClose', async () => { await pool?.end(); });
     poolOwnedByApp = true;
     await app.listen({ host: config.host, port: config.port });

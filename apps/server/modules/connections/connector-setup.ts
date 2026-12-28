@@ -38,8 +38,9 @@ export async function connectorSetup(source:ConnectorSetupSource):Promise<{file:
  if(bundle.schemaVersion!==1||bundle.helperSourceSha256!==source.runtime.helperSourceSha256)return unavailable('BUNDLE_NOT_CURRENT');
  return {file:setupFile({origin:source.origin,ca:source.ca,bundle,packages:{node:nodePackage,codex:{...codex,executableSha256:source.runtime.executableSha256}}}),downloadBytes:nodePackage.bytes+codex.bytes};
 }
-/** 설치 파일에 넣을 인증 기관. 따로 정하지 않으면 서버 인증서 옆의 ca.crt를 보고, 이 서버 인증서를 발급한 것이 아니면 쓰지 않는다. */
-export async function setupCa(certificate:string,chosen?:string):Promise<string|null>{
+/** 설치 파일에 넣을 인증 기관. 따로 정하지 않으면 서버 인증서 옆의 ca.crt를 보고, 이 서버 인증서를 발급한 것이 아니면 쓰지 않는다. 중계 서버를 거치면 PC는 그쪽의 공인 인증서를 보므로 넣지 않는다. */
+export async function setupCa(certificate:string,chosen?:string,proxied=false):Promise<string|null>{
+ if(proxied)return null;
  let text:string;try{text=await readFile(chosen??join(dirname(certificate),'ca.crt'),'utf8');}catch(error){if(chosen===undefined&&(error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}
  const ca=publicCertificates(text);if(new X509Certificate(await readFile(certificate)).checkIssued(new X509Certificate(ca)))return ca;if(chosen!==undefined)throw Error('CONNECTOR_SETUP_CA_INVALID');return null;
 }

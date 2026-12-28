@@ -46,6 +46,8 @@ test('인증 기관 파일은 서버 인증서를 발급한 것일 때만 쓰고
  const root=mkdtempSync(join(tmpdir(),'anvil-ca-')),cert=join(root,'server.crt'),own=join(root,'ca.crt'),self=rootCertificates[0]!,other=rootCertificates[1]!;
  try{writeFileSync(cert,self);assert.equal(await setupCa(cert),null);writeFileSync(own,self);assert.match((await setupCa(cert))!,/BEGIN CERTIFICATE/);writeFileSync(own,other);assert.equal(await setupCa(cert),null);
   await assert.rejects(setupCa(cert,own),/CONNECTOR_SETUP_CA_INVALID/);await assert.rejects(setupCa(cert,join(root,'none')),/ENOENT/);
+  // PC는 중계 서버의 공인 인증서를 본다. 이 서버의 인증 기관을 넣으면 오히려 거절한다.
+  writeFileSync(own,self);assert.equal(await setupCa(cert,own,true),null);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 test('화면은 Windows에서만 설치 단추를 보여 주고 실패하면 할 일을 알려 준다',async()=>{
