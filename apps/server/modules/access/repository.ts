@@ -2,7 +2,6 @@ import type {VerificationProfileSource} from '../backups/backup-verification-pro
 import type {InstallationKeyLeaseRegistry} from '../backups/installation-resource-store.ts';
 import type {InstallationResourceCatalogPort} from '../backups/installation-resource-catalog.ts';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { isIPv4, isIPv6 } from 'node:net';
 import type { Pool, PoolClient } from 'pg';
 import { AuthFailure } from './failure.ts';
 import { hashPassword, verifyPassword, sessionIsActive } from './service.ts';
@@ -12,8 +11,8 @@ interface SafeUser { id: string; displayName: string; serverOwner: boolean }
 interface SessionView { user: SafeUser; clientId: string; csrfToken: string; expiresAt: string; absoluteExpiresAt: string; reauthUntil: string | null }
 /** IPv6는 한 회선이 주소를 수없이 바꿔 쓸 수 있어 앞 64비트까지를 한 접속자로 본다. */
 function sourceKey(address: string): string {
-  const mapped = address.replace(/^::ffff:/i, '');
-  if (isIPv4(mapped) || !isIPv6(address)) return mapped;
+  const mapped = address.replace(/^::ffff:(?=\d+\.)/i, '');
+  if (!mapped.includes(':')) return mapped;
   const [head = '', tail] = address.split('%')[0]!.split('::'), left = head ? head.split(':') : [], right = tail ? tail.split(':') : [];
   const groups = tail === undefined ? left : [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
   return groups.slice(0, 4).map(v => parseInt(v, 16).toString(16)).join(':') + '::/64';
