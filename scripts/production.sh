@@ -33,17 +33,25 @@ export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 keep_site(){ printf '%s\n' "$ORIGIN" "$NET" >"$R/site"; }
 # 어디에서 듣고 누구를 중계 서버로 믿을지 정한다.
 listen(){
- HOST=127.0.0.1 PROXY=
+ local found; HOST=127.0.0.1 PROXY=
+ "$NODE" -e 'const v=process.argv[1],u=new URL(v);if(u.protocol!=="https:"||u.origin!==v||process.argv[2]&&u.port)process.exit(1)' "$ORIGIN" "$NET" 2>/dev/null || fail "ORIGIN_INVALID $ORIGIN 처럼 쓸 수 없다. https://anvil.example.com 처럼 소문자로, 끝에 / 없이 적는다. 중계 서버를 쓰면 포트도 뺀다"
  case $NET in
  '') [[ $ORIGIN =~ ^https://(127\.0\.0\.1|localhost):[0-9]+$ ]] || fail 'PROXY_NETWORK_REQUIRED 도메인을 쓰려면 ANVIL_PRODUCTION_NETWORK를 정한다';;
  host) PROXY=127.0.0.1;;
- *) read -r HOST PROXY < <(docker network inspect "$NET" -f '{{range .IPAM.Config}}{{.Gateway}} {{.Subnet}}{{"\n"}}{{end}}' 2>/dev/null | grep -v : | head -1) || true
-  [ -n "$HOST" ] && [ -n "$PROXY" ] || fail "PROXY_NETWORK_NOT_FOUND $NET";;
+ *) found=$(docker network inspect "$NET" -f '{{range .IPAM.Config}}{{.Gateway}}|{{.Subnet}}{{"\n"}}{{end}}' 2>/dev/null) || fail "PROXY_NETWORK_NOT_FOUND $NET"
+  found=$(grep -E '^[0-9.]+\|[0-9.]+/[0-9]+$' <<<"$found" | head -1) || fail "PROXY_NETWORK_HAS_NO_GATEWAY $NET 게이트웨이 주소가 정해진 망이어야 한다"
+  HOST=${found%|*} PROXY=${found#*|};;
  esac
 }
 free_kb(){ df --output=avail -k "$1" | tail -1; }
 # 첫 등록 때 정한 주소와 다르면 앱이 켜지지 않는다. 서비스를 건드리기 전에 확인한다.
-origin_same(){ [ "$("$NODE" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).origin' "$R/auth.json")" = "$ORIGIN" ] || fail ORIGIN_MISMATCH; }
+registered_origin(){ "$NODE" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).origin' "$R/auth.json"; }
+origin_same(){ local o; o=$(registered_origin); [ "$o" = "$ORIGIN" ] || fail "ORIGIN_MISMATCH 첫 등록 때 정한 주소는 $o 이다. ANVIL_PRODUCTION_ORIGIN을 이 값으로 준다"; }
+# 앱 상태는 이 컴퓨터 안에서 본 것이다. 중계 서버가 있는 망에서도 닿는지 따로 본다. 서버 방화벽이 막는 경우가 많다.
+proxy_reach(){
+ [ -n "$PROXY" ] || return 0; echo "중계 서버(NPM)에 적을 곳: https $HOST $PORT"; [ "$NET" != host ] || return 0
+ docker run --rm --network "$NET" --entrypoint timeout "$IMAGE" 5 bash -c "exec 3<>/dev/tcp/$HOST/$PORT" >/dev/null 2>&1 || echo "PROXY_BLOCKED 앱은 켜졌지만 $NET 망에서 닿지 않는다. 서버 방화벽에서 $PROXY 가 $HOST 의 $PORT/tcp 로 들어오는 것을 허용해야 한다" >&2
+}
 # DB 스키마를 마지막으로 맞춘 코드. 백업에 적어 두고, 복원할 때 그보다 옛 코드면 거절한다.
 schema(){ git rev-parse HEAD >"$R/commit"; "$NODE" scripts/setup-wsl-development.ts --apply-pending-schema; }
 installed(){ [ -f "$R/app.json" ] && docker container inspect "$C" >/dev/null 2>&1; }
@@ -111,10 +119,10 @@ WantedBy=default.target
 EOF
  # 로그인하지 않아도 서버가 켜질 때 함께 켜지게 한다. 예행연습에서는 이 컴퓨터 설정을 바꾸지 않는다.
  [ -n "$HOOK" ] || loginctl enable-linger
- systemctl --user daemon-reload; systemctl --user enable -q "$N"; systemctl --user restart "$N"; health; rm -f "$R/rollback"; echo "SERVICE_READY $ORIGIN${PROXY:+ 중계 서버에 적을 곳: https $HOST $PORT}"
+ systemctl --user daemon-reload; systemctl --user enable -q "$N"; systemctl --user restart "$N"; health; rm -f "$R/rollback"; echo "SERVICE_READY $ORIGIN"; proxy_reach
 }
 first_login(){
- installed || fail NOT_INSTALLED; listen
+ installed || fail NOT_INSTALLED; [ ! -f "$R/rollback" ] || fail 'UPDATE_INCOMPLETE update를 다시 실행한다'; listen; [ ! -f "$UNIT" ] || source_ready
  [ "$(echo 'SELECT count(*) FROM anvil.users' | sql)" = 0 ] || fail USER_ALREADY_REGISTERED
  echo 'DELETE FROM anvil.installation_claims WHERE consumed_at IS NULL AND NOT EXISTS(SELECT 1 FROM anvil.users)' | sql; rm -f "$R/auth.json" "$R/bootstrap.json"
  "$NODE" scripts/setup-wsl-development.ts --init-auth; keep_site; [ ! -f "$UNIT" ] || start
@@ -130,7 +138,7 @@ backup(){
  # 앱은 임시 파일과 채택이 끝난 초안을 지운다. DB와 파일이 어긋나지 않게 두 가지를 복사하는 동안만 앱을 멈춰 둔다.
  mkdir "$w/data"; systemctl --user kill -s STOP "$N" 2>/dev/null || true
  docker exec "$C" pg_dump -U postgres -Fc anvil_v3_production >"$w/data/db.dump"
- cp -a "$R/artifacts" "$R/exports" "$R/auth.json" "$R/commit" "$w/data/"; systemctl --user kill -s CONT "$N" 2>/dev/null || true
+ [ ! -f "$R/site" ] || cp "$R/site" "$w/data/"; cp -a "$R/artifacts" "$R/exports" "$R/auth.json" "$R/commit" "$w/data/"; systemctl --user kill -s CONT "$N" 2>/dev/null || true
  # 내보내기 중이라는 표시가 남으면 복원한 서버에서 내보내기를 할 수 없다.
  rm -f "$w/data/exports/.reservation"
  # 역할의 비밀번호는 넣지 않는다. 복원할 때 새로 만든다.
@@ -148,7 +156,9 @@ restore(){
  database; sql postgres <"$R/restore/roles.sql"
  # 문장마다 디스크 기록을 기다리면 몇 분이 걸린다. 복원하는 동안만 기다리지 않고 끝에 한 번에 기록한다.
  docker exec -i -e PGOPTIONS='-c synchronous_commit=off' "$C" pg_restore -U postgres -C -d postgres --exit-on-error <"$R/restore/db.dump"; echo CHECKPOINT | sql postgres
- rmdir "$R/artifacts" "$R/exports"; mv "$R/restore/artifacts" "$R/restore/exports" "$R/restore/auth.json" "$R/"; rm -rf "$R/restore"
+ rmdir "$R/artifacts" "$R/exports"; mv "$R/restore/artifacts" "$R/restore/exports" "$R/restore/auth.json" "$R/"
+ # 주소는 첫 등록 때 정한 것을 그대로 쓴다. 서버가 바뀌어 망 이름이 다르면 ANVIL_PRODUCTION_NETWORK로 새로 준다.
+ ORIGIN=$(registered_origin); [ -n "$NET" ] || [ ! -f "$R/restore/site" ] || NET=$(sed -n 2p "$R/restore/site"); keep_site; rm -rf "$R/restore"
  "$NODE" scripts/setup-wsl-development.ts --issue-credentials; schema; echo RESTORED
 }
 update_failed(){
@@ -166,7 +176,11 @@ update(){
  [ -f "$R/rollback" ] || cp "$R/last-backup" "$R/rollback"
  schema; start
 }
-status(){ docker ps -a --filter "name=^$C$" --format '{{.Names}} {{.Status}}'; systemctl --user is-active "$N" || true; [ ! -d "$R" ] || du -sh "$R" | cut -f1; }
+status(){
+ # 중계 서버의 Docker 망을 다시 만들면 주소가 바뀔 수 있다.
+ [ -z "$NET" ] || [ ! -f "$UNIT" ] || ( listen; grep -qx "Environment=ANVIL_HOST=$HOST" "$UNIT" && grep -qx "Environment=ANVIL_PROXY=$PROXY" "$UNIT" ) || echo "PROXY_ADDRESS_CHANGED service를 다시 실행하고 중계 서버에 새 주소를 적는다"
+ docker ps -a --filter "name=^$C$" --format '{{.Names}} {{.Status}}'; systemctl --user is-active "$N" || true; [ ! -d "$R" ] || du -sh "$R" | cut -f1
+}
 remove(){
  [ "${1:-}" = "$N" ] || fail "NAME_REQUIRED $N"
  docker info >/dev/null 2>&1 || fail DOCKER_NOT_READY

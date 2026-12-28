@@ -2,6 +2,7 @@ import type {VerificationProfileSource} from '../backups/backup-verification-pro
 import type {InstallationKeyLeaseRegistry} from '../backups/installation-resource-store.ts';
 import type {InstallationResourceCatalogPort} from '../backups/installation-resource-catalog.ts';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { isIPv4, isIPv6 } from 'node:net';
 import type { Pool, PoolClient } from 'pg';
 import { AuthFailure } from './failure.ts';
 import { hashPassword, verifyPassword, sessionIsActive } from './service.ts';
@@ -9,6 +10,14 @@ import { hashPassword, verifyPassword, sessionIsActive } from './service.ts';
 export { AuthFailure };
 interface SafeUser { id: string; displayName: string; serverOwner: boolean }
 interface SessionView { user: SafeUser; clientId: string; csrfToken: string; expiresAt: string; absoluteExpiresAt: string; reauthUntil: string | null }
+/** IPv6는 한 회선이 주소를 수없이 바꿔 쓸 수 있어 앞 64비트까지를 한 접속자로 본다. */
+function sourceKey(address: string): string {
+  const mapped = address.replace(/^::ffff:/i, '');
+  if (isIPv4(mapped) || !isIPv6(address)) return mapped;
+  const [head = '', tail] = address.split('%')[0]!.split('::'), left = head ? head.split(':') : [], right = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return groups.slice(0, 4).map(v => parseInt(v, 16).toString(16)).join(':') + '::/64';
+}
 type Result<T> = { value: T } | { failure: string; status: number };
 interface AttemptBucket { kind: string; key: string; count: number; start: Date }
 export interface AuthenticatedIdentity { actorId: string; clientId: string; serverOwner: boolean; credentialGeneration: number; reauthUntil: Date | null;
@@ -102,7 +111,9 @@ export class AccessRepository {
   }
   async #attempts(db: PoolClient, normalized: string, source: string): Promise<AttemptBucket[] | null> {
     const now = new Date(), buckets: AttemptBucket[] = [];
-    for (const [kind, value] of [['ACCOUNT', normalized], ['SOURCE', source]]) {
+    // 끝난 기록을 남겨 두면 아래 한도가 차서 아무도 로그인하지 못한다.
+    await db.query('DELETE FROM anvil.auth_attempt_windows WHERE window_start<$1::timestamptz-interval \'15 minutes\' AND (blocked_until IS NULL OR blocked_until<=$1)', [now]);
+    for (const [kind, value] of [['ACCOUNT', normalized], ['SOURCE', sourceKey(source)]]) {
       const key = this.#hmac(kind + ':' + value);
       const row = (await db.query('SELECT * FROM anvil.auth_attempt_windows WHERE bucket_kind=$1 AND bucket_key=$2 ORDER BY updated_at DESC LIMIT 1 FOR UPDATE', [kind, key])).rows[0];
       if (row?.blocked_until && row.blocked_until > now) return null;

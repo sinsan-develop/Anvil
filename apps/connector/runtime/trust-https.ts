@@ -10,7 +10,7 @@ export class TrustHttpsError extends Error{readonly status:number;constructor(co
 export function readProtocolReply(status:number,body:string):Record<string,any>{
  if(Buffer.byteLength(body)>16384)throw new TrustHttpsError('CONNECTOR_RESPONSE_INVALID');
  if(status>=300&&status<400)throw new TrustHttpsError('CONNECTOR_REDIRECT_DENIED',status);
- let value:any;try{value=parseWireJson(body);}catch{throw new TrustHttpsError('CONNECTOR_RESPONSE_INVALID',status);}
+ let value:any;try{value=parseWireJson(body);}catch{throw new TrustHttpsError(status>=500?'CONNECTOR_RESULT_UNKNOWN':'CONNECTOR_RESPONSE_INVALID',status);}
  if(!value||typeof value!=='object'||Array.isArray(value))throw new TrustHttpsError('CONNECTOR_RESPONSE_INVALID',status);
  if(status!==200)throw new TrustHttpsError(safeCodes.has(value.code)?value.code:'CONNECTOR_REQUEST_FAILED',status);
  if(value.executionAuthorized!==false||!Array.isArray(value.grants)||value.grants.length)throw new TrustHttpsError('CONNECTOR_RESPONSE_INVALID');
@@ -28,7 +28,7 @@ export class TrustHttpsClient{
    const req=request(new URL(path,this.origin),{method:bytes?'POST':'GET',ca:this.#ca??undefined,rejectUnauthorized:true,agent:false,headers:{origin:this.origin,accept:'application/json',...(bytes?{'content-type':'application/json','content-length':bytes.length}:{}),...(credential?{authorization:'Bearer '+credential}:{})}},res=>{
     if(res.statusCode&&res.statusCode>=300&&res.statusCode<400){finish(new TrustHttpsError('CONNECTOR_REDIRECT_DENIED',res.statusCode));res.destroy();return;}
     res.on('data',(part:Buffer)=>{total+=part.length;if(total>16384){finish(new TrustHttpsError('CONNECTOR_RESPONSE_INVALID'));req.destroy();}else chunks.push(part);});
-    res.on('end',()=>{try{if(!/^application\/json(?:;|$)/i.test(String(res.headers['content-type']??'')))throw new TrustHttpsError('CONNECTOR_RESPONSE_INVALID');finish(undefined,readProtocolReply(res.statusCode??0,Buffer.concat(chunks).toString('utf8')));}catch(e){finish(e instanceof TrustHttpsError?e:new TrustHttpsError('CONNECTOR_RESPONSE_INVALID',res.statusCode));}});
+    res.on('end',()=>{try{/* 중계 서버는 앱이 답하지 못할 때 HTML로 알린다. */if((res.statusCode??0)<500&&!/^application\/json(?:;|$)/i.test(String(res.headers['content-type']??'')))throw new TrustHttpsError('CONNECTOR_RESPONSE_INVALID');finish(undefined,readProtocolReply(res.statusCode??0,Buffer.concat(chunks).toString('utf8')));}catch(e){finish(e instanceof TrustHttpsError?e:new TrustHttpsError('CONNECTOR_RESPONSE_INVALID',res.statusCode));}});
     res.on('error',()=>finish(new TrustHttpsError('CONNECTOR_RESULT_UNKNOWN')));
    });
    const timer=setTimeout(()=>{finish(new TrustHttpsError('CONNECTOR_HTTPS_TIMEOUT'));req.destroy();},10000);
