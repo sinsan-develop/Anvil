@@ -6,6 +6,7 @@ import {authorizationCheckFailure,reportAuthorizationCheckFailure} from '../../h
 import type {AccessRoutesOptions} from '../access/routes.ts';
 import {ProjectNativePreparations} from './project-native-preparations.ts';
 import {readNativeReceiveArmHeader} from './native-first-receive-input.ts';
+import {arrivedOverHttps} from '../access/channel.ts';
 export interface NativePreparationRoutesOptions{enabled:true;preparations?:ProjectNativePreparations}
 export function registerNativePreparationRoutes(app:FastifyInstance,options:NativePreparationRoutesOptions,access?:AccessRoutesOptions){app.register(async scope=>{
  scope.removeContentTypeParser('application/json');scope.addContentTypeParser('application/json',{parseAs:'string'},(_r,raw,done)=>{try{done(null,parseWireJson(String(raw)));}catch{done(new AuthFailure('INPUT_INVALID',400),undefined);}});
@@ -13,7 +14,7 @@ export function registerNativePreparationRoutes(app:FastifyInstance,options:Nati
  const host=(r:FastifyRequest,id:string)=>{if(!(options.preparations instanceof ProjectNativePreparations))throw new AuthFailure('NATIVE_SOURCE_UNAVAILABLE',503);if(!uuidV1(id)||r.url.includes('?')||r.headers.cookie!==undefined||r.headers.origin!==undefined)throw new AuthFailure('INPUT_INVALID',400);const names=r.raw.rawHeaders.filter((_v,i)=>i%2===0).map(v=>v.toLowerCase());for(const name of['authorization','x-anvil-native-proof','x-anvil-native-signature'])if(names.filter(v=>v===name).length>1)throw new AuthFailure('INPUT_INVALID',400);if(names.some(n=>n.startsWith('x-anvil-native-')&&!['x-anvil-native-proof','x-anvil-native-signature'].includes(n)))throw new AuthFailure('INPUT_INVALID',400);const auth=r.headers.authorization;if(typeof auth!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/.test(auth))throw new AuthFailure('NATIVE_AUTH_REQUIRED',401);return{service:options.preparations,token:auth.slice(7),host:r.headers.host};};
  scope.get<{Params:{authorityId:string}}>('/api/v1/connector/native-preparations/:authorityId/current',async r=>{const h=host(r,r.params.authorityId);if(r.headers['x-anvil-native-proof']!==undefined||r.headers['x-anvil-native-signature']!==undefined||r.body!==undefined)throw new AuthFailure('INPUT_INVALID',400);return h.service.hostCurrent(h.token,r.params.authorityId,h.host);});
  const ownership=(r:FastifyRequest,id:string)=>{
-  if((r.raw.socket as {encrypted?:boolean}).encrypted!==true)throw new AuthFailure('NATIVE_PURPOSE_DENIED',403);
+  if(!arrivedOverHttps(r))throw new AuthFailure('NATIVE_PURPOSE_DENIED',403);
   const names=r.raw.rawHeaders.filter((_v,i)=>i%2===0).map(v=>v.toLowerCase());
   if(names.filter(n=>n==='host').length!==1||['host','authorization','x-anvil-native-proof','x-anvil-native-signature'].some(n=>Array.isArray(r.headers[n]))||r.headers['x-anvil-native-proof']!==undefined||r.headers['x-anvil-native-signature']!==undefined)throw new AuthFailure('INPUT_INVALID',400);
   return host(r,id);

@@ -6,6 +6,7 @@ import {sourceReadCredential} from '../../http/connector-auth.ts';
 import {SourceReadProtocol} from './source-read-protocol.ts';
 import {SourceReadRecords} from './source-read-records.ts';
 import {ProjectListCodec} from '../projects/service.ts';
+import {arrivedOverHttps} from '../access/channel.ts';
 function humanToken(request:FastifyRequest){const values=(request.headers.cookie??'').split(';').map(v=>v.trim()).filter(v=>v.startsWith('__Host-anvil.sid='));return values.length===1?values[0]!.slice('__Host-anvil.sid='.length):'';}
 export function registerSourceReadRoutes(app:FastifyInstance,options:AccessRoutesOptions){
  const protocol=new SourceReadProtocol(options.repository),origin=new URL(options.origin),records=new SourceReadRecords(options.repository.installationId),codec=new ProjectListCodec(v=>options.repository.signProjectCursor('SOURCE_READ_GRANTS:'+v));
@@ -13,7 +14,7 @@ export function registerSourceReadRoutes(app:FastifyInstance,options:AccessRoute
   routes.removeContentTypeParser('application/json');
   routes.addContentTypeParser('application/json',{parseAs:'string'},(_r,body,done)=>{try{done(null,parseWireJson(String(body)));}catch{done(Object.assign(Error('INPUT_INVALID'),{statusCode:400}),undefined);}});
   routes.addHook('onRequest',async request=>{
-   if(origin.protocol!=='https:'||!('encrypted' in request.raw.socket)||request.raw.socket.encrypted!==true||request.headers.host!==origin.host||request.headers.origin!==undefined&&request.headers.origin!==options.origin)throw new AuthFailure('SOURCE_READ_ORIGIN_OR_HTTPS_INVALID',403);
+   if(origin.protocol!=='https:'||!arrivedOverHttps(request)||request.headers.host!==origin.host||request.headers.origin!==undefined&&request.headers.origin!==options.origin)throw new AuthFailure('SOURCE_READ_ORIGIN_OR_HTTPS_INVALID',403);
    if(request.headers.cookie)throw new AuthFailure('CONNECTOR_CREDENTIAL_SCOPE_DENIED',403);
    if(Object.keys(request.query as object).length)throw new AuthFailure('SOURCE_READ_INPUT_INVALID',422);
   });

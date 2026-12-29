@@ -3,7 +3,7 @@
 # 공용 DB에서는 anvil database와 아래 ROLES에 적은 역할만 만들고 지운다. 다른 database, 역할, 공용 DB의 설정은 바꾸지 않는다.
 # 포트를 서버 밖이나 서버 자체에 열지 않는다. 중계 서버(Nginx Proxy Manager)가 같은 Docker 망에서 컨테이너 이름으로 접속한다.
 # install 때 ANVIL_PRODUCTION_ORIGIN=https://도메인 과 ANVIL_PRODUCTION_NETWORK=중계 서버의 Docker 망 이름을 준다. 정한 값은 적어 두고 다음에도 쓴다.
-# 중계 서버와 앱 사이에 쓸 인증서는 사람이 먼저 만든다.
+# https는 중계 서버가 맡는다. 중계 서버와 앱 사이는 같은 서버의 Docker 망 안에서 http로 잇는다.
 #  install          : anvil database와 스키마를 빈 상태로 만든다. 이미 있으면 아무것도 바꾸지 않고 멈춘다
 #  first-login      : 첫 사용자 등록 자료를 만든다. 30분 안에 쓴다. 등록 전이면 다시 만들 수 있다
 #  service          : 앱 컨테이너를 만들고 켠다. 서버가 다시 켜지면 함께 켜진다
@@ -26,8 +26,6 @@ R=$HOME/.local/share/$N APP=${N%-production} PORT=3830 DB=anvil
 ROLES='anvil_v3_migrator anvil_v3_app anvil_v3_provider_claim_writer anvil_v3_fn16_export_reader_owner anvil_v3_fn15_reader_owner anvil_v3_source_content_management_owner worker_owner worker_publisher'
 saved(){ [ ! -f "$R/site" ] || sed -n "$1p" "$R/site"; }
 ORIGIN=${ANVIL_PRODUCTION_ORIGIN:-$(saved 1)}; NET=${ANVIL_PRODUCTION_NETWORK-$(saved 2)}
-# 인증서 폴더: 개인키 위치를 적은 tls.env(개인키도 이 폴더 안에 둔다), 서버 인증서 server.crt, 발급 기관의 공개 인증서 ca.crt.
-TLS=${ANVIL_PRODUCTION_TLS:-$HOME/.local/share/$N-tls}
 export ANVIL_DATABASE_TARGET=production ANVIL_DEV_ROOT=$R ANVIL_PG_CONTAINER=$D ANVIL_PG_PORT=$DBPORT ANVIL_DB_CONFIG=$R/migrator.json ANVIL_ORIGIN=$ORIGIN
 
 keep_site(){ printf '%s\n' "$ORIGIN" "$NET" >"$R/site"; }
@@ -45,7 +43,7 @@ registered_origin(){ "$NODE" -p 'JSON.parse(require("fs").readFileSync(process.a
 origin_same(){ local o; o=$(registered_origin); [ "$o" = "$ORIGIN" ] || fail "ORIGIN_MISMATCH 첫 등록 때 정한 주소는 $o 이다. ANVIL_PRODUCTION_ORIGIN을 이 값으로 준다"; }
 # 중계 서버와 같은 망에서 컨테이너 이름으로 닿는지 본다.
 proxy_reach(){
- echo "중계 서버(NPM)에 적을 곳: https $APP $PORT"
+ echo "중계 서버(NPM)에 적을 곳: http $APP $PORT"
  docker run --rm --network "$NET" "$IMG" node -e 'const s=require("node:net").connect(+process.argv[2],process.argv[1],()=>process.exit(0));s.on("error",()=>process.exit(1));setTimeout(()=>process.exit(1),5000)' "$APP" "$PORT" >/dev/null 2>&1 || echo "PROXY_BLOCKED 앱은 켜졌지만 $NET 망에서 $APP 이름으로 닿지 않는다" >&2
 }
 image(){ IMG=$N:$(git rev-parse --short=12 HEAD); docker build -q -t "$IMG" -f deploy/production/Dockerfile . >/dev/null || fail IMAGE_BUILD_FAILED; }
@@ -61,12 +59,8 @@ installed(){ [ -f "$R/app.json" ] || return 1; db_ready; [ "$(echo "SELECT count
 ours(){ echo "SELECT (SELECT count(*) FROM pg_database WHERE datname='$DB')+(SELECT count(*) FROM pg_roles WHERE rolname=ANY(string_to_array('$ROLES',' ')))" | sql postgres; }
 drop_ours(){ { echo "DROP DATABASE IF EXISTS $DB WITH (FORCE);"; printf 'DROP ROLE IF EXISTS %s;\n' $ROLES; } | docker exec -i -e PGOPTIONS='-c client_min_messages=warning' "$D" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres; }
 source_ready(){
- local k
  [ -x "$NODE" ] || fail NODE_NOT_FOUND
  [ -f apps/web/dist/index.html ] && [ -f apps/connector/dist/bundle.json ] || fail BUILD_REQUIRED
- [ -f "$TLS/tls.env" ] && [ -f "$TLS/server.crt" ] && [ -f "$TLS/ca.crt" ] || fail CERTIFICATE_REQUIRED
- # 앱 컨테이너는 이 폴더만 본다.
- k=$(sed -n 's/^ANVIL_TLS_KEY=//p' "$TLS/tls.env"); [[ $k == "$TLS"/* && -r $k ]] || fail "CERTIFICATE_REQUIRED tls.env의 ANVIL_TLS_KEY는 따옴표 없이 $TLS 안의 파일로 적는다"
  # 서버에서 고친 코드나 이름 없는 commit은 배포하지 않는다.
  [ "$N" != anvil-production ] || { [ -z "$(git status --porcelain --untracked-files=no)" ] && git describe --tags --exact-match HEAD >/dev/null 2>&1; } || fail RELEASE_TAG_REQUIRED
 }
@@ -83,16 +77,16 @@ run_app(){
  # 내보내기 중에 끊기면 남는 표시를 지운다. 이때는 도는 앱이 없다.
  docker stop -t 30 "$APP" >/dev/null 2>&1 || true; docker rm -f "$APP" >/dev/null 2>&1 || true; rm -f "$R/exports/.reservation"
  docker create --name "$APP" --restart unless-stopped --init --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --log-opt max-size=10m --log-opt max-file=3 --network "$NET" \
-  --env-file "$TLS/tls.env" -e ANVIL_DATABASE_TARGET -e ANVIL_ORIGIN -e "ANVIL_PROXY=$PROXY" -e "ANVIL_TLS_CERT=$TLS/server.crt" -e "ANVIL_TLS_CA=$TLS/ca.crt" -e "ANVIL_DB_CONFIG=$R/app.json" -e "ANVIL_AUTH_CONFIG=$R/auth.json" \
+  -e ANVIL_DATABASE_TARGET -e ANVIL_ORIGIN -e "ANVIL_PROXY=$PROXY" -e "ANVIL_DB_CONFIG=$R/app.json" -e "ANVIL_AUTH_CONFIG=$R/auth.json" \
   -e "ANVIL_ARTIFACT_ROOT=$R/artifacts" -e "ANVIL_EXPORT_ROOT=$R/exports" -e ANVIL_EXECUTION_CONFIG=/app/deploy/production/execution.json \
-  -v "$TLS:$TLS:ro" -v "$R/app.json:$R/app.json:ro" -v "$R/auth.json:$R/auth.json:ro" -v "$R/artifacts:$R/artifacts" -v "$R/exports:$R/exports" "$IMG" >/dev/null
+  -v "$R/app.json:$R/app.json:ro" -v "$R/auth.json:$R/auth.json:ro" -v "$R/artifacts:$R/artifacts" -v "$R/exports:$R/exports" "$IMG" >/dev/null
  [ "$DBNET" = "$NET" ] || docker network connect "$DBNET" "$APP"
  docker start "$APP" >/dev/null
 }
 health(){
  local ip
  for _ in $(seq 60); do ip=$(docker inspect "$APP" -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" 2>/dev/null) || ip=
-  [ -z "$ip" ] || ! curl -fsS -m 5 --cacert "$TLS/ca.crt" --connect-to "::$ip:$PORT" "https://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1 || return 0; sleep 0.5; done
+  [ -z "$ip" ] || ! curl -fsS -m 5 "http://$ip:$PORT/api/v1/health" >/dev/null 2>&1 || return 0; sleep 0.5; done
  docker stop "$APP" >/dev/null; fail "SERVER_NOT_READY docker logs --tail 30 $APP"
 }
 

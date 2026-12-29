@@ -5,6 +5,7 @@ import type {Pool} from 'pg';
 import {canonicalJson,contentHash,parseWireJson} from '../../../../contracts/canonical.ts';
 import {arrayV1,hashV1,isoV1,recordV1,refV1,uuidV1} from '../../../../contracts/runtime/validation-v1.ts';
 import {AuthFailure} from '../access/repository.ts';
+import {arrivedOverHttps} from '../access/channel.ts';
 import {executionProofBytes,executionTarget,verifyNormalCredentialExchangeProof} from './execution-proof.ts';
 import {original,readCurrent} from './normal-exchange-challenge.ts';
 
@@ -155,7 +156,7 @@ export function registerNormalCredentialExchange(app:FastifyInstance,options:Nor
    reply.header('Cache-Control','no-store');
    const {cid,eid}=r.params,path='/api/v1/connectors/'+cid+'/executions/'+eid+'/credential-exchange';
    if(!uuidV1(cid)||!uuidV1(eid)||r.raw.url!==path)return reply.callNotFound();
-   if(!('encrypted' in r.raw.socket)||r.raw.socket.encrypted!==true||r.headers.host!==origin.host)deny('EXECUTION_EXCHANGE_CHANNEL_INVALID',403);
+   if(!arrivedOverHttps(r)||r.headers.host!==origin.host)deny('EXECUTION_EXCHANGE_CHANNEL_INVALID',403);
    if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(r.headers['content-type']??''))deny('INPUT_INVALID',400);
    const frame=packet(r),target=executionTarget('POST',path,[],r.body);
    try{return await exchange(options,cid,eid,frame,target,r.signal);}
