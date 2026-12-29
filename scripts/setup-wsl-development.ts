@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { Client, Pool } from 'pg';
-import { dbTargets, readDbTarget, validateDbConfig } from '../apps/server/storage/development-config.ts';
+import { dbTargets, productionDbHost, readDbTarget, validateDbConfig } from '../apps/server/storage/development-config.ts';
 import { generateAuthBundle, persistNewAuthFiles } from '../apps/server/modules/access/setup.ts';
 
 /**
@@ -34,7 +34,7 @@ function requireNewCredentials() {
 function writeCredentials() {
   const [migrator, app] = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
   const base = { host: '127.0.0.1', port, database, application_name, connectionTimeoutMillis: 5000 };
-  const files = { 'migrator.json': { ...base, user: roles[0], password: migrator }, 'app.json': { ...base, user: roles[1], password: app } };
+  const files = { 'migrator.json': { ...base, user: roles[0], password: migrator }, 'app.json': { ...base, ...(target === 'production' && { host: productionDbHost, port: 5432 }), user: roles[1], password: app } };
   validateDbConfig(files['migrator.json'], 'migrator', target);
   validateDbConfig(files['app.json'], 'app', target);
   for (const [name, value] of Object.entries(files)) writeFileSync(join(root, name), JSON.stringify(value), { flag: 'wx', mode: 0o600 });
@@ -131,12 +131,12 @@ async function applyPendingSchema() {
   const writer = owners[0]!;
   const existing = (names: string[]) => Number(psql('postgres', `SELECT count(*) FROM pg_roles WHERE rolname IN ('${names.join("','")}')`));
   const present = existing(owners);
-  // 모든 소유 역할이 있으면 0114까지 적용된 DB다. 역할을 만들지 않는 뒤의 결함 보완만 권한 부여 없이 잇는다.
-  if (present === owners.length && existing(laterOwners) === laterOwners.length) return applySchema(true);
+  // 모든 소유 역할이 있으면 0114까지 적용된 DB다. 역할을 만들지 않는 뒤의 결함 보완만 권한 부여 없이 잇는다. 앞선 실행이 강제로 끊겨 남은 권한은 이때도 거둔다.
+  const complete = present === owners.length && existing(laterOwners) === laterOwners.length;
   // 처음 적용(0개)과 0074까지 적용된 DB에서 이어 적용(3개)만 허용한다.
-  if (![0, owners.length].includes(present) || existing(laterOwners) !== 0) throw Error('SETUP_OWNER_ROLE_ALREADY_EXISTS');
+  if (!complete && (![0, owners.length].includes(present) || existing(laterOwners) !== 0)) throw Error('SETUP_OWNER_ROLE_ALREADY_EXISTS');
   try {
-    psql('postgres', `BEGIN;
+    if (!complete) psql('postgres', `BEGIN;
 ${present === 0 ? `CREATE ROLE ${writer} NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 GRANT ${writer} TO ${roles[0]} WITH ADMIN OPTION;` : ''}
 ALTER ROLE ${roles[0]} CREATEROLE;

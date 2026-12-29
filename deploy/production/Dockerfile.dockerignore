@@ -1,0 +1,9 @@
+*
+!package.json
+!package-lock.json
+!apps/server
+!apps/web/dist
+!apps/connector
+!contracts
+!deploy/production
+!scripts/setup-wsl-development.ts
