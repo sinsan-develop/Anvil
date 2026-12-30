@@ -115,7 +115,7 @@ first_login(){
  keep_site; ! running || start
 }
 backup(){
- local to=${1:-} name w need; installed && [ -f "$R/auth.json" ] && [ -f "$R/commit" ] || fail NOT_INSTALLED; [ -d "$to" ] || fail BACKUP_FOLDER_REQUIRED; to=$(readlink -f "$to")
+ local to=${1:-} name w need keep; installed && [ -f "$R/auth.json" ] && [ -f "$R/commit" ] || fail NOT_INSTALLED; [ -d "$to" ] || fail BACKUP_FOLDER_REQUIRED; to=$(readlink -f "$to")
  # 전원이 꺼지는 등으로 남은 하루 지난 미완성 폴더를 먼저 치운다.
  find "$to" -maxdepth 1 -type d -name ".making-$N.??????" -mtime +0 -exec rm -rf {} +
  # 사본과 압축 파일이 함께 놓인다. 디스크가 차면 같은 서버의 다른 서비스도 멈춘다.
@@ -134,7 +134,9 @@ backup(){
  (cd "$w/data"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
  tar -C "$w/data" -czf "$w/$name" .; tar -tzf "$w/$name" >/dev/null; mv "$w/$name" "$to/$name"
  # 새 백업이 끝난 뒤에만 이 이름의 14일 지난 파일을 지운다. 업데이트 때 만든 것도 함께 본다.
- mkdir -p "$HOME/backups"; find "$to" "$HOME/backups" -maxdepth 1 -type f -name "$N-backup-*.tar.gz" -mtime +13 ! -name "$name" -delete; echo "$to/$name" >"$R/last-backup"; echo "BACKUP_READY $to/$name $(stat -c %s "$to/$name")"
+ # 끝나지 않은 업데이트를 되돌릴 파일은 기간이 지나도 남긴다.
+ keep=$(cat "$R/rollback" 2>/dev/null) || keep=
+ mkdir -p "$HOME/backups"; find "$to" "$HOME/backups" -maxdepth 1 -type f -name "$N-backup-*.tar.gz" -mtime +13 ! -name "$name" ! -name "${keep##*/}" -delete; echo "$to/$name" >"$R/last-backup"; echo "BACKUP_READY $to/$name $(stat -c %s "$to/$name")"
 }
 restore(){
  local file=${1:-} size; [ -f "$file" ] || fail BACKUP_FILE_REQUIRED; file=$(readlink -f "$file"); source_ready; nothing_there
@@ -156,7 +158,9 @@ update_failed(){
  [ $? -ne 0 ] || return 0
  trap '' HUP INT TERM; docker stop "$APP" >/dev/null 2>&1 || true
  echo "UPDATE_FAILED 앱은 꺼져 있다. 원인을 고쳐 update를 다시 실행한다" >&2
- if [ -f "$R/rollback" ]; then echo "되돌리려면 이전 tag로 바꿔 빌드하고 remove 뒤 $(cat "$R/rollback") 파일을 restore한다" >&2
+ # 되돌릴 파일이 없는데 remove를 안내하면 자료를 모두 잃는다.
+ if [ -f "$R/rollback" ] && [ ! -f "$(cat "$R/rollback")" ]; then echo "remove하지 않는다. 되돌릴 백업 $(cat "$R/rollback") 파일이 서버에 없다. 보관해 둔 사본을 그 자리에 먼저 되돌려 놓는다" >&2
+ elif [ -f "$R/rollback" ]; then echo "되돌리려면 이전 tag로 바꿔 빌드하고 remove 뒤 $(cat "$R/rollback") 파일을 restore한다" >&2
  else echo "DB는 바뀌지 않았다. remove하지 않는다. 되돌리려면 이전 tag로 바꿔 빌드하고 service를 실행한다" >&2; fi
 }
 update(){

@@ -31,7 +31,7 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
       const auth = validateAuthConfig(JSON.parse(await readFile(env.ANVIL_AUTH_CONFIG, 'utf8')), config.origin);
       // COMMIT 검사 함수가 짧은 질의를 많이 실행한다. JIT 컴파일이 함수마다 약 1초씩 붙어 저장이 20초까지 걸린다.
       pool = new Pool({ ...dbConfig, options: '-c jit=off' });
-      pool.on('error', () => console.error('ANVIL_DATABASE_CONNECTION_UNAVAILABLE'));
+      watchDatabase(pool);
       access = { repository: new AccessRepository(pool, auth), origin: auth.origin, artifactRoot: env.ANVIL_ARTIFACT_ROOT, exportRoot: env.ANVIL_EXPORT_ROOT };
     }
     if (parts !== 'OFF' && !access) throw Error('EXECUTION_PARTS_NEED_LOGIN');
@@ -66,6 +66,12 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
       return closing;
     },
   });
+}
+
+export function watchDatabase(pool: Pool) {
+  // 작업에 쓰는 중인 연결의 오류는 pool이 받지 않는다. 받는 곳이 없으면 DB가 끊길 때 서버 전체가 꺼진다.
+  pool.on('connect', client => client.on('error', () => console.error('ANVIL_DATABASE_CONNECTION_UNAVAILABLE')));
+  pool.on('error', () => {});
 }
 
 export async function runDevelopmentServer(env: NodeJS.ProcessEnv = process.env) {
