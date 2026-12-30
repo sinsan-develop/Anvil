@@ -108,7 +108,7 @@ elif [ -f "$R/rollback" ]; then echo "되돌리려면 … remove 뒤 … 파일�
 
 ## 5. 삭제 후보와 보존 대상
 
-아무것도 지우지 않았다. 번호별로 승인할 수 있다.
+2026-12-31 신산님 승인으로 **A1~A5와 B1~B4를 삭제했다.** B3은 덤프(WSL `~/backups/anvil-old-db-before-drop-20261231.dump`)로, B4는 묶음 파일(루트 `Backup/repo-cleanup-20261231/`)로 남겼고 둘 다 복원해서 원본과 같은지 확인했다. B4의 `origin`은 설정만 남아 있고 그 저장소는 없다.
 
 ### 삭제 후보
 
