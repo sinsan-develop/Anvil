@@ -6,6 +6,7 @@ import { setupCa } from './modules/connections/connector-setup.ts';
 import { readDbTarget, validateDbConfig } from './storage/development-config.ts';
 import { Pool } from 'pg';
 import { AccessRepository } from './modules/access/repository.ts';
+import { proxyTerminatesHttps } from './modules/access/channel.ts';
 import { validateAuthConfig } from './modules/access/config.ts';
 import type { AccessRoutesOptions } from './modules/access/routes.ts';
 import { createControlHandoffPgSource } from './modules/control-handoff/control-handoff-pg.ts';
@@ -22,7 +23,7 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
   async function boot() {
     const config = readConfig(env);
     const parts = await checkExecutionParts(env);
-    const [key, cert] = await Promise.all([readFile(config.tlsKey), readFile(config.tlsCert)]);
+    const [key, cert] = config.tlsKey && config.tlsCert ? await Promise.all([readFile(config.tlsKey), readFile(config.tlsCert)]) : [];
     const dbConfig = validateDbConfig(JSON.parse(await readFile(config.dbConfig, 'utf8')), 'app', readDbTarget(env));
     await readFile(new URL('../web/dist/index.html', import.meta.url));
     let access: AccessRoutesOptions | undefined;
@@ -36,8 +37,9 @@ export function createDevelopmentAppRuntime(env: NodeJS.ProcessEnv = process.env
     if (parts !== 'OFF' && !access) throw Error('EXECUTION_PARTS_NEED_LOGIN');
     // 꺼져 있으면 실행 부품 코드를 불러오지도 않는다.
     const writer = parts === 'OFF' ? undefined : { enabled: true as const, connector: new (await import('./modules/executions/writer-authority-source.ts')).WriterConnectorService(access!.repository, parts.runtime),
-      setup: { origin: config.origin, ca: await setupCa(config.tlsCert, config.tlsCa, config.proxy !== null), runtime: parts.runtime, bundle: new URL('../connector/dist/bundle.json', import.meta.url) } };
-    app = buildApp({ https: { key, cert }, ...(config.proxy && { trustProxy: config.proxy }) }, new URL('../web/dist/', import.meta.url), access, undefined, access && { enabled: true, origin: access.origin, source: createControlHandoffPgSource({ pool: pool!, access: access.repository, enabled: true, protectedEvidence: createControlHandoffEvidenceSource({ ledger: true }) }) }, writer);
+      setup: { origin: config.origin, ca: config.tlsCert && await setupCa(config.tlsCert, config.tlsCa, config.proxy !== null), runtime: parts.runtime, bundle: new URL('../connector/dist/bundle.json', import.meta.url) } };
+    app = buildApp({ ...(key && { https: { key, cert } }), ...(config.proxy && { trustProxy: config.proxy }) }, new URL('../web/dist/', import.meta.url), access, undefined, access && { enabled: true, origin: access.origin, source: createControlHandoffPgSource({ pool: pool!, access: access.repository, enabled: true, protectedEvidence: createControlHandoffEvidenceSource({ ledger: true }) }) }, writer);
+    if (!key) proxyTerminatesHttps(app);
     app.addHook('onClose', async () => { await pool?.end(); });
     poolOwnedByApp = true;
     await app.listen({ host: config.host, port: config.port });
@@ -76,7 +78,7 @@ export async function runDevelopmentServer(env: NodeJS.ProcessEnv = process.env)
     process.exitCode = 1;
     return;
   }
-  console.log('ANVIL_DEVELOPMENT_HTTPS_READY port=3830 scope=process-only');
+  console.log(`ANVIL_DEVELOPMENT_${env.ANVIL_TLS_KEY ? 'HTTPS' : 'HTTP'}_READY port=3830 scope=process-only`);
   const signals = ['SIGINT', 'SIGTERM'] as const;
   let stopping = false;
   const stop = async () => {

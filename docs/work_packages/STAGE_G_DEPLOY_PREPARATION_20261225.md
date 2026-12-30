@@ -48,9 +48,9 @@ API, 화면, DB 구조, 이관 파일은 바꾸지 않았다.
 
 **주소(2026-12-28 변경):** `https://도메인`. 서버에 있는 Nginx Proxy Manager(NPM)가 받아 앱으로 넘긴다. 앱은 NPM의 Docker 망에서만 듣고 인터넷에 직접 열지 않는다. 주소에는 포트나 끝의 `/`를 붙이지 않는다. 주소는 첫 등록 때 고정되므로 도메인을 먼저 정한다.
 
-**인증서:** 접속하는 쪽 인증서는 NPM이 발급받는다(Let's Encrypt). PC나 휴대폰에 따로 등록할 것은 없다. NPM과 앱 사이에 쓸 내부 인증서는 사람이 서버에서 한 번 만든다. 위치는 `~/.local/share/anvil-production-tls`이고 유효 기간은 1년 안쪽이다.
+**인증서:** 접속하는 쪽 인증서는 NPM이 발급받는다(Let's Encrypt). PC나 휴대폰에 따로 등록할 것은 없다. NPM과 앱 사이는 같은 서버의 Docker 망 안에서 http로 잇는다(2026-12-30 변경, 처음에는 내부 인증서를 따로 만들게 했다). 이 구간의 내용은 암호화되지 않으므로 NPM만 있는 망을 쓴다. 중계 서버를 정하지 않은 개발 앱은 예전처럼 인증서가 있어야 켜진다.
 
-**NPM에 적을 값:** Domain Names = 도메인, Scheme = `https`, Forward Hostname / IP와 Port = `production.sh service`가 "중계 서버(NPM)에 적을 곳"으로 알려 주는 값, SSL 탭에서 인증서 발급과 Force SSL. Cache Assets는 끈다.
+**NPM에 적을 값:** Domain Names = 도메인, Scheme = `http`, Forward Hostname / IP와 Port = `production.sh service`가 "중계 서버(NPM)에 적을 곳"으로 알려 주는 값, SSL 탭에서 인증서 발급과 Force SSL. Cache Assets는 끈다.
 
 ## 2-1. 컨테이너와 공용 DB (2026-12-30)
 
@@ -61,7 +61,8 @@ API, 화면, DB 구조, 이관 파일은 바꾸지 않았다.
 | DB | `shared-db` 안의 `anvil` database와 Anvil 역할 8개. 새 확장은 필요 없다 |
 | 다른 서비스 | 다른 database, 역할, 공용 DB 설정은 바꾸지 않는다. 되돌리기와 삭제도 `anvil` database와 역할 8개만 지운다. 하나라도 같은 이름이 이미 있으면 설치하지 않고 멈춘다 |
 | 백업 | `anvil` database, Anvil 역할, 파일만 담는다. 다른 서비스의 자료나 역할은 담지 않는다 |
-| NPM에 적을 값 | Scheme `https`, Forward Hostname `anvil`, Port `3830` |
+| https 확인 | PC 연결과 실행 API는 https로 들어온 요청만 받는다. NPM이 https로 받았다고 알린 요청을 인정하고, NPM 망 밖에서 온 표시는 믿지 않는다 |
+| NPM에 적을 값 | Scheme `http`, Forward Hostname `anvil`, Port `3830` |
 
 알아 둘 것: 공용 DB를 재시작하거나 디스크가 차면 Anvil도 함께 영향을 받는다. 이관을 적용하는 동안에만 Anvil의 관리 역할에 역할 생성 권한을 주고 끝나면 거둔다.
 

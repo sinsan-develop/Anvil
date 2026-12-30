@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import Fastify from 'fastify';
 import { buildApp } from '../../../apps/server/app.ts';
 import { AccessRepository } from '../../../apps/server/modules/access/repository.ts';
 import { readConfig } from '../../../apps/server/config.ts';
+import { arrivedOverHttps, proxyTerminatesHttps } from '../../../apps/server/modules/access/channel.ts';
 
 test('TLS 파일이나 보호된 DB 참조가 없으면 시작하지 않는다', () => {
   assert.throws(() => readConfig({}), /CONFIG_INVALID/);
@@ -53,4 +55,38 @@ test('로그인 제한은 중계 서버가 알려 준 접속 주소를 쓰고, �
     await login('172.18.0.1', '198.51.100.1');
   } finally { await app.close(); }
   assert.deepEqual(seen, ['203.0.113.7', '172.18.0.1', '203.0.113.9', '172.18.0.1']);
+});
+
+test('중계 서버가 https를 맡을 때만 인증서 없이 켜진다', () => {
+  const db = { ANVIL_DB_CONFIG: 'db.json' }, tls = { ANVIL_TLS_KEY: 'fixture-key', ANVIL_TLS_CERT: 'fixture-cert' };
+  const domain = { ...db, ANVIL_ORIGIN: 'https://anvil.example', ANVIL_PROXY: '172.18.0.0/16', ANVIL_HOST: '172.18.0.4' };
+  assert.equal(readConfig(domain).tlsKey, null);
+  assert.equal(readConfig(domain).tlsCert, null);
+  assert.equal(readConfig(domain).origin, 'https://anvil.example');
+  assert.equal(readConfig({ ...domain, ...tls }).tlsKey, 'fixture-key');
+  // 중계 서버가 없으면 접속하는 쪽이 앱에 바로 붙으므로 인증서가 있어야 한다.
+  assert.throws(() => readConfig({ ...db, ANVIL_ORIGIN: 'https://anvil.example' }), /CONFIG_INVALID/);
+  // 하나만 적거나 비워 둔 것은 실수다. 조용히 http로 바꾸지 않는다.
+  for (const half of [{ ANVIL_TLS_KEY: 'fixture-key' }, { ANVIL_TLS_CERT: 'fixture-cert' }, { ANVIL_TLS_KEY: '', ANVIL_TLS_CERT: '' }]) assert.throws(() => readConfig({ ...domain, ...half }), /CONFIG_INVALID/);
+});
+
+test('https로 들어왔는지는 앱에 직접 온 TLS나 중계 서버가 알린 값만 믿는다', async () => {
+  const { proxy } = readConfig({ ANVIL_TLS_KEY: 'fixture-key', ANVIL_TLS_CERT: 'fixture-cert', ANVIL_DB_CONFIG: 'db.json', ANVIL_ORIGIN: 'https://anvil.example', ANVIL_HOST: '172.18.0.4', ANVIL_PROXY: '172.18.0.0/16' });
+  const ask = async (trustProxy: typeof proxy | true, remoteAddress: string, forwarded?: string, terminates = true) => {
+    const app = Fastify(trustProxy ? { trustProxy } : {}); if (terminates) proxyTerminatesHttps(app);
+    app.register(async scope => { scope.get('/', async request => ({ https: arrivedOverHttps(request) })); });
+    try { return (await app.inject({ url: '/', remoteAddress, headers: forwarded === undefined ? {} : { 'x-forwarded-proto': forwarded } })).json().https; } finally { await app.close(); }
+  };
+  assert.equal(await ask(proxy, '172.18.0.2', 'https'), true);
+  assert.equal(await ask(proxy, '172.18.0.2', 'http'), false);
+  assert.equal(await ask(proxy, '172.18.0.2'), false);
+  // 앞쪽 값은 접속자가 지어낼 수 있다. 중계 서버가 붙인 마지막 값만 본다.
+  assert.equal(await ask(proxy, '172.18.0.2', 'https, http'), false);
+  // 중계 서버가 아닌 곳, 앱 자신의 주소, 중계 서버를 정하지 않은 개발 앱은 이 표시를 믿지 않는다.
+  assert.equal(await ask(proxy, '203.0.113.9', 'https'), false);
+  assert.equal(await ask(proxy, '172.18.0.4', 'https'), false);
+  assert.equal(await ask(null, '172.18.0.2', 'https'), false);
+  // 중계 서버를 믿는 것만으로는 부족하다. https를 맡겼다고 정한 앱이어야 한다.
+  assert.equal(await ask(proxy, '172.18.0.2', 'https', false), false);
+  assert.equal(await ask(true, '172.18.0.2', 'https', false), false);
 });
