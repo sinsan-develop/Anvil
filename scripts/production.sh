@@ -7,7 +7,7 @@
 #  install          : anvil database와 스키마를 빈 상태로 만든다. 이미 있으면 아무것도 바꾸지 않고 멈춘다
 #  first-login      : 첫 사용자 등록 자료를 만든다. 30분 안에 쓴다. 등록 전이면 다시 만들 수 있다
 #  service          : 앱 컨테이너를 만들고 켠다. 서버가 다시 켜지면 함께 켜진다
-#  backup <폴더>    : 전체 백업 파일 하나를 만들고 14일 지난 것을 지운다. 파일은 잠기지 않는다
+#  backup <폴더>    : 전체 백업 파일 하나를 만들고 첨부 기록을 모두 확인한다. 정상이면 14일 지난 것을 지운다. 파일은 잠기지 않는다
 #  restore <파일>   : 설치되지 않은 서버에 백업을 되살린다. 덮어쓰지 않는다
 #  update           : 백업한 뒤 새 이관을 적용하고 다시 켠다. 코드는 먼저 새 tag로 바꾸고 빌드해 둔다
 #  status           : 상태를 본다
@@ -114,6 +114,16 @@ first_login(){
  docker run --rm --network "$DBNET" --user "$(id -u):$(id -g)" --cap-drop ALL -v "$R:$R" -e ANVIL_DATABASE_TARGET -e ANVIL_DEV_ROOT -e ANVIL_ORIGIN "$IMG" node scripts/setup-wsl-development.ts --init-auth
  keep_site; ! running || start
 }
+# 끝난 첨부 기록을 모두 자세히 확인한다. 저장할 때는 바뀐 기록만 보므로 DB를 직접 고쳐 생긴 손상은 여기서 찾는다. 읽기만 한다.
+# 다른 종류의 기록은 로그인한 사용자의 정보가 있어야 확인되므로 넣지 않는다. 그 기록은 저장할 때마다 모두 확인한다.
+storage_check(){
+ local bad
+ bad=$(echo "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL statement_timeout='5min';
+  SELECT project_id,count(*) FROM anvil.project_storage_reservations z
+   WHERE phase='SETTLED' AND part_kind='ARTIFACT' AND anvil.quota_settled_complete(z) IS NOT TRUE GROUP BY 1; COMMIT;" | sql) || { echo 'STORAGE_CHECK UNKNOWN'; return 1; }
+ [ -n "$bad" ] || { echo 'STORAGE_CHECK OK'; return 0; }
+ echo "STORAGE_CHECK FAILED "$bad; return 1
+}
 backup(){
  local to=${1:-} name w need keep; installed && [ -f "$R/auth.json" ] && [ -f "$R/commit" ] || fail NOT_INSTALLED; [ -d "$to" ] || fail BACKUP_FOLDER_REQUIRED; to=$(readlink -f "$to")
  # 전원이 꺼지는 등으로 남은 하루 지난 미완성 폴더를 먼저 치운다.
@@ -133,10 +143,15 @@ backup(){
  [ "$(grep -c '^CREATE ROLE' "$w/data/roles.sql")" = "$(wc -w <<<"$ROLES")" ] || fail BACKUP_ROLES_INCOMPLETE
  (cd "$w/data"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
  tar -C "$w/data" -czf "$w/$name" .; tar -tzf "$w/$name" >/dev/null; mv "$w/$name" "$to/$name"
+ rm -rf "$w"; echo "$to/$name" >"$R/last-backup"; echo "BACKUP_READY $to/$name $(stat -c %s "$to/$name")"
+ # 업데이트는 앱을 꺼 둔 채 부른다. 오래 걸리지 않게 확인과 정리는 매일 백업에 맡긴다.
+ [ "${2:-}" != update ] || return 0
+ # 기록에 이상이 있으면 멀쩡한 지난 백업이 필요할 수 있다. 새 백업은 그대로 두고 지난 것을 지우지 않는다.
+ storage_check || { echo '첨부 기록을 확인할 때까지 지난 백업을 지우지 않는다' >&2; return 0; }
  # 새 백업이 끝난 뒤에만 이 이름의 14일 지난 파일을 지운다. 업데이트 때 만든 것도 함께 본다.
  # 끝나지 않은 업데이트를 되돌릴 파일은 기간이 지나도 남긴다.
  keep=$(cat "$R/rollback" 2>/dev/null) || keep=
- mkdir -p "$HOME/backups"; find "$to" "$HOME/backups" -maxdepth 1 -type f -name "$N-backup-*.tar.gz" -mtime +13 ! -name "$name" ! -name "${keep##*/}" -delete; echo "$to/$name" >"$R/last-backup"; echo "BACKUP_READY $to/$name $(stat -c %s "$to/$name")"
+ mkdir -p "$HOME/backups"; find "$to" "$HOME/backups" -maxdepth 1 -type f -name "$N-backup-*.tar.gz" -mtime +13 ! -name "$name" ! -name "${keep##*/}" -delete
 }
 restore(){
  local file=${1:-} size; [ -f "$file" ] || fail BACKUP_FILE_REQUIRED; file=$(readlink -f "$file"); source_ready; nothing_there
@@ -152,7 +167,9 @@ restore(){
  # 주소는 첫 등록 때 정한 것을 그대로 쓴다. 서버가 바뀌어 망 이름이 다르면 ANVIL_PRODUCTION_NETWORK로 새로 준다.
  ORIGIN=$(registered_origin); [ -n "$NET" ] || [ ! -f "$R/restore/site" ] || NET=$(sed -n 2p "$R/restore/site")
  keep_site; echo "ORIGIN $ORIGIN"; rm -rf "$R/restore"
- "$NODE" scripts/setup-wsl-development.ts --issue-credentials; schema; echo RESTORED
+ "$NODE" scripts/setup-wsl-development.ts --issue-credentials; schema
+ # 복원은 여기서 끝났다. 뒤의 확인에 이상이 있거나 끊겨도 되살린 자료를 지우지 않는다.
+ trap - EXIT; echo RESTORED; storage_check || echo '되살린 자료는 그대로 두었다. 첨부 기록을 확인한다' >&2
 }
 update_failed(){
  [ $? -ne 0 ] || return 0
@@ -167,7 +184,7 @@ update(){
  installed || fail NOT_INSTALLED; source_ready; origin_same; listen; image; mkdir -p "$HOME/backups"
  # 실패하면 꺼 둔다. 중간까지 바뀐 DB 위에서 서버가 다시 켜질 때 앱이 저절로 켜지지 않게 한다.
  trap update_failed EXIT
- ! running || docker stop "$APP" >/dev/null; (backup "$HOME/backups")
+ ! running || docker stop "$APP" >/dev/null; (backup "$HOME/backups" update)
  # 여러 번 실패해도 처음 바꾸기 전의 백업을 가리킨다. 그 뒤의 백업은 이미 새 코드에 맞춰져 이전 tag로 되살릴 수 없다.
  [ -f "$R/rollback" ] || cp "$R/last-backup" "$R/rollback"
  schema; start
