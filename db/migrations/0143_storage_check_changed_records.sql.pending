@@ -1,0 +1,49 @@
+-- 저장이 끝날 때마다 프로젝트의 과거 첨부 기록 전부를 하나씩 자세히 확인해서, 기록이 쌓일수록 저장이 느려진다.
+-- 이 저장이 시작된 뒤 연결된 행이 하나도 바뀌지 않은 일반 첨부 기록만 자세한 확인을 건너뛴다. 그 기록은 저장될 때 이미 같은 확인을 통과했다.
+-- 건너뛰려면 기록·명령·영수증·파일·감사(문서 변경은 제안까지)가 모두 있고 모두 그대로여야 한다. 하나라도 없거나 새로 쓰였으면 예전처럼 자세히 확인한다.
+-- 바뀌었는지는 DB가 행마다 남기는 거래 번호(xmin)로 본다. 앱 역할이 지어낼 수 없고, 저장점 안의 변경과 동시에 진행 중인 다른 저장도 '바뀐 것'으로 본다.
+-- 같은 DB 서버의 다른 database에 쓰기 거래가 오래 열려 있으면 그 뒤에 저장된 기록은 계속 자세히 확인한다. 느려질 뿐 판정은 같고, 그 거래가 끝나면 풀린다.
+-- 파일마다 기록이 있는지, 끝난 명령마다 기록이 있는지 보는 두 확인은 뜻은 그대로 두고, 기록 수의 제곱으로 느려지지 않게 차집합으로 적는다.
+-- 용량 합계와 다른 종류의 기록(체크포인트, 원본 연결, 실행 준비 등)의 확인은 그대로 전부 한다.
+-- 달라지는 점: 관리자가 DB를 직접 고쳐 이미 저장된 과거 첨부 기록의 값을 바꾸면, 다음 저장이 그 일을 알아채지 못한다. 행을 지운 경우는 계속 알아챈다.
+-- 함수 하나의 본문만 바꾼다. 표·열·행·권한은 바꾸지 않는다. 원문 해시가 다르면 멈춘다.
+DO $fix$
+DECLARE body text;definition text;changed text;i integer;
+ old_text text[]:=ARRAY[
+  'x anvil.project_storage_reservations%ROWTYPE;',
+  ' FOR x IN SELECT * FROM anvil.project_storage_reservations WHERE project_id=p LOOP',
+  $o$EXISTS(SELECT 1 FROM anvil.artifacts b WHERE b.project_id=p AND NOT EXISTS(SELECT 1 FROM anvil.project_storage_reservations z WHERE z.project_id=p AND z.phase='SETTLED' AND z.plan_json->'parts'->0->>'id'=b.id::text))$o$,
+  $o$EXISTS(SELECT 1 FROM anvil.commands cmd WHERE cmd.project_id=p AND cmd.operation IN('uploadArtifact','proposeDocumentChange','saveCheckpoint') AND cmd.state='APPLIED' AND NOT EXISTS(SELECT 1 FROM anvil.project_storage_reservations z WHERE z.project_id=p AND z.phase='SETTLED' AND z.server_command_id=cmd.id))$o$];
+ new_text text[]:=ARRAY[
+  'x anvil.project_storage_reservations%ROWTYPE;base integer;',
+  $n$ base=pg_catalog.age(pg_catalog.pg_snapshot_xmin(pg_catalog.pg_current_snapshot())::pg_catalog.xid);
+ -- 나이 조건은 연결을 끝낸 뒤에 본다. 연결 조건에 섞으면 DB가 행 수를 1로 잘못 어림해 기록 수의 제곱으로 느려진다.
+ FOR x IN WITH audit AS MATERIALIZED (
+   SELECT e.command_id,count(*) AS n,min(pg_catalog.age(e.xmin)) AS newest FROM anvil.audit_events e
+   WHERE e.project_id=p AND e.outcome='APPLIED' AND e.source_kind='HUMAN_COMMAND' GROUP BY e.command_id
+  ),linked AS MATERIALIZED (
+   SELECT z.id,audit.n,LEAST(pg_catalog.age(z.xmin),pg_catalog.age(c.xmin),pg_catalog.age(ar.xmin),pg_catalog.age(b.xmin),pg_catalog.age(dp.xmin),audit.newest) AS newest,
+     NOT z.plan_json?'purpose' AND pg_catalog.jsonb_array_length(z.plan_json->'parts')=1 AND b.id::text=z.plan_json->'parts'->0->>'id'
+     AND ((z.operation='uploadArtifact' AND z.part_key='body') OR (z.operation='proposeDocumentChange' AND z.part_key='diff' AND dp.id IS NOT NULL)) AS ordinary
+    FROM anvil.project_storage_reservations z
+    JOIN anvil.commands c ON c.project_id=p AND c.id=z.server_command_id
+    JOIN anvil.authorization_receipts ar ON ar.id=z.authorization_receipt_id AND ar.command_id=c.id
+    JOIN anvil.artifacts b ON b.project_id=p AND b.command_id=c.id
+    JOIN audit ON audit.command_id=c.id
+    LEFT JOIN anvil.document_proposals dp ON dp.project_id=p AND dp.command_id=c.id
+   WHERE z.project_id=p AND z.phase='SETTLED' AND z.part_kind='ARTIFACT'
+  )
+  SELECT z.* FROM anvil.project_storage_reservations z WHERE z.project_id=p AND z.id NOT IN(SELECT l.id FROM linked l WHERE l.ordinary AND l.n=1 AND l.newest>base) LOOP$n$,
+  $n$EXISTS(SELECT b.id::text FROM anvil.artifacts b WHERE b.project_id=p EXCEPT SELECT z.plan_json->'parts'->0->>'id' FROM anvil.project_storage_reservations z WHERE z.project_id=p AND z.phase='SETTLED')$n$,
+  $n$EXISTS(SELECT cmd.id FROM anvil.commands cmd WHERE cmd.project_id=p AND cmd.operation IN('uploadArtifact','proposeDocumentChange','saveCheckpoint') AND cmd.state='APPLIED' EXCEPT SELECT z.server_command_id FROM anvil.project_storage_reservations z WHERE z.project_id=p AND z.phase='SETTLED')$n$];
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'STORAGE_CHECK_MIGRATOR_REQUIRED';END IF;
+ SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid='anvil.quota_complete_before_source(uuid)'::pg_catalog.regprocedure;
+ IF pg_catalog.md5(body)<>'4d2b420251475742dceed73007e1faee' OR pg_catalog.strpos(definition,'AS $function$'||body)=0 THEN RAISE EXCEPTION 'STORAGE_CHECK_SOURCE_CHANGED';END IF;
+ changed=body;
+ FOR i IN 1..4 LOOP
+  IF pg_catalog.length(changed)-pg_catalog.length(pg_catalog.replace(changed,old_text[i],''))<>pg_catalog.length(old_text[i]) THEN RAISE EXCEPTION 'STORAGE_CHECK_SOURCE_CHANGED';END IF;
+  changed=pg_catalog.replace(changed,old_text[i],new_text[i]);
+ END LOOP;
+ EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);
+END;$fix$;
