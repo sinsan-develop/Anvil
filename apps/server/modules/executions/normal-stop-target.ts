@@ -5,7 +5,7 @@ import {readDispatchEnvelopeV1,type DispatchEnvelopeV1} from '../../../../contra
 import {cloneV1,hashV1,isoV1,recordV1,uuidV1,type RuntimeRefV1 as Ref} from '../../../../contracts/runtime/validation-v1.ts';
 import type {NormalStopProjectionV1} from '../../../../contracts/runtime/normal-stop-target-v1.ts';
 import {AccessRepository,AuthFailure,type AuthenticatedIdentity} from '../access/repository.ts';
-import {currentProjectController,type ProjectCommand} from '../access/project-command.ts';
+import {currentProjectController,projectMember,type ProjectCommand} from '../access/project-command.ts';
 import {authorizeRuntimePolicy,ProjectLimitPolicies} from './runtime-policy.ts';
 import {readNormalInstructionFact} from './normal-instruction-command.ts';
 import {readCurrent as readGrantCurrent} from './normal-exchange-challenge.ts';
@@ -41,7 +41,7 @@ export class NormalStopTargets {
   };
   check();
   const result=await this.#access.authenticated(token,null,async(db,actor)=>{
-   check();const value=await originalCurrent.call(this,db,actor,project,execution,selection);check();return value;
+   check();await projectMember(db,actor,project);const value=await originalCurrent.call(this,db,actor,project,execution,selection);check();return value;
   });
   check();return result;
  }

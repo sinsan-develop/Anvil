@@ -25,3 +25,15 @@ test('STOP projection은 같은 target/hash/원 namespace와 최단 조회기한
  assert.throws(()=>readNormalStopProjectionV1(p,id,now+30000));assert.throws(()=>readNormalStopProjectionV1(p,id,now-1));
  assert.equal(contentHash(canonicalJson(t)),p.stopScopeRef.contentHash);
 });
+test('프로젝트에 참여하지 않은 사람은 grant가 있든 없든 같은 404를 받고 grant를 찾지 않는다',async()=>{
+ const {NormalStopTargets}=await import('../../../apps/server/modules/executions/normal-stop-target.ts');
+ const {AuthFailure}=await import('../../../apps/server/modules/access/repository.ts');
+ const actor={actorId:ref(1).id,clientId:ref(2).id,credentialGeneration:1,authSession:{id:ref(3).id}} as any,answers:unknown[]=[];
+ for(const grants of [[],[{project_id:ref(1).id,snapshot_json:{}}]]){
+  const asked:string[]=[],db={async query(sql:string){asked.push(sql);return {rows:/execution_grants/.test(sql)?grants:[]};}} as any;
+  const access={authenticated:async(_t:string,_c:unknown,body:any)=>body(db,actor)} as any;
+  await assert.rejects(new NormalStopTargets(access).read('t',ref(4).id,ref(5).id,{generation:'1',grantId:ref(6).id,grantVersion:'1',grantHash:ref(6).contentHash}),(e:any)=>{assert.ok(e instanceof AuthFailure,String(e));answers.push([e.message,e.statusCode]);return true;});
+  assert.equal(asked.some(q=>/execution_grants/.test(q)),false);
+ }
+ assert.deepEqual(answers,[['NOT_FOUND',404],['NOT_FOUND',404]]);
+});
