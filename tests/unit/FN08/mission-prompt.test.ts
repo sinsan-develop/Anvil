@@ -26,5 +26,8 @@ test('검수 글은 임무, 바뀐 내용, PC의 확인 결과, 작업한 Agent�
 });
 test('이전 작업의 바뀐 내용은 오래된 것부터 나누어 담고, 넣지 못한 수를 적는다',()=>{
  const one=(t:string)=>[{path:'src/a.ts',change:'MODIFIED' as const,diff:t,omitted:null}],text=checkPrompt({definition,changes:one('+마지막'),earlier:[one('+첫째'),one('+둘째')],left:2,evidence,answer:'답'});
- assert(text.indexOf('+첫째')<text.indexOf('+둘째')&&text.indexOf('+둘째')<text.indexOf('+마지막'));assert.match(text,/더 이전 작업 2번/);
+ assert(text.indexOf('+첫째')<text.indexOf('+둘째')&&text.indexOf('+둘째')<text.indexOf('+마지막'));assert.match(text,/이전 작업 중 2번/);
+});
+test('최근 작업 10번까지만 읽으므로 그보다 오래된 작업이 있을 수 있으면 그렇게 적는다',()=>{
+ const o={definition,changes:[],earlier:[],left:0,evidence,answer:'답'};assert.match(checkPrompt({...o,more:true}),/10번보다 오래된 작업/);assert.doesNotMatch(checkPrompt(o),/오래된 작업/);
 });
