@@ -87,12 +87,12 @@ export class AgentMissions{
   const read=async(m:typeof subject)=>m.events.some(e=>e.kind==='CHANGES')?(await this.#changes(db,actor,pid,m.ref.id))?.files??null:null,changes=await read(subject);if(!changes)throw new AuthFailure('MISSION_DRAFT_PC_OLD',409);
   const before=works.slice(1).filter(m=>same((m.snapshot as {understandingRef?:unknown}).understandingRef,(subject.snapshot as {understandingRef?:unknown}).understandingRef));
   // 고쳐 달라고 한 것은 이해 확인을 새로 했어도 마지막 합격 뒤의 것을 모두 넣는다. 작업 지시도 그렇게 받았다.
-  const done=works.findIndex(m=>m.review?.decision==='ACCEPTED'),asked=works.slice(1,done<0?undefined:done).filter(m=>m.review?.decision==='REVISE').map(m=>reasonOf(m.review!)).reverse();
+  const done=works.findIndex(m=>m.review?.decision==='ACCEPTED'),since=works.slice(1,done<0?undefined:done),/* 이해 확인이 다른 작업은 바뀐 내용 없이 수만 알린다. */other=since.filter(m=>!before.includes(m)).length,asked=since.filter(m=>m.review?.decision==='REVISE').map(m=>reasonOf(m.review!)).reverse();
   const {definition}=assignment.snapshot,make=(earlier:WorkChanges['files'][],left:number)=>checkPrompt({definition,changes,earlier,left,/* 목록은 종류마다 최근 10개까지 온다. */more:works.length>=10,asked,evidence,answer});
   // 같은 이해 확인으로 한 이전 작업은 자리가 남는 만큼 최근 것부터 넣는다.
-  const earlier:WorkChanges['files'][]=[];let size=Buffer.byteLength(make([],before.length))+1000;if(size-1000>missionLimits.promptBytes)throw new AuthFailure('MISSION_DRAFT_TOO_LARGE',422);
+  const earlier:WorkChanges['files'][]=[];let size=Buffer.byteLength(make([],before.length+other))+1000;if(size-1000>missionLimits.promptBytes)throw new AuthFailure('MISSION_DRAFT_TOO_LARGE',422);
   for(const m of before){const files=await read(m);if(!files)continue;size+=Buffer.byteLength(changesText(files))+100;if(size>missionLimits.promptBytes)break;earlier.unshift(files);}
-  return this.#save(db,actor,request,policyRef,{mode:'CHECK',assignmentRef:assignment.ref,contextBundleRef:null,previousRef:null,registrationRef:registration.ref,subjectRef:subject.ref,files:evidence.files.map(f=>({path:f.path,hash:f.after})),limits:{calls:missionLimits.draftCalls},prompt:make(earlier,before.length-earlier.length)},'AGENT_REVIEW_DRAFT_REQUESTED','READ_ONLY_REVIEW_DRAFT',missionLimits.draftMinutes);
+  return this.#save(db,actor,request,policyRef,{mode:'CHECK',assignmentRef:assignment.ref,contextBundleRef:null,previousRef:null,registrationRef:registration.ref,subjectRef:subject.ref,files:evidence.files.map(f=>({path:f.path,hash:f.after})),limits:{calls:missionLimits.draftCalls},prompt:make(earlier,before.length-earlier.length+other)},'AGENT_REVIEW_DRAFT_REQUESTED','READ_ONLY_REVIEW_DRAFT',missionLimits.draftMinutes);
  }
  async #changes(db:PoolClient,actor:AuthenticatedIdentity,pid:string,missionId:string):Promise<WorkChanges|null>{
   const v=(await db.query('SELECT anvil.agent_mission_changes($1,$2,$3,$4,$5) AS v',[actor.authSession!.id,actor.actorId,actor.clientId,pid,missionId])).rows[0].v;if(v!==null&&!workChanges(v))throw Error('MISSION_EVENT_INVALID');return v;

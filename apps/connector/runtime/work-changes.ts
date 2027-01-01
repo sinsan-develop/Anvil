@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {readFileSync,statSync} from 'node:fs';
-import {missionLimits,workChanges,type WorkChanges} from '../../../contracts/runtime/agent-mission-v1.ts';
+import {draftResults,missionLimits,workChanges,type WorkChanges} from '../../../contracts/runtime/agent-mission-v1.ts';
 import {fileSha256} from './connector-helpers.ts';
 import {insideFile} from './work-evidence.ts';
 
@@ -67,17 +67,16 @@ function secretName(name:string):boolean{
 }
 const word=/password|passwd|secret|token|credential|비밀번호|암호/i;
 /** 안내 글, 종류 이름, 버전, 다른 값을 가리키는 글은 비밀이 아니다. */
-const plain=(v:string)=>/\$\{|^[$%<*]|^[\^~]?\d+\.\d+\.\d+/.test(v)||!/\d/.test(v)&&(/[\s가-힣]/.test(v)||word.test(v)&&/^[\w-]+$/.test(v));
+const plain=(v:string)=>/^(?:string|number|boolean|integer|required|optional|unknown|undefined|invalid|missing|expired)$/i.test(v)||/\$\{|^[$%<*]|^[\^~]?\d+\.\d+\.\d+/.test(v)||!/\d/.test(v)&&(/[\s가-힣]/.test(v)||word.test(v)&&/^[\w-]+$/.test(v));
 /** 비밀을 뜻하는 낱말이 든 이름만 찾는다. 다른 이름까지 찾으면 그 값으로 읽은 글 속의 이름을 놓친다. */
 const assignment=/(?<![\w가-힣.-])(?=[\w가-힣.-]{0,100}(?:pass|pwd|secret|token|key|credential|비밀번호|암호))([\w가-힣][\w가-힣.-]{0,100})["'\]]{0,3}[ \t]{0,5}(:[ \t]{0,5}[\w.<>[\]|]{1,40}[ \t]{0,5}=|:=|=>|[:=])[ \t]{0,5}(?:(["'`])((?:(?!\3)[^\r\n]){6,4000})\3|([^\s"'`,;{}()<>[\]]{6,4000})(?=([^\r\n]?)))/gi;
 /** 설정 파일의 한 줄. 값에 괄호가 있어도 본다. 함수를 부르는 모양은 아니다. */
 const setting=/^[ \t]*(?:-[ \t]+)?(?:(?:export|set|ENV|ARG)[ \t]+)?([A-Z][A-Z0-9_]{1,100})=([^\s"'`]{6,4000})[ \t]*\r?$/gm;
-/** 비밀번호나 키로 보이는 글을 하나씩 준다. 모든 비밀을 찾지는 못한다. */
-function* secrets(text:string):Generator<string>{
- for(const r of known){const m=r.exec(text);if(m)yield m[0];}
- for(const [,name,value] of text.matchAll(setting))if(secretName(name!)&&/[\d!@#%^&*]/.test(value!)&&!plain(value!)&&!/^[\w.]+\(.*\);?$/.test(value!))yield value!;
+/** 비밀을 뜻하는 이름에 넣은 값을 하나씩 준다. 모든 비밀을 찾지는 못한다. */
+function* assigned(text:string):Generator<string>{
+ for(const [,name,value] of text.matchAll(setting))if(secretName(name!)&&/[\d!@#%^&*]/.test(value!)&&!plain(value!)&&!/^(?:[\w.]+\(.*\);?|\d+<<\d+[,;]?|[\w.]+\[\w+\][\w.]*[,;]?)$/.test(value!))yield value!;
  for(const m of text.matchAll(assignment)){
-  const all=m[0],name=m[1]!,sign=m[2]!,quoted=m[4],bare=m[5]??'',next=m[6]??'';if(!secretName(name))continue;
+  const all=m[0],name=m[1]!,sign=m[2]!,quoted=m[4],bare=m[5]??'',next=m[6]??'';if(!secretName(name)||/account_?key$/i.test(name)&&!/\d/.test(quoted??bare))continue;
   if(quoted!==undefined){if(!plain(quoted))yield quoted;continue;}
   // 따옴표가 없으면 코드의 변수와 가르기 위해, 숫자나 기호가 있고 설정 파일이나 접속 글의 모양일 때만 본다.
   if(!/[\d!@#%^&*]/.test(bare)||plain(bare)||name.startsWith('this.'))continue;
@@ -85,12 +84,44 @@ function* secrets(text:string):Generator<string>{
   if(ended&&(/^[ \t]*(?:-[ \t]+)?(?:(?:export|set|ENV|ARG)[ \t]+)?["']?$/i.test(before)||/^[A-Z0-9_]+$/.test(name)&&sign==='='&&!all.includes(' ')&&/[\s"']$/.test(before)||/:$/.test(before)&&sign==='=')||sign==='='&&/^[;&"']?$/.test(next)&&/\w=[^;]*;[ \t]*$/.test(before))yield bare;
  }
 }
-const secret=(text:string|null)=>text!==null&&!secrets(text).next().done;
+const secret=(text:string|null)=>text!==null&&(known.some(r=>r.test(text))||!assigned(text).next().done);
+/** 너무 흔해서 값만으로는 비밀이라고 할 수 없는 낱말. 이름과 함께 적었을 때만 가린다. */
+const common=/^(?:password|passwd|pass|secret|token|postgres|mysql|redis|root|admin|user|test|guest|example|changeme|default|true|false|null|none)$/i;
+/** 파일에 든 비밀값. 초안이 값만 옮겨 적어도 찾으려고 이름이나 주소를 떼고 모은다. */
+function secretValues(path:string,text:string):Set<string>{
+ const all=new Set<string>(),add=(v:string|undefined,line?:string)=>{if(!v)return;if(v.length>=4&&!common.test(v))all.add(v);else if(line)all.add(line);};
+ for(const m of text.matchAll(/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----([^-]{0,20000})/g))for(const l of m[1]!.split(/\s+/))if(l.length>=16)add(l);
+ for(const m of text.matchAll(/\bBearer\s{1,5}([A-Za-z0-9_.~+\/-]{16,})/gi))add(m[1]);
+ for(const m of text.matchAll(/\bauthorization["']?\s{0,5}[:=]\s{0,5}["'`]?Basic\s{1,5}([A-Za-z0-9+\/=]{8,})/gi))add(m[1]);
+ for(const m of text.matchAll(new RegExp(known[3]!.source,'g')))add(m[0]);
+ for(const m of text.matchAll(/:\/\/[^\s\/:@"'`${}]{0,200}:([^\s\/@"'`${}]{1,200})@/g))add(m[1],m[0]);
+ for(const v of assigned(text))add(v);
+ if(secretFile.test(path))for(const line of text.split(/\r?\n/)){
+  const [,name,raw]=/^\s*(?:export\s+|set\s+)?([^\s=#]+)\s*=\s*(.*?)\s*$/.exec(line)??[];
+  if(name&&raw){
+   const value=/^(["'`])(.*?)\1/.exec(raw)?.[2]??raw.replace(/\s+#.*$/,'');
+   if(secretName(name))add(value,line.trim());
+   // 이름으로 알 수 없으면 글자와 숫자가 섞인 값만 본다. 주소, 날짜, 지역 이름은 아니다.
+   else if(/^[A-Za-z0-9+\/=_~!@#$%^&*-]{8,}$/.test(value)&&/\d/.test(value)&&/[A-Za-z]/.test(value)&&!/^[a-z]+(?:-[a-z0-9]+)+$/.test(value))add(value);
+  }
+  for(const m of line.matchAll(/\bpassword\s+(\S+)/g))add(m[1]);
+  if(/(?:^|\/)\.pgpass$/.test(path))add(/^(?:[^:]*:){4}(.+)$/.exec(line)?.[1],line.trim());
+ }
+ return all;
+}
+/** 글에 그 값이 따로 있는지. 더 긴 영문 낱말의 일부면 아니다. */
+function includesValue(text:string,value:string):boolean{
+ const part=/[A-Za-z0-9_]/;
+ for(let at=text.indexOf(value);at>=0;at=text.indexOf(value,at+1))if(!(part.test(value[0]!)&&part.test(text[at-1]??''))&&!(part.test(value.at(-1)!)&&part.test(text[at+value.length]??'')))return true;
+ return false;
+}
 /** 검수 초안은 근거로 줄의 내용을 적는다. 비밀값이 든 칸은 안내로 바꾼다. files는 검수한 파일의 지금 글이다. */
 export function withoutSecrets(answer:string,files:readonly {path:string;text:string|null}[]):string{
- const note='비밀번호나 키로 보이는 글이 있어 내용을 남기지 않았습니다.',values=new Set<string>();
- for(const {path,text} of files)if(text!==null){for(const v of secrets(text))values.add(v);if(secretFile.test(path))for(const v of text.split(/[\s=:"'`,;]+/))if(v.length>=8&&/\d/.test(v))values.add(v);}
- let hidden=false;const clean=(v:unknown):unknown=>{if(typeof v==='string'){if(!secret(v)&&![...values].some(x=>v.includes(x)))return v;hidden=true;return note;}return v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,clean(x)])):v;};
+ const note='비밀번호나 키로 보이는 글이 있어 내용을 남기지 않았습니다.',values=new Set(files.flatMap(f=>f.text===null?[]:[...secretValues(f.path,f.text)]));
+ let hidden=false;const clean=(v:unknown,key=''):unknown=>{
+  if(typeof v==='string'){if(key==='result'&&Object.hasOwn(draftResults,v)||!secret(v)&&![...values].some(x=>includesValue(v,x)))return v;hidden=true;return note;}
+  return v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,clean(x,k)])):v;
+ };
  let parsed:unknown;try{parsed=JSON.parse(answer);}catch{parsed=answer;}const safe=clean(parsed);return !hidden?answer:typeof safe==='string'?safe:JSON.stringify(safe);
 }
 /** 줄 끝 문자의 종류. */

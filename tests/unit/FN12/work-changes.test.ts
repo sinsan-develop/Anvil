@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,generateKeyPairSync} from 'node:crypto';
 import {mkdirSync,mkdtempSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -92,4 +92,18 @@ test('검수 초안의 글에서 비밀값이 든 칸만 안내로 바꾸고, �
  const file=[{path:'src/c.ts',text:`const config={password:"${p}"};\n`},{path:'.env',text:'ANY=zz'+'99plain\n'}];
  assert.deepEqual(JSON.parse(withoutSecrets(of('값 `'+p+'`가 코드에 있음','비밀번호 '+p),file)),JSON.parse(of(note,note)));assert.deepEqual(JSON.parse(withoutSecrets(of('zz'+'99plain'),file)),JSON.parse(of(note)));
  const clean=of('src/c.ts 3행에 비밀번호가 그대로 있음');assert.equal(withoutSecrets(clean,file),clean);assert.equal(withoutSecrets('형식이 다른 답 '+p,file),note);assert.equal(withoutSecrets('형식이 다른 답',file),'형식이 다른 답');
+});
+/** 그 파일을 검수한 초안의 근거 글이 가려지는지. */
+const masked=(evidence:string,files:{path:string;text:string}[])=>(JSON.parse(withoutSecrets(JSON.stringify({task:{result:'FIX',reason:'이유',evidence}}),files)) as {task:{evidence:string}}).task.evidence!==evidence;
+test('비밀 파일의 숫자 없는 비밀번호, 접속 주소의 비밀번호, 둘째 값, 개인키 본문은 값만 적어도 가린다',()=>{
+ const url='postgres://app:samplepw22@db/x\nredis://:secondpw@h\n',key=generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'}).toString(),body=key.split('\n')[1]!;
+ for(const [path,text,said] of [['.env','DB_PASSWORD=samplewordsonly\n','값은 samplewordsonly임'],['.env','DB_PASSWORD="samplewordsonly" # 설명\n','samplewordsonly'],['.env','DB_PASSWORD=postgres\n','1행 DB_PASSWORD=postgres'],['.npmrc','//registry.npmjs.org/:_authToken=samplewordsonly\n','samplewordsonly'],['.netrc','machine h login u password samplewordsonly\n','samplewordsonly'],['.pgpass','db:5432:app:app:samplewordsonly\n','samplewordsonly'],['src/a.ts',url,'samplepw22가 있음'],['src/a.ts',url,'`secondpw`'],['src/a.ts',key,body]] as const)assert.equal(masked(said,[{path,text}]),true,path+' '+said);
+});
+test('자료형 낱말, 주소, 날짜, 설정 이름, 다른 낱말의 일부는 가리지 않고, 판정 칸은 바꾸지 않는다',()=>{
+ const files=[{path:'src/a.ts',text:"z({token:'string',password:'required',apiKey:\"number\",refreshToken:'UNKNOWN'});const password='samplepw22';\n"},{path:'.env.example',text:'HOST=127.0.0.1\nS3_BUCKET=shop\nDAY=2027-01-02\nREGION=ap-northeast-2\nDB_PASSWORD=postgres\n'}];
+ for(const text of ['string을 number로 바꿈','required 검사가 빠짐','127.0.0.1로 연결함','S3_BUCKET 설정을 읽음','2027-01-02에 맞춤','ap-northeast-2','postgres에 연결함','samplepw22x는 다른 이름'])assert.equal(masked(text,files),false,text);
+ const v=JSON.stringify({task:{result:'UNKNOWN',reason:'이유',evidence:'없음'}});assert.equal(withoutSecrets(v,files),v);
+});
+test('계정 종류, 자료형, 대문자 상수 계산은 비밀로 보지 않는다',async()=>{
+ for(const v of ["const a={accountKey:'savings'};","z({token:'string'});",'HAS_KEY=1<<10,','CACHE_KEY=items[0].id'])assert.equal((await compare({'src/a.ts':['x\n','y\n'+v+'\n']})).get('src/a.ts')!.omitted,null,v);
 });

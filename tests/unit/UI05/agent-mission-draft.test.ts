@@ -126,6 +126,10 @@ test('응답을 잃었지만 만들어진 초안이 끝난 뒤 다시 받으면 
  const f=await open([pass()],undefined,files,[]);f.state.drafts=[drafted({progress:'끝내지 못함',failure:'AGENT_TIME_LIMIT',draft:null,answer:null})];await f.click('검수 초안 받기');await settle(()=>!!f.button('검수 초안 다시 받기')&&!disabled(f,'검수 초안 다시 받기'));await f.click('검수 초안 다시 받기');await settle(()=>f.state.sent.length===2);assert.notEqual(f.state.sent[0].commandId,f.state.sent[1].commandId);await f.close();
 });
 test('초안을 요청한 바로 뒤의 읽기가 실패해도 다시 읽어 진행 상황을 보인다',async t=>{
- t.mock.timers.enable({apis:['setTimeout']});const f=await open([pass()],undefined,files,[]);await settle(()=>!!f.button('검수 초안 받기')&&!disabled(f,'검수 초안 받기'));f.state.drafts=[making()];f.state.busy=true;f.state.fail=true;const n=f.state.reads;await f.click('검수 초안 받기');await settle(()=>f.state.reads>n&&f.all().includes('처리하지 못했습니다'));
- f.state.fail=false;await later(t,f,10_000);await settle(()=>f.all().includes('초안을 만드는 중'));await f.close();
+ t.mock.timers.enable({apis:['setTimeout']});const f=await open([pass()],body=>Response.json({commandId:body.commandId,projectId:pid,status:'APPLIED',data:{ref:ref(80)}}),files,[]);await settle(()=>!!f.button('검수 초안 받기')&&!disabled(f,'검수 초안 받기'));f.state.drafts=[making()];f.state.busy=true;f.state.fail=true;const n=f.state.reads;await f.click('검수 초안 받기');await settle(()=>f.state.reads>n&&f.all().includes('처리하지 못했습니다'));
+ f.state.fail=false;await later(t,f,10_000);await settle(()=>f.all().includes('초안을 만드는 중'));assert(!f.all().includes('처리하지 못했습니다'),'다시 읽었으면 실패 안내를 지운다');await f.close();
+});
+test('누른 일이 거절된 이유는 그 뒤의 읽기가 실패하거나 성공해도 남는다',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});const f=await open([pass()],()=>Response.json({code:'SYNTHETIC_REFUSED',message:'거절',requestId:'r'},{status:409}),files,[]);await settle(()=>!!f.button('검수 초안 받기')&&!disabled(f,'검수 초안 받기'));f.state.fail=true;const n=f.state.reads;await f.click('검수 초안 받기');await settle(()=>f.state.reads>n&&f.all().includes('SYNTHETIC_REFUSED'));
+ f.state.fail=false;const m=f.state.reads;await later(t,f,10_000);await settle(()=>f.state.reads>m);assert(f.all().includes('SYNTHETIC_REFUSED'));await f.close();
 });
