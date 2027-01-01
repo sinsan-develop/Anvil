@@ -8,7 +8,7 @@ const pid='11111111-1111-4111-8111-111111111111',uid='22222222-2222-4222-8222-22
 const change=(...args:any[])=>{assert.equal(typeof module.changeCandidateDocumentation,'function');return module.changeCandidateDocumentation(...args);};
 const doc={source:'https://example.test/reference',observedAt:'2026-10-20T11:00:00.000Z',versionCompatibility:'CONFIRMED'};
 function input(candidate:any){return{kind:'CONNECTION_CANDIDATE',candidate,candidateRef:null,policyRef:ref,expiresAt:'2027-01-01T00:00:00.000Z',reason:'문서 근거 보관'};}
-test('능력별 문서 근거를 기존 후보 명령/서버 parser/고정 조회에 전달하되 실측·통제는 미확인이다',async()=>{
+test('능력별 문서 근거를 기존 후보 명령/서버 parser/고정 조회에 전달하되 실측·통제는 미확인이다',async t=>{t.mock.timers.enable({apis:['Date'],now});
  const original={label:'설치된 도구',toolVersion:'1.0'},candidate=change(original,'INSTRUCTION_SESSION',doc);assert.deepEqual(original,{label:'설치된 도구',toolVersion:'1.0'});
  assert.deepEqual(candidate.documentation,[{code:'INSTRUCTION_SESSION',...doc}]);const b=newCandidate(pid,session,1,'CONNECTION_CANDIDATE');b.input=input(candidate) as any;
  const command=await prepareCandidate(b,session);assert.deepEqual(command.payload.candidate,candidate);const parsed=readCandidateInput('registerConnection',command.payload,{now,policyExpiresAt:new Date('2027-01-02T00:00:00.000Z')});

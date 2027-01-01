@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import {waitLimit} from '../../support/wait-limit.ts';
+import {test,after,before} from 'node:test';
+import {build} from 'vite';
+import {fileURLToPath} from 'node:url';
+class MemoryNode{
+ nodeType:number;nodeName:string;tagName:string;localName:string;namespaceURI='http://www.w3.org/1999/xhtml';parentNode:MemoryNode|null=null;childNodes:MemoryNode[]=[];ownerDocument:any;attributes=new Map<string,string>();style:Record<string,unknown>={};listeners=new Map<string,Function[]>();value='';checked=false;disabled=false;data='';
+ constructor(name:string,type=1,owner?:any){this.nodeType=type;this.nodeName=type===1?name.toUpperCase():name;this.tagName=this.nodeName;this.localName=name;this.ownerDocument=owner;}
+ get options():MemoryNode[]{return this.childNodes.flatMap(n=>n.tagName==='OPTION'?[n]:n.options);}
+ get firstChild():MemoryNode|null{return this.childNodes[0]??null;}get lastChild():MemoryNode|null{return this.childNodes.at(-1)??null;}get nextSibling():MemoryNode|null{const a=this.parentNode?.childNodes;return a?.[a.indexOf(this)+1]??null;}
+ get nodeValue():string|null{return this.nodeType===3?this.data:null;}set nodeValue(v:string|null){if(this.nodeType===3)this.data=v??'';}
+ get textContent():string{return this.nodeType===3?this.data:this.childNodes.map(n=>n.textContent).join('');}
+ set textContent(v:string){if(this.nodeType===3){this.data=String(v);return;}for(const n of this.childNodes)n.parentNode=null;this.childNodes=[];if(v)this.appendChild(this.ownerDocument.createTextNode(String(v)));}
+ appendChild(n:MemoryNode){if(n.parentNode)n.parentNode.removeChild(n);n.parentNode=this;this.childNodes.push(n);return n;}
+ insertBefore(n:MemoryNode,b:MemoryNode){if(n.parentNode)n.parentNode.removeChild(n);n.parentNode=this;const i=this.childNodes.indexOf(b);assert(i>=0);this.childNodes.splice(i,0,n);return n;}
+ removeChild(n:MemoryNode){const i=this.childNodes.indexOf(n);assert(i>=0);this.childNodes.splice(i,1);n.parentNode=null;return n;}
+ setAttribute(k:string,v:unknown){this.attributes.set(k,String(v));if(k==='disabled')this.disabled=true;}removeAttribute(k:string){this.attributes.delete(k);if(k==='disabled')this.disabled=false;}getAttribute(k:string){return this.attributes.get(k)??null;}
+ addEventListener(k:string,f:Function){this.listeners.set(k,[...(this.listeners.get(k)??[]),f]);}removeEventListener(k:string,f:Function){this.listeners.set(k,(this.listeners.get(k)??[]).filter(v=>v!==f));}
+ contains(n:MemoryNode|null):boolean{return !!n&&(n===this||this.childNodes.some(c=>c.contains(n)));}focus(){this.ownerDocument.activeElement=this;}
+ dispatchEvent(e:any){e.target=this;e.preventDefault??=()=>{e.defaultPrevented=true;};e.stopPropagation??=()=>{e.cancelBubble=true;};const chain:MemoryNode[]=[];for(let n:MemoryNode|null=this;n;n=n.parentNode)chain.push(n);for(const n of chain)for(const f of n.listeners.get(e.type)??[])f(e);return !e.defaultPrevented;}
+}
+const document:any=new MemoryNode('#document',9);document.ownerDocument=document;document.createElement=(n:string)=>new MemoryNode(n,1,document);document.createElementNS=(_ns:string,n:string)=>document.createElement(n);document.createTextNode=(s:string)=>{const n=new MemoryNode('#text',3,document);n.data=s;return n;};document.documentElement=document.createElement('html');document.body=document.createElement('body');document.documentElement.appendChild(document.body);document.activeElement=document.body;
+const saved=new Map<string,PropertyDescriptor|undefined>();let ui:any;
+const NativeChannel=globalThis.MessageChannel,channels:MessageChannel[]=[];class OwnedChannel extends NativeChannel{constructor(){super();channels.push(this);}}
+
+before(async()=>{
+ const entry=fileURLToPath(new URL('../../../apps/web/src/features/session-detail/AgentMissionPanel.tsx',import.meta.url));
+ const result:any=await build({configFile:false,envDir:false,publicDir:false,logLevel:'silent',define:{'process.env.NODE_ENV':JSON.stringify('development')},build:{write:false,minify:false,lib:{entry:'virtual:mission-draft',name:'MissionDraftMemoryTest',formats:['iife']},rolldownOptions:{output:{codeSplitting:false}}},plugins:[{name:'rework-memory-entry',resolveId(id){if(id.endsWith('virtual:mission-draft'))return '\0mission-draft';},load(id){if(id==='\0mission-draft')return `import * as React from 'react';import{createRoot}from'react-dom/client';import{AgentMissionPanel}from${JSON.stringify(entry)};import{ApiClient}from${JSON.stringify(fileURLToPath(new URL('../../../apps/web/src/api/client.ts',import.meta.url)))};export{React,createRoot,AgentMissionPanel,ApiClient};`;}}]});
+ const window:any={document,HTMLElement:MemoryNode,HTMLIFrameElement:class{},Node:MemoryNode,addEventListener(){},removeEventListener(){},getComputedStyle:()=>({}),location:{protocol:'https:'}};document.defaultView=window;
+ for(const[key,value]of Object.entries({window,document,HTMLElement:MemoryNode,Node:MemoryNode,IS_REACT_ACT_ENVIRONMENT:true,MessageChannel:OwnedChannel})){saved.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{value,writable:true,configurable:true});}
+ ui=new Function((Array.isArray(result)?result[0]:result).output.find((o:any)=>o.type==='chunk').code+';return MissionDraftMemoryTest;')();
+});
+after(()=>{for(const c of channels){c.port1.close();c.port2.close();}for(const[k,v]of saved)if(v)Object.defineProperty(globalThis,k,v);else Reflect.deleteProperty(globalThis,k);});
+
+const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,h='a'.repeat(64),ref=(n:number)=>({id:id(n),version:1,contentHash:h}),pid=id(1),at='2026-12-25T00:00:00.000Z',session={user:{id:id(2)},clientId:id(3),csrfToken:'x'.repeat(43)};
+const base={stopRequested:false,decisions:[],assignmentRef:ref(4),contextBundleRef:null,previousRef:null,prompt:'임무',requestedAt:at,expiresAt:'2026-12-25T00:30:00.000Z',progress:'결과 제출됨',open:false,understanding:null,review:null,calls:null,run:null,changed:null,takeover:null,auto:false};
+const answered=(n:number)=>({sequence:2,eventId:id(n+500),kind:'ANSWERED',at,payload:{text:'답',commands:0,declined:0,fileChanges:0}});
+const work=(n:number,output:string,exitCode:number|null=1,more:object={})=>({...base,mode:'WORK',targets:['a.ts'],checks:['npm test'],ref:ref(n),answer:'답',calls:50,events:[{sequence:1,eventId:id(n+400),kind:'EVIDENCE',at,payload:{files:[{path:'a.ts',before:h,after:h}],checks:[{command:'npm test',exitCode,output,startedAt:at,finishedAt:at,outputHash:h}],commit:null,agent:{version:'0.172.0',model:'m'}}},answered(n)],...more});
+const nodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(nodes)];
+async function settle(check:()=>boolean){for(const within=waitLimit();within();){if(check())return;await ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});}assert.fail('React 유한 정착 실패');}
+async function open(items:any[],post:(body:any)=>Response|Promise<Response>=()=>{throw Error('SYNTHETIC_LOST');}){
+ const state={items,reads:0,sent:[] as any[]},container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);
+ const transport=async(url:string,init?:RequestInit)=>{if(init?.method==='POST'){const body=JSON.parse(String(init.body));state.sent.push(body);return post(body);}if(String(url).includes('/agent-missions')){state.reads++;return Response.json({projectId:pid,assignmentId:id(4),busy:false,items:state.items,observedAt:at});}if(String(url).endsWith('/agent-runs'))return Response.json({projectId:pid,run:null,ready:[],observedAt:at});return Response.json({id:pid,participation:'OWNER',controlState:{actorId:id(2),clientId:id(3),generation:1,status:'HELD'}});};
+ await ui.React.act(async()=>root.render(ui.React.createElement(ui.AgentMissionPanel,{client:new ui.ApiClient(transport),projectId:pid,assignmentRef:ref(4),session,onUnavailable:()=>{}})));
+ const button=(name:string)=>nodes(container).find(n=>n.tagName==='BUTTON'&&n.textContent===name),area=()=>nodes(container).find(n=>n.tagName==='TEXTAREA');await settle(()=>!!button('고쳐 달라고 하기'));
+ const props=(n:any)=>n[Object.keys(n).find(k=>k.startsWith('__reactProps$'))!];
+ return{state,area,button,text:()=>area()?props(area()).value as string:null,click:async(name:string)=>{await ui.React.act(async()=>{props(button(name)).onClick();});},type:async(value:string)=>{const target={value};await ui.React.act(async()=>{props(area()).onChange({target,currentTarget:target});});},
+  send:async()=>{const reads=state.reads;await ui.React.act(async()=>{props(nodes(container).find(n=>n.tagName==='FORM')).onSubmit({preventDefault(){}});});await settle(()=>state.reads>reads&&!nodes(container).some(n=>n.tagName==='TEXTAREA'&&props(n).disabled));},close:()=>ui.React.act(async()=>root.unmount())};
+}
+test('고쳐 달라고 하기를 누르면 실패한 명령과 출력이 채워지고, 누르기 전에는 아무것도 보내지 않는다',async()=>{
+ const f=await open([work(5,'기대 2 실제 3')]);assert.equal(f.text(),null);await f.click('고쳐 달라고 하기');assert.match(f.text()!,/\[명령\] npm test\n\[결과\] 종료 코드 1/);assert.match(f.text()!,/기대 2 실제 3/);assert.equal(f.state.sent.length,0);await f.close();
+});
+test('통과한 결과와 이해 확인은 지금처럼 빈칸으로 연다',async()=>{
+ for(const item of [work(5,'통과',0),work(5,'x',1,{events:[answered(5)]}),{...base,mode:'READ',targets:[],checks:[],ref:ref(5),answer:'답',events:[answered(5)]}]){const f=await open([item]);await f.click('고쳐 달라고 하기');assert.equal(f.text(),'');await f.close();}
+});
+test('같은 결과에서는 취소하거나 보내지 못해도 적던 글이 남고, 비우고 다시 열면 다시 채운다',async()=>{
+ const f=await open([work(5,'출력')],()=>Response.json({code:'PROJECT_CONTROL_REQUIRED'},{status:409}));await f.click('고쳐 달라고 하기');await f.type('내가 적은 글');await f.click('취소');assert.equal(f.text(),null);await f.click('고쳐 달라고 하기');assert.equal(f.text(),'내가 적은 글');
+ await f.send();assert.equal(f.state.sent[0].payload.reason,'내가 적은 글');assert.equal(f.text(),'내가 적은 글');await f.type(' ');await f.click('취소');await f.click('고쳐 달라고 하기');assert.match(f.text()!,/출력/);await f.close();
+});
+test('답을 잃은 사이 다음 결과가 나오면 칸을 닫고 이전 글을 새 결과에 쓰지 않는다',async()=>{
+ const f=await open([work(5,'이전 출력')]);await f.click('고쳐 달라고 하기');await f.type('이전 결과에 적은 글');f.state.items=[work(6,'새 출력'),work(5,'이전 출력',1,{review:{decision:'REVISE',reason:'이전 결과에 적은 글',checks:null,reviewedAt:at}})];
+ await f.send();assert.equal(f.state.sent.length,1);assert.equal(f.text(),null,'칸이 닫혀 있다');await f.click('고쳐 달라고 하기');assert.match(f.text()!,/새 출력/);assert.doesNotMatch(f.text()!,/이전/);await f.close();
+});

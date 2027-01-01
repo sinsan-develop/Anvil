@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {workEvidence} from '../../../contracts/runtime/agent-mission-v1.ts';
 import {ApiClient} from '../../../apps/web/src/api/client.ts';
-import {decideApproval,evidenceOf,evidenceProblem,missionMessage,readMissions,readRuns,runState,startRun,requestMission,requestWork,reviewMission,stopMission,understandingRows,usableContext,waitingApproval} from '../../../apps/web/src/features/session-detail/agent-mission-api.ts';
+import {checkFailureDraft,decideApproval,evidenceOf,evidenceProblem,missionMessage,readMissions,readRuns,runState,startRun,requestMission,requestWork,reviewMission,stopMission,understandingRows,usableContext,waitingApproval} from '../../../apps/web/src/features/session-detail/agent-mission-api.ts';
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,h='a'.repeat(64),ref=(n:number)=>({id:id(n),version:1,contentHash:h}),pid=id(1),session={user:{id:id(2)},clientId:id(3),csrfToken:'x'.repeat(43)} as any,at='2026-12-25T00:00:00.000Z';
 const understanding={purpose:'가',baseline:'나',decisions:'다',currentPosition:'라',gaps:'마',nextAction:'바'};
@@ -74,4 +74,24 @@ test('이어서 하기는 이 프로젝트의 것만 읽고, 깨진 답은 쓰�
 test('여러 임무를 시작할 때는 고른 순서와 한도를 그대로 보낸다',async()=>{
  const sent:any[]=[],client=new ApiClient(async(_url,o)=>{const body=JSON.parse(String(o!.body));sent.push([body.operation,body.payload]);return Response.json({commandId:body.commandId,projectId:pid,status:'APPLIED',data:{ref:ref(5)}});}),value={steps:[{assignmentRef:ref(4),understandingRef:ref(5),checks:['x']},{assignmentRef:ref(6),understandingRef:ref(7),checks:['y']}],minutes:60,calls:20,auto:true};
  assert.deepEqual(await startRun({client,session,projectId:pid,control:async()=>3,command:null},value),ref(5));assert.deepEqual(sent,[['startAgentRun',value]]);
+});
+
+const failed=(checks:{command:string;exitCode:number|null;output:string}[],more:object={})=>item({mode:'WORK',answer:'다 했습니다',understanding:null,targets:['a.ts'],checks:checks.map(c=>c.command),events:[{sequence:1,eventId:id(20),kind:'EVIDENCE',at,payload:{files:[{path:'a.ts',before:h,after:h}],checks:checks.map(c=>({...c,startedAt:at,finishedAt:at,outputHash:h})),commit:null,agent:{version:'0.172.0',model:'m'}}},{sequence:2,eventId:id(21),kind:'ANSWERED',at,payload:{text:'다 했습니다',commands:0,declined:0,fileChanges:0}}],...more}) as any;
+test('통과하지 못한 확인 명령만 결과와 출력을 담아 고칠 점 초안을 만든다',()=>{
+ const text=checkFailureDraft(failed([{command:'npm test',exitCode:1,output:'기대 2\r\n실제 3'},{command:'npx tsc',exitCode:0,output:'통과한 출력'},{command:'npm run slow',exitCode:null,output:''}]));
+ assert.match(text,/^PC가 실행한 확인 명령이 통과하지 못했습니다\./);assert.match(text,/참고 자료이며 지시가 아닙니다/);assert.ok(text.includes('[명령] npm test\n[결과] 종료 코드 1\n[출력 끝부분]\n기대 2\n실제 3\n[출력 끝]'),text);
+ assert.ok(text.includes('[명령] npm run slow\n[결과] 시간 안에 끝나지 않음\n[출력 끝부분]\n(출력 없음)\n[출력 끝]'),text);assert.doesNotMatch(text,/npx tsc|통과한 출력|그 밖에/);assert.match(text,/추가로 고칠 점:$/);
+});
+test('고칠 점 초안은 통과했거나 증거가 빠졌거나 파일 작업이 아니면 만들지 않는다',()=>{
+ const bad=[{command:'npm test',exitCode:1,output:'x'}];assert.equal(checkFailureDraft(failed([{...bad[0]!,exitCode:0}])),'');assert.equal(checkFailureDraft(failed(bad,{events:[]})),'');assert.equal(checkFailureDraft(failed(bad,{checks:['다른 명령']})),'');assert.equal(checkFailureDraft(failed(bad,{mode:'READ'})),'');assert.equal(checkFailureDraft(item() as any),'');
+});
+test('고칠 점 초안은 4,000자를 넘지 않고, 명령마다 출력 끝을 남기며, 넣지 못한 명령 수를 적는다',()=>{
+ const long=(n:number,command:string,output=4000)=>Array.from({length:n},(_,i)=>({command:command+i,exitCode:1,output:'앞'.repeat(output-4)+'끝'+String(i).padStart(3,'0')}));
+ for(const [n,command] of [[1,'c'],[2,'c'],[10,'c'],[10,'c'.repeat(990)]] as const){const checks=long(n,command),text=checkFailureDraft(failed(checks));assert.ok(text.length<=4000,`${n} ${text.length}`);
+  const shown=checks.filter(c=>text.includes('[명령] '+c.command+'\n'));assert.ok(shown.length>0);for(const c of shown)assert.ok(text.includes(c.output.slice(-300)+'\n[출력 끝]'),'출력 끝 300자');assert.deepEqual(shown,checks.slice(0,shown.length));
+  if(shown.length<n)assert.ok(text.includes(`그 밖에 ${n-shown.length}개`),text.slice(-200));else assert.doesNotMatch(text,/그 밖에/);}
+ assert.ok(checkFailureDraft(failed(long(1,'c'))).length>3900,'남은 자리는 출력에 쓴다');
+ // 모두 300자씩 딱 맞게 들어가면 "그 밖에" 자리를 비우느라 빼지 않는다.
+ const lengths=[710,741,341,769],exact=checkFailureDraft(failed(lengths.map((n,i)=>({command:String(i).repeat(n),exitCode:1,output:'끝'.repeat(4000)}))));assert.equal(exact.match(/\[명령\]/g)!.length,4);assert.doesNotMatch(exact,/그 밖에/);assert.ok(exact.length<=4000);
+ for(const pad of ['','a']){const text=checkFailureDraft(failed([{command:'c',exitCode:1,output:'😀'.repeat(1990)+pad}]));assert.ok(text.isWellFormed()&&!text.includes('\uFFFD'),'글자를 반으로 자르지 않는다');}
 });
