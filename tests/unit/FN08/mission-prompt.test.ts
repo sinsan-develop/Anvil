@@ -31,3 +31,8 @@ test('이전 작업의 바뀐 내용은 오래된 것부터 나누어 담고, �
 test('최근 작업 10번까지만 읽으므로 그보다 오래된 작업이 있을 수 있으면 그렇게 적는다',()=>{
  const o={definition,changes:[],earlier:[],left:0,evidence,answer:'답'};assert.match(checkPrompt({...o,more:true}),/10번보다 오래된 작업/);assert.doesNotMatch(checkPrompt(o),/오래된 작업/);
 });
+test('사람이 고쳐 달라고 한 것은 임무의 일부로 오래된 것부터 담고, 없으면 글을 바꾸지 않는다',()=>{
+ const o={definition,changes:[],earlier:[],left:0,evidence,answer:'답'},text=checkPrompt({...o,asked:['첫 요청','둘째 요청']});
+ const at=['# 임무','# 사람이 고쳐 달라고 한 것','첫 요청','둘째 요청','# PC가 직접 비교한 바뀐 내용'].map(t=>text.indexOf(t));assert(at.every((n,i)=>n>0&&(i===0||n>at[i-1]!)),at.join());assert.match(text,/임무와 다르면 이쪽을 따르고/);
+ assert.equal(checkPrompt({...o,asked:[]}),checkPrompt(o));assert(!checkPrompt(o).includes('고쳐 달라고 한 것'));
+});
