@@ -1,9 +1,10 @@
 ﻿# 운영 서버에서 Anvil 전체 백업을 만들어 이 PC로 받는다. 받은 파일은 잠기지 않는다.
-#  -Register : 보관 폴더를 만들고, 이 파일을 사용자 폴더에 복사해 매일 한 번 실행하는 Windows 예약 작업으로 등록한다
+#  -Register : 보관 폴더를 만들고, 이 파일을 사용자 폴더에 복사해 매일 받는 Windows 예약 작업으로 등록한다
 #  (없음)    : 지금 한 번 받는다
+#  -Scheduled: 예약 실행. 최근 기준 시각(-At) 뒤에 받은 백업이 있으면 그냥 끝내고, 없으면 받는다. 한 시간마다 돌아 놓치거나 실패한 날도 나중에 받는다
 # 결과는 보관 폴더의 backup.log에 적는다. 모두 실패하면 바탕 화면에 알림 파일을 두고, 다음에 성공하면 지운다.
 # 서버가 첨부 기록에 이상이 있다고 하거나 확인하지 못하면 다른 알림 파일을 두고, 정상이 될 때까지 지난 백업을 지우지 않는다.
-param([string]$Server = 'daon-server', [string]$Target = 'D:\Backup\Anvil', [string]$At = '12:30', [int]$KeepDays = 14, [int]$Tries = 5, [int]$WaitSeconds = 120, [switch]$Register)
+param([string]$Server = 'daon-server', [string]$Target = 'D:\Backup\Anvil', [string]$At = '12:30', [int]$KeepDays = 14, [int]$Tries = 5, [int]$WaitSeconds = 120, [switch]$Register, [switch]$Scheduled)
 $ErrorActionPreference = 'Stop'
 $Target = [IO.Path]::GetFullPath($Target).TrimEnd('\')
 $notice = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Anvil 백업 실패.txt'
@@ -20,9 +21,13 @@ if ($Register) {
   # 실행할 파일은 다른 사용자가 바꿀 수 없는 사용자 폴더에 둔다.
   $copy = Join-Path $env:USERPROFILE '.anvil-backup\pull-production-backup.ps1'
   if ($PSCommandPath -ne $copy) { New-Item -ItemType Directory -Force -Path (Split-Path $copy) | Out-Null; Copy-Item -LiteralPath $PSCommandPath -Destination $copy -Force }
-  $run = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$copy`" -Server $Server -Target `"$Target`" -KeepDays $KeepDays"
+  $run = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$copy`" -Server $Server -Target `"$Target`" -At `"$At`" -KeepDays $KeepDays -Scheduled"
+  $daily = New-ScheduledTaskTrigger -Daily -At $At
+  $daily.Repetition = (New-ScheduledTaskTrigger -Once -At $At -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
+  # 켜 두면 하루가 끝나는 기준 시각에 Windows가 받던 백업을 강제로 끊는다.
+  $daily.Repetition.StopAtDurationEnd = $false
   Register-ScheduledTask -ErrorAction Stop -TaskName $task -Force -Description 'Anvil 운영 백업을 이 PC로 받는다' `
-    -Action (New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $run) -Trigger (New-ScheduledTaskTrigger -Daily -At $At) `
+    -Action (New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $run) -Trigger $daily `
     -Principal (New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited) `
     -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)) | Out-Null
   "REGISTERED $task $At $Target"
@@ -35,7 +40,7 @@ function Write-Log([string]$text) {
     $log = Join-Path $Target 'backup.log'
     Add-Content -LiteralPath $log -Encoding UTF8 -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $text"
     $lines = @(Get-Content -LiteralPath $log -Encoding UTF8)
-    if ($lines.Count -gt 500) { Set-Content -LiteralPath $log -Encoding UTF8 -Value $lines[-400..-1] }
+    if ($lines.Count -gt 5000) { Set-Content -LiteralPath $log -Encoding UTF8 -Value $lines[-4000..-1] }
   } catch { }
 }
 # 표준 오류에 글이 나와도 멈추지 않고 종료 코드로 판단한다.
@@ -80,6 +85,7 @@ function Receive-Backup {
     $want = (@(Invoke-Server "sha256sum $remote")[-1] -split '\s+')[0]
     Invoke-Native 'scp' (@('-q') + $link + "${Server}:$remote" + $part) | Out-Null
     if ($want -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $want) { throw 'BACKUP_HASH_MISMATCH' }
+    $last = Get-LastBackup
     Move-Item -LiteralPath $part -Destination (Join-Path $Target $name)
   } finally {
     # 이번에 만든 서버 쪽 파일만 지운다. 못 지워도 서버가 14일 뒤에 지운다.
@@ -87,6 +93,8 @@ function Receive-Backup {
     if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part }
   }
   Write-Log "성공 $name"
+  # 매일 받으면 간격은 하루 안팎이다.
+  if ($last -and $last.LastWriteTime -lt (Get-Date).AddHours(-25)) { Write-Log "빠진 날이 있었음. $([math]::Round(((Get-Date) - $last.LastWriteTime).TotalDays, 1))일 만에 받음" }
   try { if (Test-Path -LiteralPath $notice) { Remove-Item -LiteralPath $notice } } catch { Write-Log "실패 알림을 지우지 못함 $($_.Exception.Message)" }
   try { if ($check -eq 'OK' -and (Test-Path -LiteralPath $alert)) { Remove-Item -LiteralPath $alert } } catch { Write-Log "이상 알림을 지우지 못함 $($_.Exception.Message)" }
   # 확인을 모르는 옛 서버($check가 빈 값)라도 이상 알림이 남아 있으면 지난 것을 지우지 않는다.
@@ -95,6 +103,12 @@ function Receive-Backup {
   try {
     Get-ChildItem -LiteralPath $Target -File -Filter $pattern | Sort-Object LastWriteTime -Descending | Select-Object -Skip 3 | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } | Remove-Item
   } catch { Write-Log "정리하지 못함 $($_.Exception.Message)" }
+}
+
+if ($Scheduled) {
+  $due = (Get-Date).Date + ([datetime]$At).TimeOfDay; if ($due -gt (Get-Date)) { $due = $due.AddDays(-1) }
+  $last = Get-LastBackup
+  if ($last -and $last.LastWriteTime -ge $due) { exit 0 }
 }
 
 # 지난 백업을 지우지 않는 동안 디스크를 채우지 않게 한다. 남은 공간을 읽지 못하면 그대로 받는다.
