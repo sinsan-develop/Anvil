@@ -40,5 +40,9 @@ export function missionQa(w: Writer) {
   const again = async (paths: string[]) => active(paths, await w.answer());
   const list = async (assignmentId: string) => { const r = await qa.app.inject({ method: 'GET', url: `/api/v1/projects/${qa.projectId}/agent-missions?assignmentId=${assignmentId}`, headers: qa.headers }); assert.equal(r.statusCode, 200, r.body); return r.json(); };
   const read = (missionId: string, projectId = qa.projectId) => qa.app.inject({ method: 'GET', url: `/api/v1/projects/${projectId}/agent-missions/changes?missionId=${missionId}`, headers: qa.headers });
-  return { send, exchange, event, answered, evidence, changes, read, human, request, review, work, run, runs, finish, stop, decide, understood, active, revoke, again, list };
+  /** 끝난 파일 작업의 검수 초안 */
+  const draft = (assignmentRef: any, subjectRef: any) => human('requestAgentMission', { assignmentRef, subjectRef });
+  const get = async (path: string) => { const r = await qa.app.inject({ method: 'GET', url: `/api/v1/projects/${qa.projectId}/agent-missions/${path}`, headers: qa.headers }); assert.equal(r.statusCode, 200, r.body); return r.json(); };
+  const drafts = (assignmentId: string) => get(`drafts?assignmentId=${assignmentId}`), recent = () => get('recent');
+  return { draft, drafts, recent, send, exchange, event, answered, evidence, changes, read, human, request, review, work, run, runs, finish, stop, decide, understood, active, revoke, again, list };
 }

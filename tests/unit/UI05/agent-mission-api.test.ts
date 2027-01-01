@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {workEvidence} from '../../../contracts/runtime/agent-mission-v1.ts';
 import {ApiClient} from '../../../apps/web/src/api/client.ts';
-import {checkFailureDraft,decideApproval,evidenceOf,evidenceProblem,missionMessage,readMissions,readRuns,runState,startRun,requestMission,requestWork,reviewMission,stopMission,understandingRows,usableContext,waitingApproval} from '../../../apps/web/src/features/session-detail/agent-mission-api.ts';
+import {checkFailureDraft,decideApproval,evidenceOf,evidenceProblem,missionMessage,readDrafts,readMissions,readRuns,runState,startRun,requestMission,requestWork,reviewMission,stopMission,understandingRows,usableContext,waitingApproval} from '../../../apps/web/src/features/session-detail/agent-mission-api.ts';
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,h='a'.repeat(64),ref=(n:number)=>({id:id(n),version:1,contentHash:h}),pid=id(1),session={user:{id:id(2)},clientId:id(3),csrfToken:'x'.repeat(43)} as any,at='2026-12-25T00:00:00.000Z';
 const understanding={purpose:'가',baseline:'나',decisions:'다',currentPosition:'라',gaps:'마',nextAction:'바'};
@@ -94,4 +94,9 @@ test('고칠 점 초안은 4,000자를 넘지 않고, 명령마다 출력 끝을
  // 모두 300자씩 딱 맞게 들어가면 "그 밖에" 자리를 비우느라 빼지 않는다.
  const lengths=[710,741,341,769],exact=checkFailureDraft(failed(lengths.map((n,i)=>({command:String(i).repeat(n),exitCode:1,output:'끝'.repeat(4000)}))));assert.equal(exact.match(/\[명령\]/g)!.length,4);assert.doesNotMatch(exact,/그 밖에/);assert.ok(exact.length<=4000);
  for(const pad of ['','a']){const text=checkFailureDraft(failed([{command:'c',exitCode:1,output:'😀'.repeat(1990)+pad}]));assert.ok(text.isWellFormed()&&!text.includes('\uFFFD'),'글자를 반으로 자르지 않는다');}
+});
+test('검수 초안은 이 임무의 것만 읽고, 모양이 다른 답은 쓰지 않는다',async()=>{
+ const one={result:'OK',reason:'이유',evidence:''},draft={task:one,existing:one,usability:one,settings:one,access:one,verification:one},row=(more={})=>({ref:ref(8),subjectRef:ref(5),requestedAt:at,stopRequested:false,progress:'결과 제출됨',open:false,failure:null,draft,answer:'{}',...more}),all=(items:any[])=>({projectId:pid,assignmentId:id(4),items,observedAt:at}),urls:string[]=[],read=(v:unknown)=>readDrafts(new ApiClient(async url=>{urls.push(String(url));return Response.json(v);}),pid,ref(4));
+ assert.deepEqual((await read(all([row()])))[0]!.draft,draft);assert.deepEqual(urls,[`/api/v1/projects/${pid}/agent-missions/drafts?assignmentId=${id(4)}`]);
+ for(const bad of [{...all([]),projectId:id(8)},{...all([]),assignmentId:id(8)},all([row({draft:{...draft,task:{...one,result:'PASS'}}})]),all([row({open:1})]),all([row({more:1})]),all([row({failure:1})])])await assert.rejects(read(bad),{code:'RESPONSE_INVALID'});
 });

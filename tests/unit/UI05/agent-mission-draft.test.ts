@@ -38,9 +38,9 @@ const answered=(n:number)=>({sequence:2,eventId:id(n+500),kind:'ANSWERED',at,pay
 const work=(n:number,output:string,exitCode:number|null=1,more:object={})=>({...base,mode:'WORK',targets:['a.ts'],checks:['npm test'],ref:ref(n),answer:'답',calls:50,events:[{sequence:1,eventId:id(n+400),kind:'EVIDENCE',at,payload:{files:[{path:'a.ts',before:h,after:h}],checks:[{command:'npm test',exitCode,output,startedAt:at,finishedAt:at,outputHash:h}],commit:null,agent:{version:'0.172.0',model:'m'}}},answered(n)],...more});
 const nodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(nodes)];
 async function settle(check:()=>boolean){for(const within=waitLimit();within();){if(check())return;await ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});}assert.fail('React 유한 정착 실패');}
-async function open(items:any[],post:(body:any)=>Response|Promise<Response>=()=>{throw Error('SYNTHETIC_LOST');},changes:(mission:string)=>any=()=>{throw Error('SYNTHETIC_LOST');}){
+async function open(items:any[],post:(body:any)=>Response|Promise<Response>=()=>{throw Error('SYNTHETIC_LOST');},changes:(mission:string)=>any=()=>{throw Error('SYNTHETIC_LOST');},/** 검수 초안. null이면 읽지 못한다 */drafts:readonly any[]|null=[]){
  const state={items,reads:0,sent:[] as any[],opened:[] as string[]},container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);
- const transport=async(url:string,init?:RequestInit)=>{if(init?.method==='POST'){const body=JSON.parse(String(init.body));state.sent.push(body);return post(body);}if(String(url).includes('/agent-missions/changes')){const mission=new URL(String(url),'https://x').searchParams.get('missionId')!;state.opened.push(mission);return Response.json({projectId:pid,missionId:mission,observedAt:at,...changes(mission)});}if(String(url).includes('/agent-missions')){state.reads++;return Response.json({projectId:pid,assignmentId:id(4),busy:false,items:state.items,observedAt:at});}if(String(url).endsWith('/agent-runs'))return Response.json({projectId:pid,run:null,ready:[],observedAt:at});return Response.json({id:pid,participation:'OWNER',controlState:{actorId:id(2),clientId:id(3),generation:1,status:'HELD'}});};
+ const transport=async(url:string,init?:RequestInit)=>{if(init?.method==='POST'){const body=JSON.parse(String(init.body));state.sent.push(body);return post(body);}if(String(url).includes('/agent-missions/changes')){const mission=new URL(String(url),'https://x').searchParams.get('missionId')!;state.opened.push(mission);return Response.json({projectId:pid,missionId:mission,observedAt:at,...changes(mission)});}if(String(url).includes('/agent-missions/drafts'))return drafts?Response.json({projectId:pid,assignmentId:id(4),items:drafts,observedAt:at}):Response.json({code:'X'},{status:500});if(String(url).includes('/agent-missions')){state.reads++;return Response.json({projectId:pid,assignmentId:id(4),busy:false,items:state.items,observedAt:at});}if(String(url).endsWith('/agent-runs'))return Response.json({projectId:pid,run:null,ready:[],observedAt:at});return Response.json({id:pid,participation:'OWNER',controlState:{actorId:id(2),clientId:id(3),generation:1,status:'HELD'}});};
  await ui.React.act(async()=>root.render(ui.React.createElement(ui.AgentMissionPanel,{client:new ui.ApiClient(transport),projectId:pid,assignmentRef:ref(4),session,onUnavailable:()=>{}})));
  const button=(name:string)=>nodes(container).find(n=>n.tagName==='BUTTON'&&n.textContent===name),area=()=>nodes(container).find(n=>n.tagName==='TEXTAREA');await settle(()=>!!button('고쳐 달라고 하기'));
  const props=(n:any)=>n[Object.keys(n).find(k=>k.startsWith('__reactProps$'))!];
@@ -81,4 +81,36 @@ test('바뀐 내용을 읽지 못하면 다시 읽을 수 있고, 형식이 다�
 });
 test('이해 확인만 있거나 아직 하는 중인 작업은 바뀐 내용을 보이지 않는다',async()=>{
  const read=await open([{...base,mode:'READ',targets:[],checks:[],ref:ref(5),answer:'답',events:[answered(5)]}]);assert.equal(read.part('바뀐 내용'),undefined);await read.close();
+});
+
+const one=(result='OK',reason='살펴봤다')=>({result,reason,evidence:'a.ts의 줄'}),checked=(more:object={})=>({task:one('FIX','실패 처리가 없다'),existing:one(),usability:one('NA','해당 없음'),settings:one('UNKNOWN','자료 없음'),access:one(),verification:one(),...more});
+const drafted=(more:object={})=>({ref:ref(80),subjectRef:ref(5),requestedAt:at,stopRequested:false,progress:'결과 제출됨',open:false,failure:null,draft:checked(),answer:'{}',...more}),pass=(n=5)=>work(n,'통과',0,{events:[...work(n,'통과',0).events.slice(0,1),{sequence:2,eventId:id(301),kind:'CHANGES',at,payload:{}},{...answered(n),sequence:3}]}),files=()=>({files:[diff]});
+const disabled=(f:any,name:string)=>!!f.button(name)?.disabled;
+test('검수 초안이 없거나, 하는 중이거나, 실패했거나, 지적이 있어도 합격과 고쳐 달라고 하기는 그대로 누를 수 있다',async()=>{
+ for(const [draft,seen] of [[[],'검수 초안 받기'],[[drafted({open:true,progress:'실행 중',draft:null,answer:null})],'초안을 만드는 중'],[[drafted({progress:'끝내지 못함',failure:'DRAFT_FILES_CHANGED',draft:null,answer:null})],'파일이 바뀌어'],[[drafted()],'실패 처리가 없다'],[[drafted({draft:null,answer:'그냥 글'})],'정해진 형식이 아닌'],[null,'검수 초안을 불러오지 못했습니다']] as const){
+  const f=await open([pass()],undefined,files,draft);await settle(()=>f.all().includes(seen));assert(!disabled(f,'합격'),seen);assert(!disabled(f,'고쳐 달라고 하기'),seen);await f.close();
+ }
+});
+test('검수 초안은 같은 Codex의 새 세션이 만들었다고 밝히고, 항목마다 결과와 이유를 보인다',async()=>{
+ const f=await open([pass()],undefined,files,[drafted()]);await settle(()=>!!f.part('검수 초안'));const t=f.part('검수 초안')!.textContent;for(const part of ['같은 Codex의 새 세션','맡긴 일','고칠 점 있음','실패 처리가 없다','a.ts의 줄','확인 못 함','해당 없음'])assert(t.includes(part),part);await f.close();
+ const other=await open([pass()],undefined,files,[drafted({subjectRef:ref(6)})]);await settle(()=>!!other.button('검수 초안 받기'));assert(!other.all().includes('실패 처리가 없다'),'다른 작업의 초안은 보이지 않는다');await other.close();
+});
+test('초안 받기는 누를 때만 보내고, 적던 고칠 점을 지우지 않는다',async()=>{
+ const f=await open([pass()],body=>Response.json({commandId:body.commandId,projectId:pid,status:'APPLIED',data:{ref:ref(80)}}),files,[]);await f.click('고쳐 달라고 하기');await f.type('내가 적은 글');assert.equal(f.state.sent.length,0);await f.click('검수 초안 받기');await settle(()=>f.state.sent.length===1);
+ assert.deepEqual([f.state.sent[0].operation,f.state.sent[0].payload],['requestAgentMission',{assignmentRef:ref(4),subjectRef:ref(5)}]);assert.equal(f.text(),'내가 적은 글');await f.close();
+});
+test('고칠 점에 넣기는 누를 때만 지적을 쓰던 글 뒤에 붙이고, 두 번 붙이지 않는다',async()=>{
+ const f=await open([pass()],undefined,files,[drafted()]);await settle(()=>!!f.button('고칠 점에 넣기'));await f.click('고쳐 달라고 하기');assert.equal(f.text(),'');await f.type('내가 적은 글');await f.click('고칠 점에 넣기');assert.equal(f.text(),'내가 적은 글\n\n검수 초안의 지적:\n- 맡긴 일: 실패 처리가 없다 (a.ts의 줄)');assert(disabled(f,'고칠 점에 넣기'));assert.equal(f.state.sent.length,0);await f.close();
+ const closed=await open([pass()],undefined,files,[drafted()]);await settle(()=>!!closed.button('고칠 점에 넣기'));await closed.click('고칠 점에 넣기');assert.equal(closed.text(),'검수 초안의 지적:\n- 맡긴 일: 실패 처리가 없다 (a.ts의 줄)');await closed.close();
+});
+test('합쳐 5,000자를 넘으면 붙이지 않고 알리며, 지적이 없으면 단추도 없다',async()=>{
+ const f=await open([pass()],undefined,files,[drafted()]);await settle(()=>!!f.button('고칠 점에 넣기'));await f.click('고쳐 달라고 하기');await f.type('가'.repeat(4990));await f.click('고칠 점에 넣기');assert.equal(f.text(),'가'.repeat(4990));assert(f.all().includes('5,000자를 넘어'));await f.close();
+ const none=await open([pass()],undefined,files,[drafted({draft:checked({task:one()})})]);await settle(()=>!!none.part('검수 초안'));assert.equal(none.button('고칠 점에 넣기'),undefined);await none.close();
+});
+test('만드는 중에는 중지할 수 있고, 바뀐 내용의 기록이 없는 작업에서는 받을 수 없는 이유를 보인다',async()=>{
+ const f=await open([pass()],body=>Response.json({commandId:body.commandId,projectId:pid,status:'APPLIED',data:{ref:ref(80)}}),files,[drafted({open:true,progress:'실행 중',draft:null,answer:null})]);await settle(()=>!!f.button('초안 중지'));assert.equal(f.button('검수 초안 받기'),undefined);await f.click('초안 중지');await settle(()=>f.state.sent.length===1);assert.deepEqual([f.state.sent[0].operation,f.state.sent[0].payload],['stopAgentMission',{missionRef:ref(80)}]);await f.close();
+ const old=await open([work(5,'통과',0)],undefined,files,[]);await settle(()=>!!old.button('검수 초안 받기'));assert(disabled(old,'검수 초안 받기'));assert(old.all().includes('새로 설치'));await old.close();
+});
+test('이해 확인에는 검수 초안이 없다',async()=>{
+ const read=await open([{...base,mode:'READ',targets:[],checks:[],ref:ref(5),answer:'답',events:[answered(5)]}],undefined,files,[]);assert.equal(read.part('검수 초안'),undefined);await read.close();
 });

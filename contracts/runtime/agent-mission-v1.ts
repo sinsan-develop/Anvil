@@ -3,13 +3,13 @@ import {cloneV1,hashV1,isoV1,recordV1,refV1,uuidV1,type RuntimeRefV1} from './va
 import {isRelativeSourceFileV1} from './source-scope-v1.ts';
 import {readWriterRuntimeV1,type WriterRuntimeV1} from './writer-connector-v1.ts';
 
-export const missionLimits={promptBytes:262_144,answerBytes:65_536,events:500,minutes:30,maxMinutes:120,/** 한 임무에서 실행할 수 있는 명령 수 */calls:50,/** 승인 요청 하나에 담을 수 있는 내용 */approvalBytes:100_000,/** 한 번에 이어서 할 수 있는 임무 수 */steps:10,/** 확인 명령의 개수와 길이, 증거에 남기는 출력 끝부분의 글자 수 */checks:10,checkBytes:1000,checkOutput:4000,/** 바뀐 내용 기록 하나에 담는 글의 합계 */changeBytes:100_000} as const;
+export const missionLimits={promptBytes:262_144,answerBytes:65_536,events:500,minutes:30,maxMinutes:120,/** 한 임무에서 실행할 수 있는 명령 수 */calls:50,/** 승인 요청 하나에 담을 수 있는 내용 */approvalBytes:100_000,/** 한 번에 이어서 할 수 있는 임무 수 */steps:10,/** 확인 명령의 개수와 길이, 증거에 남기는 출력 끝부분의 글자 수 */checks:10,checkBytes:1000,checkOutput:4000,/** 바뀐 내용 기록 하나에 담는 글의 합계 */changeBytes:100_000,/** 검수 초안 하나의 시간과 명령 수 */draftMinutes:10,draftCalls:30} as const;
 const fail=():never=>{throw Error('MISSION_INPUT_INVALID');};
 const bytes=(v:string)=>new TextEncoder().encode(v).length,count=(v:unknown,max=100_000)=>Number.isSafeInteger(v)&&(v as number)>=0&&(v as number)<=max;
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.isWellFormed()&&!!v.trim()&&bytes(v)<=max&&!v.includes('\0');
 
-/** 서버가 저장하고 PC가 그대로 Agent에게 전하는 임무. READ는 파일을 바꾸지 않는 임무다. WORK는 이해 확인을 통과한 임무를 쓰기 권한 안에서 하는 것이다. */
-export type MissionSnapshot={schemaVersion:1;purpose:'AGENT_MISSION';missionId:string;projectId:string;assignmentRef:RuntimeRefV1;contextBundleRef:RuntimeRefV1|null;/** 고쳐 달라고 한 이전 임무 */previousRef:RuntimeRefV1|null;registrationRef:RuntimeRefV1;prompt:string;requestedAt:string;expiresAt:string}&({mode:'READ';/** 이전 세션의 기록을 이어받는 임무에만 있다 */takeover?:{/** 나중에 바꿀 파일. PC가 지금 해시를 보낸다 */targets:string[];/** 서버가 저장된 기록으로 만든 글 */record:string}}|{mode:'WORK';/** 통과한 이해 확인 */understandingRef:RuntimeRefV1;leaseId:string;/** 바꿔도 되는 파일 */targets:string[];/** 끝난 뒤 PC가 직접 실행할 확인 명령. 사람이 적은 글자 그대로다 */checks:string[];/** 적힌 파일의 변경과 적어 둔 확인 명령은 묻지 않는다 */auto:boolean;/** calls는 이번에 더 실행할 수 있는 명령 수 */limits:{calls:number};/** 이어서 하는 실행의 몇 번째인지. more면 잘 끝난 뒤 다음 임무가 이어진다 */run:{id:string;step:number;total:number;more:boolean}|null});
+/** 서버가 저장하고 PC가 그대로 Agent에게 전하는 임무. READ는 파일을 바꾸지 않는 임무다. WORK는 이해 확인을 통과한 임무를 쓰기 권한 안에서 하는 것이다. CHECK는 끝난 파일 작업을 새 세션이 읽고 검수 초안을 만드는 것이다. 합격은 사람이 정한다. */
+export type MissionSnapshot={schemaVersion:1;purpose:'AGENT_MISSION';missionId:string;projectId:string;assignmentRef:RuntimeRefV1;contextBundleRef:RuntimeRefV1|null;/** 고쳐 달라고 한 이전 임무 */previousRef:RuntimeRefV1|null;registrationRef:RuntimeRefV1;prompt:string;requestedAt:string;expiresAt:string}&({mode:'READ';/** 이전 세션의 기록을 이어받는 임무에만 있다 */takeover?:{/** 나중에 바꿀 파일. PC가 지금 해시를 보낸다 */targets:string[];/** 서버가 저장된 기록으로 만든 글 */record:string}}|{mode:'WORK';/** 통과한 이해 확인 */understandingRef:RuntimeRefV1;leaseId:string;/** 바꿔도 되는 파일 */targets:string[];/** 끝난 뒤 PC가 직접 실행할 확인 명령. 사람이 적은 글자 그대로다 */checks:string[];/** 적힌 파일의 변경과 적어 둔 확인 명령은 묻지 않는다 */auto:boolean;/** calls는 이번에 더 실행할 수 있는 명령 수 */limits:{calls:number};/** 이어서 하는 실행의 몇 번째인지. more면 잘 끝난 뒤 다음 임무가 이어진다 */run:{id:string;step:number;total:number;more:boolean}|null}|{mode:'CHECK';/** 검수할 파일 작업 */subjectRef:RuntimeRefV1;/** 그 작업이 끝났을 때의 파일. 다르면 초안을 만들지 않는다 */files:{path:string;hash:string|null}[];limits:{calls:number}});
 export type WorkMission=Extract<MissionSnapshot,{mode:'WORK'}>;
 const targets=(v:unknown)=>Array.isArray(v)&&v.length>0&&v.length<=200&&v.every(isRelativeSourceFileV1)&&new Set(v.map(p=>p.toUpperCase())).size===v.length;
 const command=(v:unknown):v is string=>text(v,missionLimits.checkBytes)&&!/[\r\n]/.test(v);
@@ -17,11 +17,12 @@ export const checkCommands=(v:unknown):v is string[]=>Array.isArray(v)&&v.length
 const between=(v:unknown,min:number,max:number)=>Number.isSafeInteger(v)&&(v as number)>=min&&(v as number)<=max;
 export const missionMinutes=(v:unknown):v is number=>between(v,missionLimits.minutes,missionLimits.maxMinutes),missionCalls=(v:unknown):v is number=>between(v,1,missionLimits.calls);
 const takeover=(v:unknown)=>recordV1(v,['targets','record'])&&(Array.isArray(v.targets)&&!v.targets.length||targets(v.targets))&&text(v.record,missionLimits.promptBytes);
+const fileHashes=(v:unknown)=>Array.isArray(v)&&targets(v.map(f=>f?.path))&&v.every(f=>recordV1(f,['path','hash'])&&(f.hash===null||hashV1(f.hash)));
 const runStep=(v:unknown)=>v===null||recordV1(v,['id','step','total','more'])&&uuidV1(v.id)&&between(v.total,1,missionLimits.steps)&&between(v.step,1,v.total as number)&&typeof v.more==='boolean'&&(!v.more||(v.step as number)<(v.total as number));
 export const missionRef=(v:MissionSnapshot):RuntimeRefV1=>({id:v.missionId,version:1,contentHash:contentHash(canonicalJson(v))});
 export function readMissionSnapshot(v:unknown):MissionSnapshot{
- const work=(v as any)?.mode==='WORK',from=!work&&!!v&&typeof v==='object'&&Object.hasOwn(v,'takeover');
- if(!recordV1(v,[...(work?['understandingRef','leaseId','targets','checks','auto','limits','run']:from?['takeover']:[]),'schemaVersion','purpose','missionId','projectId','mode','assignmentRef','contextBundleRef','previousRef','registrationRef','prompt','requestedAt','expiresAt'])||v.schemaVersion!==1||v.purpose!=='AGENT_MISSION'||!uuidV1(v.missionId)||!uuidV1(v.projectId)||(work?!refV1(v.understandingRef)||!uuidV1(v.leaseId)||!targets(v.targets)||!checkCommands(v.checks)||typeof v.auto!=='boolean'||!recordV1(v.limits,['calls'])||!missionCalls(v.limits.calls)||!runStep(v.run):v.mode!=='READ'||from&&!takeover(v.takeover))
+ const work=(v as any)?.mode==='WORK',check=(v as any)?.mode==='CHECK',from=!work&&!check&&!!v&&typeof v==='object'&&Object.hasOwn(v,'takeover');
+ if(!recordV1(v,[...(work?['understandingRef','leaseId','targets','checks','auto','limits','run']:check?['subjectRef','files','limits']:from?['takeover']:[]),'schemaVersion','purpose','missionId','projectId','mode','assignmentRef','contextBundleRef','previousRef','registrationRef','prompt','requestedAt','expiresAt'])||v.schemaVersion!==1||v.purpose!=='AGENT_MISSION'||!uuidV1(v.missionId)||!uuidV1(v.projectId)||(work?!refV1(v.understandingRef)||!uuidV1(v.leaseId)||!targets(v.targets)||!checkCommands(v.checks)||typeof v.auto!=='boolean'||!recordV1(v.limits,['calls'])||!missionCalls(v.limits.calls)||!runStep(v.run):check?!refV1(v.subjectRef)||!fileHashes(v.files)||!recordV1(v.limits,['calls'])||!missionCalls(v.limits.calls):v.mode!=='READ'||from&&!takeover(v.takeover))
   ||!refV1(v.assignmentRef)||v.contextBundleRef!==null&&!refV1(v.contextBundleRef)||v.previousRef!==null&&!refV1(v.previousRef)||!refV1(v.registrationRef)||!text(v.prompt,missionLimits.promptBytes)||!isoV1(v.requestedAt)||!isoV1(v.expiresAt)||Date.parse(v.expiresAt)<=Date.parse(v.requestedAt))return fail();
  return cloneV1(v) as unknown as MissionSnapshot;
 }
@@ -52,7 +53,7 @@ export function workChanges(p:unknown):p is WorkChanges{
 }
 /** 파일 작업을 시작할 때 바꿀 파일의 해시. 이전 작업 뒤에 바뀐 것을 찾는 데 쓴다. */
 export interface WorkBaseline{files:{path:string;hash:string|null}[]}
-const baseline=(p:unknown)=>recordV1(p,['files'])&&Array.isArray(p.files)&&targets(p.files.map(f=>f?.path))&&p.files.every(f=>recordV1(f,['path','hash'])&&(f.hash===null||hashV1(f.hash)));
+const baseline=(p:unknown)=>recordV1(p,['files'])&&fileHashes(p.files);
 /** PC가 직접 본 것만 적는다. DELIVERED=PC가 보관함, RECEIVED=Agent가 지시를 받음, BASELINE=시작할 때의 파일, CHANGES=바뀐 내용, STOPPED=중지한 뒤 센 남은 프로세스 수(셀 수 없으면 null). */
 export type MissionEvent={sequence:number;eventId:string;at:string}&({kind:'DELIVERED';payload:Record<string,never>}|{kind:'RECEIVED';payload:Record<string,never>}|{kind:'BASELINE';payload:WorkBaseline}|{kind:'PROGRESS';payload:{commands:number;declined:number}}|{kind:'EVIDENCE';payload:WorkEvidence}|{kind:'CHANGES';payload:WorkChanges}|{kind:'ANSWERED';payload:{text:string;commands:number;declined:number;fileChanges:number}}|{kind:'FAILED';payload:{code:string}}|{kind:'STOPPED';payload:{processes:number|null}}|{kind:'APPROVAL_REQUESTED';payload:{approvalId:string}&ApprovalRequest}|{kind:'APPROVAL_APPLIED';payload:{approvalId:string;decision:ApprovalVerdict}});
 export const missionEnds=(kind:string|undefined)=>kind==='ANSWERED'||kind==='FAILED'||kind==='STOPPED';
@@ -99,3 +100,11 @@ export const understandingChecks=(v:unknown):v is UnderstandingCheck[]=>Array.is
 /** Agent에게 요구하는 답의 형식. */
 export const understandingSchema={type:'object',additionalProperties:false,required:understandingItems.map(v=>v[0]),properties:Object.fromEntries(understandingItems.map(([key,label])=>[key,{type:'string',description:label}]))};
 export function understandingOf(answer:string):Understanding|null{try{const v:unknown=JSON.parse(answer);return recordV1(v,understandingItems.map(i=>i[0]))&&Object.values(v).every(x=>typeof x==='string')?v as Understanding:null;}catch{return null;}}
+/** 검수 초안의 여섯 항목. 초안일 뿐이며 합격은 사람이 정한다. */
+export const draftItems=[['task','맡긴 일'],['existing','기존 기능'],['usability','쓰기 쉬움'],['settings','설정과 고정값'],['access','권한과 비밀'],['verification','확인']] as const;
+export const draftResults={OK:'맞음',FIX:'고칠 점 있음',UNKNOWN:'확인 못 함',NA:'해당 없음'} as const;
+export type ReviewDraft=Record<typeof draftItems[number][0],{result:keyof typeof draftResults;reason:string;/** 파일과 그 줄의 내용 */evidence:string}>;
+export const reviewDraft=(v:unknown):v is ReviewDraft=>recordV1(v,draftItems.map(i=>i[0]))&&Object.values(v).every(i=>recordV1(i,['result','reason','evidence'])&&typeof i.result==='string'&&Object.hasOwn(draftResults,i.result)&&typeof i.reason==='string'&&typeof i.evidence==='string');
+const draftItem={type:'object',additionalProperties:false,required:['result','reason','evidence'],properties:{result:{type:'string',enum:Object.keys(draftResults)},reason:{type:'string'},evidence:{type:'string'}}};
+export const draftSchema={type:'object',additionalProperties:false,required:draftItems.map(v=>v[0]),properties:Object.fromEntries(draftItems.map(([key])=>[key,draftItem]))};
+export function draftOf(answer:string):ReviewDraft|null{try{const v:unknown=JSON.parse(answer);return reviewDraft(v)?v:null;}catch{return null;}}

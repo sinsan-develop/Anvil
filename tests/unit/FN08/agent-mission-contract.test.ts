@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
-import {missionExchangeBytes,missionProgress,missionRef,readMissionBody,readMissionExchange,readMissionReply,readMissionSnapshot,understandingOf,type MissionEvent} from '../../../contracts/runtime/agent-mission-v1.ts';
+import {draftOf,missionExchangeBytes,missionProgress,missionRef,readMissionBody,readMissionExchange,readMissionReply,readMissionSnapshot,understandingOf,type MissionEvent} from '../../../contracts/runtime/agent-mission-v1.ts';
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,ref=(n:number)=>({id:id(n),version:1,contentHash:String(n).repeat(64).slice(0,64)}),at='2026-12-25T00:00:00.000Z';
 const event=(sequence:number,kind:MissionEvent['kind'],payload:object={}):any=>({sequence,eventId:id(100+sequence),kind,at,payload});
@@ -65,4 +65,14 @@ test('증거는 PC가 본 파일·명령·commit만 정한 칸으로 담는다',
  const read=(p:object)=>readMissionBody({missionRef:ref(4),events:[event(1,'EVIDENCE',p)]});assert.deepEqual(read(ok).events[0]!.payload,ok);read({...ok,commit:null});
  for(const bad of [{...ok,files:[]},{...ok,files:[file,file]},{...ok,files:[{...file,path:'../a'}]},{...ok,files:[{...file,after:'x'}]},{...ok,checks:[{...check,exitCode:'0'}]},{...ok,checks:[{...check,output:'x'.repeat(4001)}]},{...ok,commit:{before:'main',after:null}},{...ok,agent:{version:'1'}},{...ok,note:''}])assert.throws(()=>read(bad),/MISSION_INPUT_INVALID/);
  assert.equal(missionProgress(['DELIVERED','RECEIVED','EVIDENCE','ANSWERED'],false,false),'결과 제출됨');
+});
+const checking={schemaVersion:1,purpose:'AGENT_MISSION',missionId:id(5),projectId:id(2),mode:'CHECK',assignmentRef:ref(6),contextBundleRef:null,previousRef:null,registrationRef:ref(3),subjectRef:ref(7),files:[{path:'src/a.ts',hash:'a'.repeat(64)},{path:'src/b.ts',hash:null}],limits:{calls:30},prompt:'검수',requestedAt:at,expiresAt:'2026-12-25T00:10:00.000Z'};
+test('검수 초안 임무는 대상 작업과 끝났을 때의 파일을 꼭 담고, 쓰기 임무의 칸은 받지 않는다',()=>{
+ assert.deepEqual(readMissionSnapshot(checking),checking);
+ const {subjectRef:_s,...noSubject}=checking,{files:_f,...noFiles}=checking;
+ for(const bad of [noSubject,noFiles,{...checking,files:[]},{...checking,files:[{path:'../x',hash:null}]},{...checking,files:[{path:'a',hash:'x'}]},{...checking,limits:{calls:51}},{...checking,targets:['src/a.ts']},{...checking,leaseId:id(8)},{...checking,mode:'READ'}])assert.throws(()=>readMissionSnapshot(bad),/MISSION_INPUT_INVALID/);
+});
+test('초안은 여섯 항목이 모두 정한 모양일 때만 초안으로 본다',()=>{
+ const one=(result='OK')=>({result,reason:'이유',evidence:'src/a.ts 1행'}),good={task:one('FIX'),existing:one(),usability:one('NA'),settings:one('UNKNOWN'),access:one(),verification:one()};assert.deepEqual(draftOf(JSON.stringify(good)),good);
+ const {task:_,...short}=good;for(const bad of ['글',JSON.stringify(short),JSON.stringify({...good,task:one('PASS')}),JSON.stringify({...good,task:{...one(),more:1}}),JSON.stringify({...good,task:{...one(),reason:1}}),'null'])assert.equal(draftOf(bad),null);
 });

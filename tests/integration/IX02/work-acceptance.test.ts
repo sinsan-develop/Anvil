@@ -53,3 +53,38 @@ test('바뀐 내용은 파일 작업에 한 번만 받고, 목록에는 있는�
     // 기록이 없는 옛 PC 프로그램의 결과도 그대로 합격할 수 있다는 것은 앞의 시험들이 확인한다.
   } finally { await admin.end(); await qa.close(); }
 });
+
+test('검수 초안은 판정하지 않은 최근 작업에만 만들고, 있어도 목록·합격·다음 작업은 초안이 없을 때와 같다', async () => {
+  const w = await openWriterQa(600_000, [...assignmentOperations, ...missionOperations]), { qa } = w, m = missionQa(w), admin = await openAdmin();
+  try {
+    const { assignment } = await confirmedAssignment(qa); await m.active(['src/a.ts']); const asked = await m.understood(assignment.ref), start = () => [m.event(1, 'DELIVERED'), m.event(2, 'RECEIVED')], begin = async () => (await w.ok(m.work(assignment.ref, asked))).data.ref;
+    await code(m.draft(assignment.ref, asked), 'MISSION_SUPERSEDED');
+    const first = await begin(); await m.exchange({ missionRef: first, events: start() }); await code(m.draft(assignment.ref, first), 'MISSION_NOT_ANSWERED'); await m.exchange({ missionRef: first, events: [m.evidence(3, {}, 1), m.changes(4, [{ path: 'src/a.ts', change: 'ADDED', diff: '+첫 작업의 줄', omitted: null }]), m.answered(5)] });
+    // 확인 명령이 실패한 결과도 검수할 수 있다.
+    const one = (await w.ok(m.draft(assignment.ref, first))).data.ref; await code(m.draft(assignment.ref, first), 'MISSION_ALREADY_OPEN'); await code(m.work(assignment.ref, asked), 'MISSION_ALREADY_OPEN');
+    const sent = (await m.exchange()).mission!; assert.deepEqual(sent.ref, one); if (sent.snapshot.mode !== 'CHECK') throw Error(sent.snapshot.mode); assert.deepEqual([sent.snapshot.subjectRef, sent.snapshot.files, sent.snapshot.limits], [first, [{ path: 'src/a.ts', hash: 'a'.repeat(64) }], { calls: 30 }]); assert.equal(Date.parse(sent.snapshot.expiresAt) - Date.parse(sent.snapshot.requestedAt), 600_000); assert.match(sent.snapshot.prompt, /\+첫 작업의 줄[\s\S]*\[종료 코드\] 1/);
+    const before = await m.list(assignment.ref.id); assert.equal(before.busy, true); assert.deepEqual(before.items.map((v: any) => v.mode), ['WORK', 'READ']); assert.equal((await m.recent()).items[0].mode, 'WORK'); assert.equal((await m.drafts(assignment.ref.id)).items[0].progress, '요청함');
+    await code(m.review(one, 'REVISE', '이유'), 'MISSION_NOT_ANSWERED'); await m.exchange({ missionRef: one, events: start() }); await code(m.send({ missionRef: one, events: [m.evidence(3)] }), 'MISSION_EVENT_CONFLICT'); await code(m.send({ missionRef: one, events: [m.changes(3)] }), 'MISSION_EVENT_CONFLICT');
+    // 만드는 중에도 원래 결과를 판정할 수 있다.
+    await w.ok(m.review(first, 'REVISE', '고쳐')); const item = { result: 'FIX', reason: '이유', evidence: '줄' }, draft = Object.fromEntries(['task', 'existing', 'usability', 'settings', 'access', 'verification'].map(k => [k, item]));
+    await m.exchange({ missionRef: one, events: [m.event(3, 'ANSWERED', { text: JSON.stringify(draft), commands: 1, declined: 0, fileChanges: 0 })] }); const got = (await m.drafts(assignment.ref.id)).items; assert.equal(got.length, 1); assert.deepEqual([got[0].subjectRef, got[0].draft, got[0].open, got[0].failure], [first, draft, false, null]); assert.equal((await m.list(assignment.ref.id)).busy, false);
+    for (const verdict of ['ACCEPTED', 'REVISE']) await code(m.review(one, verdict, '이유'), 'MISSION_INPUT_INVALID'); await code(m.draft(assignment.ref, first), 'MISSION_ALREADY_REVIEWED');
+    const second = await begin(), next = (await m.exchange()).mission!.snapshot; assert.deepEqual(next.previousRef, first); assert.match(next.prompt, /사람이 고쳐 달라고 한 이유\n고쳐/); await m.exchange({ missionRef: second, events: [...start(), m.evidence(3), m.changes(4), m.answered(5)] }); await code(m.draft(assignment.ref, first), 'MISSION_SUPERSEDED');
+    // 이전 작업의 바뀐 내용도 함께 간다. 중지한 초안은 결과에 영향이 없다.
+    const two = (await w.ok(m.draft(assignment.ref, second))).data.ref; assert.match((await m.exchange()).mission!.snapshot.prompt, /\[이전 작업 1\][\s\S]*\+첫 작업의 줄[\s\S]*\[마지막 작업\][\s\S]*\+새 줄/); await m.exchange({ missionRef: two, events: start() }); await w.ok(m.stop(two)); await m.exchange({ missionRef: two, events: [m.event(3, 'STOPPED', { processes: 0 })] }); assert.equal((await m.drafts(assignment.ref.id)).items[0].progress, '중지됨');
+    // DB는 서버를 거치지 않은 다른 해시도 거절한다. 여기서는 저장된 해시가 증거와 같은지 본다.
+    assert.equal((await admin.query("SELECT count(*)::int n FROM anvil.agent_missions WHERE project_id=$1 AND snapshot_json->>'mode'='CHECK' AND snapshot_json->'files'->0->>'hash'=$2", [qa.projectId, 'a'.repeat(64)])).rows[0].n, 2);
+    await w.ok(m.review(second, 'ACCEPTED')); await code(m.draft(assignment.ref, second), 'MISSION_ALREADY_REVIEWED');
+    const other = await qa.app.inject({ method: 'GET', url: `/api/v1/projects/00000000-0000-4000-8000-000000000001/agent-missions/drafts?assignmentId=${assignment.ref.id}`, headers: qa.headers }); assert([403, 404].includes(other.statusCode), other.body);
+    assert.equal((await qa.app.inject({ method: 'GET', url: `/api/v1/projects/${qa.projectId}/agent-missions/drafts?assignmentId=${assignment.ref.id}`, headers: { host: qa.headers.host } })).statusCode, 401);
+  } finally { await admin.end(); await qa.close(); }
+});
+test('증거나 바뀐 내용의 기록이 없는 작업은 검수 초안을 만들지 않는다', async () => {
+  const w = await openWriterQa(600_000, [...assignmentOperations, ...missionOperations]), { qa } = w, m = missionQa(w);
+  try {
+    const { assignment } = await confirmedAssignment(qa); await m.active(['src/a.ts']); const asked = await m.understood(assignment.ref), start = () => [m.event(1, 'DELIVERED'), m.event(2, 'RECEIVED')], begin = async () => (await w.ok(m.work(assignment.ref, asked))).data.ref;
+    const bare = await begin(); await m.exchange({ missionRef: bare, events: [...start(), m.answered(3)] }); await code(m.draft(assignment.ref, bare), 'MISSION_EVIDENCE_REQUIRED');
+    const partial = await begin(); await m.exchange({ missionRef: partial, events: [...start(), m.evidence(3, { checks: [] }), m.changes(4), m.answered(5)] }); await code(m.draft(assignment.ref, partial), 'MISSION_EVIDENCE_REQUIRED');
+    const old = await begin(); await m.exchange({ missionRef: old, events: [...start(), m.evidence(3), m.answered(4)] }); await code(m.draft(assignment.ref, old), 'MISSION_DRAFT_PC_OLD'); await w.ok(m.review(old, 'ACCEPTED'));
+  } finally { await qa.close(); }
+});
