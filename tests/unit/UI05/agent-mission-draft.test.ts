@@ -125,3 +125,7 @@ test('PC가 다른 일을 하는 동안 다시 읽어, 끝나면 초안을 받�
 test('응답을 잃었지만 만들어진 초안이 끝난 뒤 다시 받으면 새 요청을 보낸다',async()=>{
  const f=await open([pass()],undefined,files,[]);f.state.drafts=[drafted({progress:'끝내지 못함',failure:'AGENT_TIME_LIMIT',draft:null,answer:null})];await f.click('검수 초안 받기');await settle(()=>!!f.button('검수 초안 다시 받기')&&!disabled(f,'검수 초안 다시 받기'));await f.click('검수 초안 다시 받기');await settle(()=>f.state.sent.length===2);assert.notEqual(f.state.sent[0].commandId,f.state.sent[1].commandId);await f.close();
 });
+test('초안을 요청한 바로 뒤의 읽기가 실패해도 다시 읽어 진행 상황을 보인다',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});const f=await open([pass()],undefined,files,[]);await settle(()=>!!f.button('검수 초안 받기')&&!disabled(f,'검수 초안 받기'));f.state.drafts=[making()];f.state.busy=true;f.state.fail=true;const n=f.state.reads;await f.click('검수 초안 받기');await settle(()=>f.state.reads>n&&f.all().includes('처리하지 못했습니다'));
+ f.state.fail=false;await later(t,f,10_000);await settle(()=>f.all().includes('초안을 만드는 중'));await f.close();
+});

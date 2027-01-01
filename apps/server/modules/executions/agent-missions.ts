@@ -85,7 +85,9 @@ export class AgentMissions{
   const {assignment,registration}=await this.#basis(db,actor,pid,p.assignmentRef),works=(await this.#rows(db,actor,pid,assignment.ref.id)).filter(m=>m.snapshot.mode==='WORK'),at=works.findIndex(m=>same(m.ref,p.subjectRef)),subject=works[at];if(at!==0||!subject)throw new AuthFailure('MISSION_SUPERSEDED',409);
   const answer=subject.events.find(e=>e.kind==='ANSWERED')?.payload.text as string|undefined,evidence=subject.events.find(e=>e.kind==='EVIDENCE')?.payload as WorkEvidence|undefined;if(answer===undefined)throw new AuthFailure('MISSION_NOT_ANSWERED',409);if(!evidence)throw new AuthFailure('MISSION_EVIDENCE_REQUIRED',409);
   const read=async(m:typeof subject)=>m.events.some(e=>e.kind==='CHANGES')?(await this.#changes(db,actor,pid,m.ref.id))?.files??null:null,changes=await read(subject);if(!changes)throw new AuthFailure('MISSION_DRAFT_PC_OLD',409);
-  const before=works.slice(1).filter(m=>same((m.snapshot as {understandingRef?:unknown}).understandingRef,(subject.snapshot as {understandingRef?:unknown}).understandingRef)),asked=before.filter(m=>m.review?.decision==='REVISE').map(m=>reasonOf(m.review!)).reverse();
+  const before=works.slice(1).filter(m=>same((m.snapshot as {understandingRef?:unknown}).understandingRef,(subject.snapshot as {understandingRef?:unknown}).understandingRef));
+  // 고쳐 달라고 한 것은 이해 확인을 새로 했어도 마지막 합격 뒤의 것을 모두 넣는다. 작업 지시도 그렇게 받았다.
+  const done=works.findIndex(m=>m.review?.decision==='ACCEPTED'),asked=works.slice(1,done<0?undefined:done).filter(m=>m.review?.decision==='REVISE').map(m=>reasonOf(m.review!)).reverse();
   const {definition}=assignment.snapshot,make=(earlier:WorkChanges['files'][],left:number)=>checkPrompt({definition,changes,earlier,left,/* 목록은 종류마다 최근 10개까지 온다. */more:works.length>=10,asked,evidence,answer});
   // 같은 이해 확인으로 한 이전 작업은 자리가 남는 만큼 최근 것부터 넣는다.
   const earlier:WorkChanges['files'][]=[];let size=Buffer.byteLength(make([],before.length))+1000;if(size-1000>missionLimits.promptBytes)throw new AuthFailure('MISSION_DRAFT_TOO_LARGE',422);

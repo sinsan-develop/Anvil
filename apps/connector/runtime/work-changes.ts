@@ -60,25 +60,38 @@ const known=[
 ],secretFile=/(?:^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.netrc|\.pgpass|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]*\.(?:pem|key|pfx|p12|jks|keystore))$/i;
 /** 이름의 마지막 낱말이 비밀을 뜻하는지. tokenType이나 credentials처럼 다른 것을 뜻하면 아니다. */
 function secretName(name:string):boolean{
+ // DB_PASSWORD_PROD처럼 끝에 붙은 환경 이름은 떼고 본다.
+ if(/^[A-Z0-9_]+$/.test(name))name=name.replace(/_(?:PROD|PRODUCTION|DEV|DEVELOPMENT|TEST|STAGING|STG|LOCAL|QA)$/,'');
  const words=name.replace(/([a-z0-9])([A-Z])/g,'$1_$2').toLowerCase().split(/[^a-z가-힣]+/).filter(Boolean),last=words.at(-1)??'';
- return /^(?:auth|access|refresh|api|bot|user|db|root|admin|client)?(?:password|passwd|pwd|secret|token)$|^(?:pass|passphrase|apikey|credential)$|(?:비밀번호|암호)$/.test(last)||last==='key'&&(/^(?:api|access|private|secret|signing|encryption|auth|service|master)$/.test(words.at(-2)??'')||words.length>1&&/^[A-Z0-9_]+$/.test(name));
+ return /^(?:auth|access|refresh|api|bot|user|db|root|admin|client)?(?:secret|token)$|(?:password|passwd|pwd)$|^(?:pass|passphrase|apikey|credential)$|(?:비밀번호|암호)$/.test(last)||last==='key'&&(/^(?:api|access|private|secret|signing|encryption|auth|service|master|account)$/.test(words.at(-2)??'')||words.length>1&&/^[A-Z0-9_]+$/.test(name));
 }
 const word=/password|passwd|secret|token|credential|비밀번호|암호/i;
 /** 안내 글, 종류 이름, 버전, 다른 값을 가리키는 글은 비밀이 아니다. */
 const plain=(v:string)=>/\$\{|^[$%<*]|^[\^~]?\d+\.\d+\.\d+/.test(v)||!/\d/.test(v)&&(/[\s가-힣]/.test(v)||word.test(v)&&/^[\w-]+$/.test(v));
-const assignment=/(?<![\w가-힣.-])([\w가-힣][\w가-힣.-]{0,100})["'\]]{0,3}[ \t]{0,5}(:[ \t]{0,5}[\w.<>[\]|]{1,40}[ \t]{0,5}=|:=|=>|[:=])[ \t]{0,5}(?:(["'`])((?:(?!\3)[^\r\n]){6,4000})\3|([^\s"'`,;{}()<>[\]]{6,4000})(?=([^\r\n]?)))/g;
-/** 비밀번호나 키로 보이는 글이 있는지. 모든 비밀을 찾지는 못한다. */
-function secret(text:string|null):boolean{
- if(text===null)return false;if(known.some(r=>r.test(text)))return true;
+/** 비밀을 뜻하는 낱말이 든 이름만 찾는다. 다른 이름까지 찾으면 그 값으로 읽은 글 속의 이름을 놓친다. */
+const assignment=/(?<![\w가-힣.-])(?=[\w가-힣.-]{0,100}(?:pass|pwd|secret|token|key|credential|비밀번호|암호))([\w가-힣][\w가-힣.-]{0,100})["'\]]{0,3}[ \t]{0,5}(:[ \t]{0,5}[\w.<>[\]|]{1,40}[ \t]{0,5}=|:=|=>|[:=])[ \t]{0,5}(?:(["'`])((?:(?!\3)[^\r\n]){6,4000})\3|([^\s"'`,;{}()<>[\]]{6,4000})(?=([^\r\n]?)))/gi;
+/** 설정 파일의 한 줄. 값에 괄호가 있어도 본다. 함수를 부르는 모양은 아니다. */
+const setting=/^[ \t]*(?:-[ \t]+)?(?:(?:export|set|ENV|ARG)[ \t]+)?([A-Z][A-Z0-9_]{1,100})=([^\s"'`]{6,4000})[ \t]*\r?$/gm;
+/** 비밀번호나 키로 보이는 글을 하나씩 준다. 모든 비밀을 찾지는 못한다. */
+function* secrets(text:string):Generator<string>{
+ for(const r of known){const m=r.exec(text);if(m)yield m[0];}
+ for(const [,name,value] of text.matchAll(setting))if(secretName(name!)&&/[\d!@#%^&*]/.test(value!)&&!plain(value!)&&!/^[\w.]+\(.*\);?$/.test(value!))yield value!;
  for(const m of text.matchAll(assignment)){
   const all=m[0],name=m[1]!,sign=m[2]!,quoted=m[4],bare=m[5]??'',next=m[6]??'';if(!secretName(name))continue;
-  if(quoted!==undefined){if(!plain(quoted))return true;continue;}
+  if(quoted!==undefined){if(!plain(quoted))yield quoted;continue;}
   // 따옴표가 없으면 코드의 변수와 가르기 위해, 숫자나 기호가 있고 설정 파일이나 접속 글의 모양일 때만 본다.
   if(!/[\d!@#%^&*]/.test(bare)||plain(bare)||name.startsWith('this.'))continue;
   const before=text.slice(Math.max(text.lastIndexOf('\n',m.index)+1,m.index-200),m.index),ended=!next||/\s/.test(next);
-  if(ended&&(/^[ \t]*(?:-[ \t]+)?(?:(?:export|set|ENV|ARG)[ \t]+)?["']?$/i.test(before)||/^[A-Z0-9_]+$/.test(name)&&sign==='='&&!all.includes(' ')&&/[\s"']$/.test(before)||/:$/.test(before)&&sign==='=')||sign==='='&&/^[;&"']?$/.test(next)&&/\w=[^;]*;[ \t]*$/.test(before))return true;
+  if(ended&&(/^[ \t]*(?:-[ \t]+)?(?:(?:export|set|ENV|ARG)[ \t]+)?["']?$/i.test(before)||/^[A-Z0-9_]+$/.test(name)&&sign==='='&&!all.includes(' ')&&/[\s"']$/.test(before)||/:$/.test(before)&&sign==='=')||sign==='='&&/^[;&"']?$/.test(next)&&/\w=[^;]*;[ \t]*$/.test(before))yield bare;
  }
- return false;
+}
+const secret=(text:string|null)=>text!==null&&!secrets(text).next().done;
+/** 검수 초안은 근거로 줄의 내용을 적는다. 비밀값이 든 칸은 안내로 바꾼다. files는 검수한 파일의 지금 글이다. */
+export function withoutSecrets(answer:string,files:readonly {path:string;text:string|null}[]):string{
+ const note='비밀번호나 키로 보이는 글이 있어 내용을 남기지 않았습니다.',values=new Set<string>();
+ for(const {path,text} of files)if(text!==null){for(const v of secrets(text))values.add(v);if(secretFile.test(path))for(const v of text.split(/[\s=:"'`,;]+/))if(v.length>=8&&/\d/.test(v))values.add(v);}
+ let hidden=false;const clean=(v:unknown):unknown=>{if(typeof v==='string'){if(!secret(v)&&![...values].some(x=>v.includes(x)))return v;hidden=true;return note;}return v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,clean(x)])):v;};
+ let parsed:unknown;try{parsed=JSON.parse(answer);}catch{parsed=answer;}const safe=clean(parsed);return !hidden?answer:typeof safe==='string'?safe:JSON.stringify(safe);
 }
 /** 줄 끝 문자의 종류. */
 const ending=(text:string)=>`${text.includes('\r\n')}${/(?:^|[^\r])\n/.test(text)}`;

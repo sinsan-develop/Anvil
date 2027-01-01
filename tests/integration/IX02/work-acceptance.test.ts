@@ -75,7 +75,10 @@ test('검수 초안은 판정하지 않은 최근 작업에만 만들고, 있어
     const two = (await w.ok(m.draft(assignment.ref, second))).data.ref; assert.match((await m.exchange()).mission!.snapshot.prompt, /# 사람이 고쳐 달라고 한 것[\s\S]*\[요청 1\]\n고쳐\n[\s\S]*이전 작업 중 1번[\s\S]*\[이전 작업 1\][\s\S]*\+첫 작업의 줄[\s\S]*\[마지막 작업\][\s\S]*\+새 줄/); await m.exchange({ missionRef: two, events: start() }); await w.ok(m.stop(two)); await m.exchange({ missionRef: two, events: [m.event(3, 'STOPPED', { processes: 0 })] }); assert.equal((await m.drafts(assignment.ref.id)).items[0].progress, '중지됨');
     // DB는 서버를 거치지 않은 다른 해시도 거절한다. 여기서는 저장된 해시가 증거와 같은지 본다.
     assert.equal((await admin.query("SELECT count(*)::int n FROM anvil.agent_missions WHERE project_id=$1 AND snapshot_json->>'mode'='CHECK' AND snapshot_json->'files'->0->>'hash'=$2", [qa.projectId, 'a'.repeat(64)])).rows[0].n, 2);
-    await w.ok(m.review(second, 'ACCEPTED')); await code(m.draft(assignment.ref, second), 'MISSION_ALREADY_REVIEWED');
+    // 이해 확인을 새로 해도 합격하기 전까지 고쳐 달라고 한 것은 모두 간다.
+    await w.ok(m.review(second, 'REVISE', '더 고쳐')); const again = await m.understood(assignment.ref), third = (await w.ok(m.work(assignment.ref, again))).data.ref; await m.exchange({ missionRef: third, events: [...start(), m.evidence(3), m.changes(4), m.answered(5)] });
+    const three = (await w.ok(m.draft(assignment.ref, third))).data.ref; assert.match((await m.exchange()).mission!.snapshot.prompt, /\[요청 1\]\n고쳐\n\[요청 2\]\n더 고쳐\n/); await m.exchange({ missionRef: three, events: start() }); await w.ok(m.stop(three)); await m.exchange({ missionRef: three, events: [m.event(3, 'STOPPED', { processes: 0 })] });
+    await w.ok(m.review(third, 'ACCEPTED')); await code(m.draft(assignment.ref, third), 'MISSION_ALREADY_REVIEWED');
     const other = await qa.app.inject({ method: 'GET', url: `/api/v1/projects/00000000-0000-4000-8000-000000000001/agent-missions/drafts?assignmentId=${assignment.ref.id}`, headers: qa.headers }); assert([403, 404].includes(other.statusCode), other.body);
     assert.equal((await qa.app.inject({ method: 'GET', url: `/api/v1/projects/${qa.projectId}/agent-missions/drafts?assignmentId=${assignment.ref.id}`, headers: { host: qa.headers.host } })).statusCode, 401);
   } finally { await admin.end(); await qa.close(); }

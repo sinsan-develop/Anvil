@@ -4,7 +4,7 @@ import {mkdirSync,mkdtempSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after,test} from 'node:test';
-import {lineDiff,targetContents,workChangesOf} from '../../../apps/connector/runtime/work-changes.ts';
+import {lineDiff,targetContents,withoutSecrets,workChangesOf} from '../../../apps/connector/runtime/work-changes.ts';
 import {missionLimits,readMissionEvent,workChanges} from '../../../contracts/runtime/agent-mission-v1.ts';
 
 const root=mkdtempSync(join(tmpdir(),'anvil-changes-'));after(()=>rmSync(root,{recursive:true,force:true}));let n=0;
@@ -78,4 +78,18 @@ test('읽은 내용의 해시는 증거의 해시와 같고, 작업 폴더 밖�
 test('계약은 모르는 칸, 빠진 이유, 한도를 넘는 내용을 거절한다',()=>{
  const f={path:'a.ts',change:'MODIFIED',diff:'@@ -1,1 +1,1 @@\n-a\n+b',omitted:null};assert.ok(workChanges({files:[f]}));
  for(const bad of [{files:[]},{files:[{...f,more:1}]},{files:[{...f,diff:null}]},{files:[{...f,omitted:'SECRET'}]},{files:[{...f,change:'SAME'}]},{files:[{...f,change:'기타'}]},{files:[{...f,path:'../a'}]},{files:[f,f]},{files:[{...f,diff:'x'.repeat(100_001)}]},{files:[{...f,diff:'a\0'}]}])assert.ok(!workChanges(bad),JSON.stringify(bad).slice(0,80));
+});
+test('앞에 다른 글자가 붙거나 뒤에 환경 이름이 붙은 비밀번호와 키도 막고, 비슷한 보통 이름은 막지 않는다',async()=>{
+ const p='hunter'+'22',kept=async(v:string)=>(await compare({'src/a.ts':['x\n','y\n'+v+'\n']})).get('src/a.ts')!.omitted;
+ for(const v of [`export PGPASSWORD="${p}"`,`PGPASSWORD=${p}`,`mysqlpwd: ${p}`,`DefaultEndpointsProtocol=https;AccountName=a;AccountKey=${p}abc==;`,`DB_PASSWORD_PROD=${p}`,`API_KEY_STAGING="${p}"`,`SMTP_PASSWORD=Ab1(xyz${p}`,`export SMTP_PASSWORD=Ab1{xyz${p}`])assert.equal(await kept(v),'SECRET',v);
+ for(const v of ['PASSWORD_FILE=/run/secrets/db1','TOKEN_TYPE_PROD=bearer1','const cwd="/home/app1";','API_KEY=getKey(1)','const passwordTest="case-1 ok";','ACCOUNT_NAME_PROD=shop01','DB_PASSWORD_PROD=${DB_PASSWORD_1}'])assert.equal(await kept(v),null,v);
+});
+test('검수 초안의 글에서 비밀값이 든 칸만 안내로 바꾸고, 나머지와 모양은 그대로 둔다',()=>{
+ const p='hunter'+'22',note='비밀번호나 키로 보이는 글이 있어 내용을 남기지 않았습니다.',of=(evidence:string,reason='이유')=>JSON.stringify({access:{result:'FIX',reason,evidence},task:{result:'OK',reason:'좋음',evidence:'a.ts 1행'}});
+ // 이름과 함께 적었을 때
+ assert.deepEqual(JSON.parse(withoutSecrets(of(`src/c.ts 3행: password:"${p}"`),[])),JSON.parse(of(note)));
+ // 파일에 든 값만 따로 적었을 때
+ const file=[{path:'src/c.ts',text:`const config={password:"${p}"};\n`},{path:'.env',text:'ANY=zz'+'99plain\n'}];
+ assert.deepEqual(JSON.parse(withoutSecrets(of('값 `'+p+'`가 코드에 있음','비밀번호 '+p),file)),JSON.parse(of(note,note)));assert.deepEqual(JSON.parse(withoutSecrets(of('zz'+'99plain'),file)),JSON.parse(of(note)));
+ const clean=of('src/c.ts 3행에 비밀번호가 그대로 있음');assert.equal(withoutSecrets(clean,file),clean);assert.equal(withoutSecrets('형식이 다른 답 '+p,file),note);assert.equal(withoutSecrets('형식이 다른 답',file),'형식이 다른 답');
 });

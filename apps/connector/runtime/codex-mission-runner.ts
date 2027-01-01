@@ -3,7 +3,7 @@ import {agentPermissions,readPermissions,type CodexAgentProcess} from './codex-a
 import type {ApprovalDecision} from '../adapters/primary/codex-trial-session.ts';
 import {checksPassed,type MissionResult,type MissionRunner} from './mission-agent.ts';
 import {ReadOnlyGate} from './read-only-gate.ts';
-import {targetContents,workChangesOf,type TargetContent} from './work-changes.ts';
+import {targetContents,withoutSecrets,workChangesOf,type TargetContent} from './work-changes.ts';
 import {checkRunner,gitCommit,targetHashes} from './work-evidence.ts';
 import {WorkGate} from './work-gate.ts';
 
@@ -30,7 +30,8 @@ export class CodexMissionRunner implements MissionRunner{
    await this.#unchanged(o.expected);const evidence=before&&await this.#evidence(session,targets!,o.checks,before,model,until);
    // 로그인 정보가 대화에 한 번이라도 나타났으면 답을 내보내지 않는다.
    if(session.tokenSeen)throw Error('AGENT_ANSWER_WITHHELD');kept=o.keep&&checksPassed(evidence);
-   return{text,commands,declined:v.approvals.filter(a=>a.answer==='decline').length,/** 같은 파일을 여러 번 바꿔도 하나로 센다. */fileChanges:new Set(v.items.filter(i=>i?.type==='fileChange'&&i.status==='completed').flatMap(i=>(i.changes??[]).map((c:{path:string})=>c.path))).size,evidence};
+   const shown=o.expected?withoutSecrets(text,(await targetContents(cwd,o.expected.map(f=>f.path))).map((f,n)=>({path:o.expected![n]!.path,text:f.text}))):text;
+   return{text:shown,commands,declined:v.approvals.filter(a=>a.answer==='decline').length,/** 같은 파일을 여러 번 바꿔도 하나로 센다. */fileChanges:new Set(v.items.filter(i=>i?.type==='fileChange'&&i.status==='completed').flatMap(i=>(i.changes??[]).map((c:{path:string})=>c.path))).size,evidence};
   }finally{
    this.#checks=null;if(!kept)await process.stop();
    // 실패하거나 중지한 작업도 그때까지 바뀐 것을 남긴다. 비교하지 못해도 결과는 그대로 돌려준다.

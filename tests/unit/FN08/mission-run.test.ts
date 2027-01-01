@@ -53,7 +53,7 @@ test('쓰기 권한 기한이 끝나 멈춘 작업은 Agent의 실패가 아니�
  }
 });
 function codex(cwd:string,exitCode=0,commands=1){
- let schema:unknown;const order:string[]=[],asked:string[]=[],does=new Map<string,()=>void>();const session:any={tokenSeen:false,call:async(method:string)=>{order.push(method);does.get(method)?.();return method==='command/exec'?{exitCode,stdout:'',stderr:''}:{thread:{id:'t'},model:'m'};},turn:async(o:any)=>{order.push('turn');schema=o.outputSchema;o.onStarted('u');does.get('turn')?.();for(let n=0;n<commands;n++)o.onItem({type:'commandExecution'});asked.push((await o.gate.decide('item/fileChange/requestApproval',{},[{path:'a.ts',kind:{type:'update'},diff:'x'}])).reason);if(commands>7)await new Promise(()=>{});return{status:'completed',errorCode:null,approvals:[],items:[{type:'agentMessage',text:'끝'}]};}};
+ let schema:unknown;const order:string[]=[],asked:string[]=[],does=new Map<string,()=>void>();const session:any={tokenSeen:false,call:async(method:string)=>{order.push(method);does.get(method)?.();return method==='command/exec'?{exitCode,stdout:'',stderr:''}:{thread:{id:'t'},model:'m'};},turn:async(o:any)=>{order.push('turn');schema=o.outputSchema;o.onStarted('u');does.get('turn')?.();for(let n=0;n<commands;n++)o.onItem({type:'commandExecution'});asked.push((await o.gate.decide('item/fileChange/requestApproval',{},[{path:'a.ts',kind:{type:'update'},diff:'x'}])).reason);if(commands>7)await new Promise(()=>{});return{status:'completed',errorCode:null,approvals:[],items:[{type:'agentMessage',text:session.answer??'끝'}]};}};
  const process:any={threads:new Map(),session,count:async()=>0,start:async()=>{order.push('start');},stop:async()=>{order.push('stop');}},r=new CodexMissionRunner({process,cwd});
  return{order,asked,session,schema:()=>schema,on:(at:string,f:()=>void)=>{does.set(at,f);},run:(more:object={})=>r.run({prompt:'p',targets:['a.ts'],checks:['npm test'],calls:7,auto:true,keep:true,baseline:f=>{order.push('baseline '+f.map(v=>v.path+(v.hash?.slice(0,4)??'없음')).join());},approve:async()=>'DECLINE',timeoutMs:60_000,received:()=>{},progress:()=>{},changes:()=>{},...more})};
 }
@@ -109,4 +109,9 @@ test('작업이 끝난 뒤 파일이 바뀌었으면 Codex를 켜지 않고, 검
 test('검수도 명령 수를 넘으면 멈추고, 이해 확인은 지금처럼 명령 수를 세지 않는다',async()=>{
  const cwd=folder();writeFileSync(join(cwd,'a.ts'),'');const o={targets:null,checks:[],auto:false,keep:false};const over=codex(cwd,0,8);await assert.rejects(over.run({...o,calls:7}),{message:'AGENT_CALL_LIMIT'});
  const read=codex(cwd,0,7);await read.run({...o,calls:null});assert.equal(read.schema(),understandingSchema);
+});
+test('검수 초안의 답에 작업 폴더의 비밀값이 있으면 그 칸을 가리고, 다른 임무의 답은 그대로 둔다',async()=>{
+ const cwd=folder(),p='hunter'+'22',text=`const config={password:"${p}"};\n`,hash=createHash('sha256').update(text).digest('hex'),answer=JSON.stringify({access:{result:'FIX',reason:'코드에 비밀번호가 있음',evidence:'a.ts 1행 '+p}});writeFileSync(join(cwd,'a.ts'),text);
+ const draft=codex(cwd);draft.session.answer=answer;const v=await draft.run({targets:null,checks:[],calls:30,auto:false,keep:false,expected:[{path:'a.ts',hash}]});assert(!v.text.includes(p),v.text);assert.match(v.text,/코드에 비밀번호가 있음/);
+ const read=codex(cwd);read.session.answer=answer;assert.equal((await read.run({targets:null,checks:[],calls:null,auto:false,keep:false})).text,answer);
 });
