@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import type {WorkEvidence} from '../../../../../contracts/runtime/agent-mission-v1.ts';
+import type {WorkChanges,WorkEvidence} from '../../../../../contracts/runtime/agent-mission-v1.ts';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import {Help} from '../../shell/Help.ts';
 import {documentControl,type DocumentSession} from '../design-trace/editor-api.ts';
@@ -7,7 +7,7 @@ import type {PlanRef} from '../design-trace/work-plan-api.ts';
 import {sessionDetailHref} from '../../shell/routes.ts';
 import {listContextPreparations} from '../workspace/context-api.ts';
 import {AgentWorkSection,type WorkAccess} from './AgentWorkSection.tsx';
-import {checkFailureDraft,decideApproval,evidenceOf,evidenceProblem,judgements,missionMessage,readMissions,readRuns,runState,runToShow,workUnderstanding,requestMission,reviewMission,stopMission,understandingRows,usableContext,waitingApproval,type ApprovalChoice,type Judgement,type MissionApproval,type MissionCheck,type MissionCommand,type MissionItem,type MissionWrite,type ReadyStep,type RunView} from './agent-mission-api.ts';
+import {checkFailureDraft,decideApproval,evidenceOf,evidenceProblem,hasChanges,judgements,missionMessage,readChanges,readMissions,readRuns,runState,runToShow,workUnderstanding,requestMission,reviewMission,stopMission,understandingRows,usableContext,waitingApproval,type ApprovalChoice,type Judgement,type MissionApproval,type MissionCheck,type MissionCommand,type MissionItem,type MissionWrite,type ReadyStep,type RunView} from './agent-mission-api.ts';
 
 const when=(v:string)=>new Date(v).toLocaleString('ko-KR',{hour12:false});
 const changes={ADD:'새 파일',UPDATE:'고침',DELETE:'지움'};
@@ -23,6 +23,23 @@ export function Evidence({value}:{value:WorkEvidence}){
   <ul>{files.map(f=><li key={f.path} title={f.after??undefined}>{state(f)} · {f.path}</li>)}</ul>
   {checks.map(c=><details key={c.command} open={c.exitCode!==0}><summary>{c.exitCode===null?'시간 안에 끝나지 않음':`종료 코드 ${c.exitCode}`} · {c.command} <small>{((Date.parse(c.finishedAt)-Date.parse(c.startedAt))/1000).toFixed(1)}초</small></summary><pre style={{whiteSpace:'pre-wrap'}}>{c.output||'(출력 없음)'}</pre></details>)}
   <p><small>{commit===null?'Git 저장소 아님':commit.before===commit.after?`commit 그대로 ${commit.after?.slice(0,9)??''}`:`commit ${commit.before?.slice(0,9)??'없음'} → ${commit.after?.slice(0,9)??'없음'}`} · Codex {agent.version} · {agent.model}</small></p></section>;
+}
+const states={ADDED:'새로 생김',MODIFIED:'바뀜',DELETED:'지워짐',SAME:'그대로'},unseen={NOT_TEXT:'글자 파일이 아니라 내용을 남기지 않았습니다.',TOO_LARGE:'바뀐 내용이 너무 커서 남기지 않았습니다.',SECRET:'비밀번호나 키로 보이는 글이 있어 내용을 남기지 않았습니다.',INVISIBLE:'줄 끝처럼 보이지 않는 글자만 바뀌었습니다.'};
+/** 작업 하나의 바뀐 내용. 펼쳤을 때 한 번 읽는다. */
+function ChangeItem({client,projectId,item,last}:{client:ApiClient;projectId:string;item:MissionItem;last:boolean}){
+ const [shown,setShown]=useState(last),[files,setFiles]=useState<WorkChanges['files']|null>(null),[failure,setFailure]=useState<string|null>(null),[turn,setTurn]=useState(0),id=item.ref.id,recorded=hasChanges(item),wanted=shown&&recorded&&!files;
+ useEffect(()=>{if(!wanted)return;let current=true;setFailure(null);readChanges(client,projectId,id).then(v=>{if(current)setFiles(v);}).catch(cause=>{if(current)setFailure(cause instanceof ApiError?cause.code:'RESPONSE_INVALID');});return()=>{current=false;};},[client,projectId,id,wanted,turn]);
+ const same=files?.filter(f=>f.change==='SAME')??[];
+ return <details open={shown} onToggle={e=>setShown(e.currentTarget.open)}><summary>{last?'마지막 작업':'이전 작업'} · {item.progress} <small>{when(item.requestedAt)} 요청</small></summary>
+  {!recorded?<p>바뀐 내용이 기록되지 않음</p>:failure?<p role="alert">{missionMessage(failure)} <button type="button" onClick={()=>setTurn(n=>n+1)}>다시 읽기</button></p>:!files?<p role="status">불러오는 중</p>:null}
+  {files?.filter(f=>f.change!=='SAME').map(f=><details key={f.path} open><summary>{states[f.change]} · {f.path}</summary>{f.omitted?<p>{unseen[f.omitted]}</p>:<pre style={{whiteSpace:'pre-wrap'}}>{f.diff||'(빈 파일)'}</pre>}</details>)}
+  {files&&same.length===files.length?<p>바뀐 파일이 없습니다.</p>:same.length?<p><small>그대로 · {same.map(f=>f.path).join(', ')}</small></p>:null}</details>;
+}
+/** 이 임무에서 한 파일 작업들의 바뀐 내용을 한 순서대로 본다. */
+export function Changes({client,projectId,items}:{client:ApiClient;projectId:string;items:MissionItem[]}){
+ const works=items.filter(v=>v.mode==='WORK'&&!v.open).reverse();if(!works.length)return null;
+ return <section aria-label="바뀐 내용"><div className="title-row"><h4>바뀐 내용</h4><Help><span>PC의 연결 프로그램이 작업 전과 후의 파일을 직접 비교했습니다. 바꿔도 되는 파일만 비교합니다.</span><span>-는 없어진 줄, +는 새로 생긴 줄입니다. 먼저 한 작업부터 보여 주고, 이전 작업은 펼치면 읽습니다.</span></Help></div>
+  {works.map((v,n)=><ChangeItem key={v.ref.id} client={client} projectId={projectId} item={v} last={n===works.length-1}/>)}</section>;
 }
 /** 이전 작업 뒤에 바뀐 파일. 그 사이 PC에서 고친 것이 섞였는지 사람이 알 수 있게 한다. */
 export function Changed({value}:{value:MissionItem['changed']}){
@@ -83,6 +100,7 @@ export function AgentMissionPanel({client,projectId,assignmentRef,session,onUnav
    {asking&&latest.takeover===null?<div className="action-row"><button type="button" className="primary" disabled={busy||revising||!!problem} onClick={()=>void review('ACCEPTED')}>{latest.mode==='WORK'?'합격':'맞게 이해함'}</button><button type="button" disabled={busy} onClick={()=>setDraft({id:latest.ref.id,text:revising||reason.trim()?reason:checkFailureDraft(latest),open:!revising})}>{revising?'취소':'고쳐 달라고 하기'}</button></div>:null}
    {asking&&latest.takeover===null&&revising?<form onSubmit={e=>{e.preventDefault();void review('REVISE');}}><label>고칠 점<textarea value={reason} onChange={e=>setDraft({id:latest.ref.id,text:e.target.value,open:true})} required maxLength={5000} rows={problem==='MISSION_CHECK_FAILED'?12:3} disabled={busy}/></label><button type="submit" disabled={busy||!reason.trim()}>보내기</button></form>:null}
    {latest.prompt?<details><summary>Agent에게 보낸 내용</summary><pre style={{whiteSpace:'pre-wrap'}}>{latest.prompt}</pre></details>:null}</article>:null}
+  {items?<Changes client={client} projectId={projectId} items={items}/>:null}
   {items&&items.length>1?<details><summary>이전 답변 {items.length-1}개</summary>{items.slice(1).map(v=><article key={v.ref.id}><p>{v.mode==='WORK'?'파일 작업 · ':v.takeover!==null?'이어받기 · ':''}{v.progress} <small>{when(v.requestedAt)} 요청</small></p><Answer item={v}/></article>)}</details>:null}
  </section>;
 }

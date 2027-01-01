@@ -17,6 +17,7 @@ export function missionQa(w: Writer) {
   const event = (sequence: number, kind: MissionEvent['kind'], payload: object = {}) => ({ sequence, eventId: randomUUID(), kind, at: new Date().toISOString(), payload }) as MissionEvent;
   const answered = (sequence: number) => event(sequence, 'ANSWERED', { text: JSON.stringify(understanding), commands: 1, declined: 0, fileChanges: 0 });
   const evidence = (sequence: number, change: Record<string, unknown> = {}, exitCode: number | null = 0) => { const at = new Date().toISOString(), h = 'a'.repeat(64); return event(sequence, 'EVIDENCE', { files: [{ path: 'src/a.ts', before: null, after: h }], checks: [{ command: 'npm test', startedAt: at, finishedAt: at, exitCode, output: 'ok', outputHash: h }], commit: null, agent: { version: '0.172.0', model: 'm' }, ...change }); };
+  const changes = (sequence: number, files: object[] = [{ path: 'src/a.ts', change: 'ADDED', diff: '@@ -0,0 +1,1 @@\n+새 줄', omitted: null }]) => event(sequence, 'CHANGES', { files });
   const human = (operation: string, payload: Record<string, unknown>, extra = {}) => { const body = qa.command(operation, payload, extra); return qa.app.inject({ method: 'POST', url: `/api/v1/projects/${qa.projectId}/agent-missions`, headers: { ...qa.headers, 'idempotency-key': body.commandId }, payload: body }); };
   const request = (assignmentRef: any, contextBundleRef: any = null) => human('requestAgentMission', { assignmentRef, contextBundleRef });
   const review = (missionRef: any, decision: string, reason = '') => human('reviewAgentMission', { missionRef, decision, reason });
@@ -38,5 +39,6 @@ export function missionQa(w: Writer) {
   /** 회수를 요청한 뒤 PC가 확인하고, 다른 파일로 다시 받는다. */
   const again = async (paths: string[]) => active(paths, await w.answer());
   const list = async (assignmentId: string) => { const r = await qa.app.inject({ method: 'GET', url: `/api/v1/projects/${qa.projectId}/agent-missions?assignmentId=${assignmentId}`, headers: qa.headers }); assert.equal(r.statusCode, 200, r.body); return r.json(); };
-  return { send, exchange, event, answered, evidence, human, request, review, work, run, runs, finish, stop, decide, understood, active, revoke, again, list };
+  const read = (missionId: string, projectId = qa.projectId) => qa.app.inject({ method: 'GET', url: `/api/v1/projects/${projectId}/agent-missions/changes?missionId=${missionId}`, headers: qa.headers });
+  return { send, exchange, event, answered, evidence, changes, read, human, request, review, work, run, runs, finish, stop, decide, understood, active, revoke, again, list };
 }

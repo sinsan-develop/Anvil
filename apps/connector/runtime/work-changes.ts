@@ -1,0 +1,96 @@
+import {createHash} from 'node:crypto';
+import {readFileSync,statSync} from 'node:fs';
+import {missionLimits,workChanges,type WorkChanges} from '../../../contracts/runtime/agent-mission-v1.ts';
+import {fileSha256} from './connector-helpers.ts';
+import {insideFile} from './work-evidence.ts';
+
+/** 파일 하나의 지금 해시와 글. 글로 비교하지 못하면 이유. 파일이 없으면 해시도 글도 null이다. */
+export interface TargetContent{hash:string|null;text:string|null;omitted:'NOT_TEXT'|'TOO_LARGE'|null}
+const fileLimit=1_000_000,keepLimit=20_000_000;
+export async function targetContents(cwd:string,targets:readonly string[]):Promise<TargetContent[]>{
+ const all:TargetContent[]=[];let left=keepLimit;
+ for(const target of targets){
+  const path=insideFile(cwd,target);if(path===null){all.push({hash:null,text:null,omitted:null});continue;}
+  const size=statSync(path).size;if(size>Math.min(fileLimit,left)){all.push({hash:await fileSha256(path),text:null,omitted:'TOO_LARGE'});continue;}
+  const bytes=readFileSync(path),hash=createHash('sha256').update(bytes).digest('hex');let text:string|null=null;left-=bytes.length;
+  try{text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}catch{}
+  all.push(text===null||text.includes('\0')?{hash,text:null,omitted:'NOT_TEXT'}:{hash,text,omitted:null});
+ }
+ return all;
+}
+
+/** 줄로 나눈다. 줄 끝의 CR은 비교하지 않는다. 마지막 줄에 줄바꿈이 없으면 NUL을 붙여 다른 줄로 본다. */
+const lines=(text:string)=>{if(!text)return[];const all=text.replaceAll('\r\n','\n').split('\n'),last=all.pop()!;return last?[...all,last+'\0']:all;};
+/** 가장 적게 바꾼 줄을 찾는다(Myers). 바뀐 줄이 너무 많으면 전부 바뀐 것으로 본다. */
+function changed(a:readonly string[],b:readonly string[]):[Uint8Array,Uint8Array]{
+ const gone=new Uint8Array(a.length),added=new Uint8Array(b.length);let start=0,ea=a.length,eb=b.length;
+ while(start<ea&&start<eb&&a[start]===b[start])start++;while(ea>start&&eb>start&&a[ea-1]===b[eb-1]){ea--;eb--;}
+ const n=ea-start,m=eb-start,max=Math.min(n+m,2000),at=max+1,v=new Int32Array(2*max+3),trace:Int32Array[]=[];
+ for(let d=0;d<=max;d++){
+  trace.push(v.slice(at-d-1,at+d+2));
+  for(let k=-d;k<=d;k+=2){
+   let x=k===-d||k!==d&&v[at+k-1]!<v[at+k+1]!?v[at+k+1]!:v[at+k-1]!+1,y=x-k;while(x<n&&y<m&&a[start+x]===b[start+y]){x++;y++;}v[at+k]=x;
+   if(x<n||y<m)continue;
+   for(let i=d;i>0;i--){const t=trace[i]!,c=x-y,of=(j:number)=>t[j+i+1]!,from=c===-i||c!==i&&of(c-1)<of(c+1)?c+1:c-1,px=of(from),py=px-from;if(from>c)added[start+py]=1;else gone[start+px]=1;x=px;y=py;}
+   return[gone,added];
+  }
+ }
+ gone.fill(1,start,ea);added.fill(1,start,eb);return[gone,added];
+}
+/** 바뀐 줄과 앞뒤 3줄. 줄 끝 문자만 다르거나 같으면 빈 글이다. */
+export function lineDiff(before:string,after:string):string{
+ const a=lines(before),b=lines(after),[gone,added]=changed(a,b),all:{sign:' '|'-'|'+';text:string;a:number;b:number}[]=[];
+ for(let i=0,j=0;i<a.length||j<b.length;){if(gone[i])all.push({sign:'-',text:a[i]!,a:i++,b:j});else if(added[j])all.push({sign:'+',text:b[j]!,a:i,b:j++});else all.push({sign:' ',text:a[i]!,a:i++,b:j++});}
+ const out:string[]=[];
+ for(let n=0;n<all.length;n++){
+  if(all[n]!.sign===' ')continue;const from=Math.max(0,n-3);let end=n;for(let k=n;k<all.length&&k-end<=6;k++)if(all[k]!.sign!==' ')end=k;
+  const part=all.slice(from,end+4),old=part.filter(l=>l.sign!=='+').length,now=part.filter(l=>l.sign!=='-').length;
+  out.push(`@@ -${part[0]!.a+(old?1:0)},${old} +${part[0]!.b+(now?1:0)},${now} @@`);
+  for(const l of part)if(l.text.endsWith('\0'))out.push(l.sign+l.text.slice(0,-1),'\\ 파일 끝에 줄바꿈 없음');else out.push(l.sign+l.text);
+  n=end+3;
+ }
+ return out.join('\n');
+}
+
+/** 모양만으로 알 수 있는 비밀. */
+const known=[
+ /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/,/\bBearer\s{1,5}[A-Za-z0-9_.~+\/-]{16,}/i,/\bauthorization["']?\s{0,5}[:=]\s{0,5}["'`]?Basic\s{1,5}[A-Za-z0-9+\/]{8,}/i,
+ /\b(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{30,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[abprs]-[0-9A-Za-z-]{10,}|eyJ[A-Za-z0-9_-]{10,2000}\.eyJ)/,
+ /:\/\/[^\s\/:@"'`${}]{0,200}:[^\s\/@"'`${}]{1,200}@/,
+],secretFile=/(?:^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.netrc|\.pgpass|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]*\.(?:pem|key|pfx|p12|jks|keystore))$/i;
+/** 이름의 마지막 낱말이 비밀을 뜻하는지. tokenType이나 credentials처럼 다른 것을 뜻하면 아니다. */
+function secretName(name:string):boolean{
+ const words=name.replace(/([a-z0-9])([A-Z])/g,'$1_$2').toLowerCase().split(/[^a-z가-힣]+/).filter(Boolean),last=words.at(-1)??'';
+ return /^(?:auth|access|refresh|api|bot|user|db|root|admin|client)?(?:password|passwd|pwd|secret|token)$|^(?:pass|passphrase|apikey|credential)$|(?:비밀번호|암호)$/.test(last)||last==='key'&&(/^(?:api|access|private|secret|signing|encryption|auth|service|master)$/.test(words.at(-2)??'')||words.length>1&&/^[A-Z0-9_]+$/.test(name));
+}
+const word=/password|passwd|secret|token|credential|비밀번호|암호/i;
+/** 안내 글, 종류 이름, 버전, 다른 값을 가리키는 글은 비밀이 아니다. */
+const plain=(v:string)=>/\$\{|^[$%<*]|^[\^~]?\d+\.\d+\.\d+/.test(v)||!/\d/.test(v)&&(/[\s가-힣]/.test(v)||word.test(v)&&/^[\w-]+$/.test(v));
+const assignment=/(?<![\w가-힣.-])([\w가-힣][\w가-힣.-]{0,100})["'\]]{0,3}[ \t]{0,5}(:[ \t]{0,5}[\w.<>[\]|]{1,40}[ \t]{0,5}=|:=|=>|[:=])[ \t]{0,5}(?:(["'`])((?:(?!\3)[^\r\n]){6,4000})\3|([^\s"'`,;{}()<>[\]]{6,4000})(?=([^\r\n]?)))/g;
+/** 비밀번호나 키로 보이는 글이 있는지. 모든 비밀을 찾지는 못한다. */
+function secret(text:string|null):boolean{
+ if(text===null)return false;if(known.some(r=>r.test(text)))return true;
+ for(const m of text.matchAll(assignment)){
+  const all=m[0],name=m[1]!,sign=m[2]!,quoted=m[4],bare=m[5]??'',next=m[6]??'';if(!secretName(name))continue;
+  if(quoted!==undefined){if(!plain(quoted))return true;continue;}
+  // 따옴표가 없으면 코드의 변수와 가르기 위해, 숫자나 기호가 있고 설정 파일이나 접속 글의 모양일 때만 본다.
+  if(!/[\d!@#%^&*]/.test(bare)||plain(bare)||name.startsWith('this.'))continue;
+  const before=text.slice(Math.max(text.lastIndexOf('\n',m.index)+1,m.index-200),m.index),ended=!next||/\s/.test(next);
+  if(ended&&(/^[ \t]*(?:-[ \t]+)?(?:(?:export|set|ENV|ARG)[ \t]+)?["']?$/i.test(before)||/^[A-Z0-9_]+$/.test(name)&&sign==='='&&!all.includes(' ')&&/[\s"']$/.test(before)||/:$/.test(before)&&sign==='=')||sign==='='&&/^[;&"']?$/.test(next)&&/\w=[^;]*;[ \t]*$/.test(before))return true;
+ }
+ return false;
+}
+/** 줄 끝 문자의 종류. */
+const ending=(text:string)=>`${text.includes('\r\n')}${/(?:^|[^\r])\n/.test(text)}`;
+/** 전과 후를 직접 비교한다. withheld면 대화에 로그인 정보가 나타난 것이라 내용을 남기지 않는다. 기록 하나에 담을 수 없으면 null이다. */
+export function workChangesOf(paths:readonly string[],before:readonly TargetContent[],after:readonly TargetContent[],withheld:boolean):WorkChanges|null{
+ let left:number=missionLimits.changeBytes;
+ const files=paths.map((path,n):WorkChanges['files'][number]=>{
+  const a=before[n]!,b=after[n]!;if(a.hash===b.hash)return{path,change:'SAME',diff:null,omitted:null};
+  const change=a.hash===null?'ADDED':b.hash===null?'DELETED':'MODIFIED',no=(omitted:NonNullable<WorkChanges['files'][number]['omitted']>)=>({path,change,diff:null,omitted}) as const;
+  if(withheld||secretFile.test(path)||secret(a.text)||secret(b.text))return no('SECRET');const omitted=a.omitted??b.omitted;if(omitted)return no(omitted);
+  let diff=lineDiff(a.text??'',b.text??'');if(change==='MODIFIED'){if(!diff)return no('INVISIBLE');if(ending(a.text!)!==ending(b.text!))diff='\\ 줄 끝 문자도 바뀜\n'+diff;}
+  const size=Buffer.byteLength(JSON.stringify(diff));if(size>left)return no('TOO_LARGE');left-=size;return{path,change,diff,omitted:null};
+ }),value={files};
+ return workChanges(value)?value:null;
+}

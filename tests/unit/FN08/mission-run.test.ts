@@ -53,9 +53,9 @@ test('쓰기 권한 기한이 끝나 멈춘 작업은 Agent의 실패가 아니�
  }
 });
 function codex(cwd:string,exitCode=0,commands=1){
- const order:string[]=[],asked:string[]=[];const session:any={tokenSeen:false,call:async(method:string)=>{order.push(method);return method==='command/exec'?{exitCode,stdout:'',stderr:''}:{thread:{id:'t'},model:'m'};},turn:async(o:any)=>{order.push('turn');o.onStarted('u');for(let n=0;n<commands;n++)o.onItem({type:'commandExecution'});asked.push((await o.gate.decide('item/fileChange/requestApproval',{},[{path:'a.ts',kind:{type:'update'},diff:'x'}])).reason);if(commands>7)await new Promise(()=>{});return{status:'completed',errorCode:null,approvals:[],items:[{type:'agentMessage',text:'끝'}]};}};
+ const order:string[]=[],asked:string[]=[],does=new Map<string,()=>void>();const session:any={tokenSeen:false,call:async(method:string)=>{order.push(method);does.get(method)?.();return method==='command/exec'?{exitCode,stdout:'',stderr:''}:{thread:{id:'t'},model:'m'};},turn:async(o:any)=>{order.push('turn');o.onStarted('u');does.get('turn')?.();for(let n=0;n<commands;n++)o.onItem({type:'commandExecution'});asked.push((await o.gate.decide('item/fileChange/requestApproval',{},[{path:'a.ts',kind:{type:'update'},diff:'x'}])).reason);if(commands>7)await new Promise(()=>{});return{status:'completed',errorCode:null,approvals:[],items:[{type:'agentMessage',text:'끝'}]};}};
  const process:any={threads:new Map(),session,count:async()=>0,start:async()=>{},stop:async()=>{order.push('stop');}},r=new CodexMissionRunner({process,cwd});
- return{order,asked,run:(more:object={})=>r.run({prompt:'p',targets:['a.ts'],checks:['npm test'],calls:7,auto:true,keep:true,baseline:f=>{order.push('baseline '+f.map(v=>v.path+(v.hash?.slice(0,4)??'없음')).join());},approve:async()=>'DECLINE',timeoutMs:60_000,received:()=>{},progress:()=>{},...more})};
+ return{order,asked,session,on:(at:string,f:()=>void)=>{does.set(at,f);},run:(more:object={})=>r.run({prompt:'p',targets:['a.ts'],checks:['npm test'],calls:7,auto:true,keep:true,baseline:f=>{order.push('baseline '+f.map(v=>v.path+(v.hash?.slice(0,4)??'없음')).join());},approve:async()=>'DECLINE',timeoutMs:60_000,received:()=>{},progress:()=>{},changes:()=>{},...more})};
 }
 test('이어질 임무가 있고 확인 명령이 모두 통과했을 때만 실행자를 남긴다',async()=>{
  const cwd=folder();writeFileSync(join(cwd,'a.ts'),'');const ok=codex(cwd);await ok.run();assert.deepEqual(ok.order,['baseline a.tse3b0','thread/start','turn','command/exec']);assert.deepEqual(ok.asked,['AUTO']);
@@ -63,4 +63,30 @@ test('이어질 임무가 있고 확인 명령이 모두 통과했을 때만 실
 });
 test('정한 명령 수를 넘으면 그 자리에서 멈춘다. 꼭 맞으면 멈추지 않는다',async()=>{
  const over=codex(folder(),0,8);await assert.rejects(over.run(),{message:'AGENT_CALL_LIMIT'});assert.equal(over.order.at(-1),'stop');await codex(folder(),0,7).run();
+});
+const changed={files:[{path:'a.ts',change:'MODIFIED' as const,diff:'@@ -1,1 +1,1 @@\n-a\n+b',omitted:null}]};
+test('바뀐 내용은 답, 실패, 중지 어느 쪽으로 끝나도 마지막 기록 바로 앞에 한 번 남는다',async()=>{
+ for(const end of ['ANSWERED','FAILED','STOPPED'] as const){
+  const w=runner(),s=server([work(1,false)]),agent=open(s,w);await agent.step();w.calls[0].received();await agent.step();w.calls[0].changes(changed);
+  if(end==='ANSWERED')w.ends[0]!.resolve(done());else if(end==='FAILED')w.ends[0]!.reject(Error('AGENT_CALL_LIMIT'));else{s.state.stop=true;await agent.step();}await settle();await agent.step();
+  assert.deepEqual(s.kinds(0),['DELIVERED','RECEIVED',...(end==='ANSWERED'?['EVIDENCE']:[]),'CHANGES',end]);assert.deepEqual(s.got(0).find(e=>e.kind==='CHANGES')!.payload,changed);
+ }
+});
+test('Agent가 지시를 받기 전에 끝난 작업과 비교하지 못한 작업에는 바뀐 내용이 없다',async()=>{
+ const w=runner(),s=server([work(1,false)]),agent=open(s,w);await agent.step();w.calls[0].changes(changed);w.ends[0]!.reject(Error('AGENT_NOT_STARTED'));await settle();await agent.step();assert.deepEqual(s.kinds(0),['DELIVERED','FAILED']);
+ const w2=runner(),s2=server([work(1,false)]),other=open(s2,w2);await other.step();w2.calls[0].received();w2.ends[0]!.resolve(done());await settle();await other.step();assert.deepEqual(s2.kinds(0),['DELIVERED','RECEIVED','EVIDENCE','ANSWERED']);
+});
+test('바뀐 내용은 확인 명령이 끝나고 실행자를 멈춘 뒤에 비교하고, 실패해도 그때까지 바뀐 것을 남긴다',async()=>{
+ for(const fail of [false,true]){
+  const cwd=folder(),c=codex(cwd,0,fail?8:1),got:any[]=[];writeFileSync(join(cwd,'a.ts'),'처음\n');c.on('command/exec',()=>writeFileSync(join(cwd,'a.ts'),'확인 명령이 바꿈\n'));c.on('turn',()=>writeFileSync(join(cwd,'a.ts'),'고침\n'));
+  const run=c.run({keep:false,changes:(v:any)=>{c.order.push('changes');got.push(v);}});if(fail)await assert.rejects(run,{message:'AGENT_CALL_LIMIT'});else await run;
+  assert.deepEqual(c.order.slice(-2),['stop','changes']);assert.equal(got.length,1);assert.match(got[0].files[0].diff,fail?/^-처음\n\+고침$/m:/^-처음\n\+확인 명령이 바꿈$/m);
+ }
+});
+test('로그인 정보가 나타난 대화에서는 바뀐 내용을 보내지 않고, 읽기 임무는 비교하지 않는다',async()=>{
+ const cwd=folder(),c=codex(cwd),got:any[]=[];writeFileSync(join(cwd,'a.ts'),'1\n');c.on('turn',()=>{writeFileSync(join(cwd,'a.ts'),'2\n');c.session.tokenSeen=true;});await assert.rejects(c.run({changes:(v:any)=>got.push(v)}),{message:'AGENT_ANSWER_WITHHELD'});assert.deepEqual(got[0].files,[{path:'a.ts',change:'MODIFIED',diff:null,omitted:'SECRET'}]);
+ const read=codex(cwd),none:any[]=[];await read.run({targets:null,watch:['a.ts'],checks:[],calls:null,changes:(v:any)=>none.push(v)}).catch(()=>{});assert.equal(none.length,0);
+});
+test('비교하지 못해도 답과 증거는 그대로 올라간다',async()=>{
+ const cwd=folder(),c=codex(cwd),got:any[]=[];writeFileSync(join(cwd,'a.ts'),'1\n');const v=await c.run({changes:()=>{got.push(1);throw Error('x');}});assert.equal(v.text,'끝');assert.ok(v.evidence);assert.equal(got.length,1);
 });

@@ -3,7 +3,7 @@ import type {PoolClient} from 'pg';
 import {canonicalJson} from '../../../../contracts/canonical.ts';
 import {isVersionRef} from '../../../../contracts/references.ts';
 import type {VersionRef} from '../../../../contracts/generated-types.ts';
-import {checkCommands,missionBodyHash,missionCalls,missionEnds,missionExchangeBytes,missionLimits,missionMinutes,missionProgress,missionRef,readMissionBody,readMissionEvent,readMissionExchange,readMissionReply,readMissionSnapshot,understandingChecks,understandingItems,understandingOf,type MissionSnapshot,type UnderstandingCheck} from '../../../../contracts/runtime/agent-mission-v1.ts';
+import {checkCommands,missionBodyHash,missionCalls,missionEnds,missionExchangeBytes,missionLimits,missionMinutes,missionProgress,missionRef,readMissionBody,readMissionEvent,readMissionExchange,readMissionReply,readMissionSnapshot,understandingChecks,understandingItems,understandingOf,workChanges,type MissionEvent,type MissionSnapshot,type UnderstandingCheck} from '../../../../contracts/runtime/agent-mission-v1.ts';
 import {readRunSnapshot,runRef,type RunStep} from '../../../../contracts/runtime/agent-run-v1.ts';
 import {recordV1,uuidV1} from '../../../../contracts/runtime/validation-v1.ts';
 import {readWriterHead} from '../../../../contracts/runtime/project-writer-authority-v1.ts';
@@ -138,9 +138,17 @@ export class AgentMissions{
  async list(token:string,pid:string,assignmentId:string){
   if(!uuidV1(pid)||!uuidV1(assignmentId))throw new AuthFailure('INPUT_INVALID',400);
   return this.access.authenticated(token,null,async(db,actor)=>({projectId:pid,assignmentId,busy:(await this.#rows(db,actor,pid,null)).some(r=>r.snapshot.assignmentRef.id!==assignmentId&&open(r)),items:(await this.#rows(db,actor,pid,assignmentId)).map((row,n,all)=>{
-   const events=row.events.map(readMissionEvent),answer=events.find(e=>e.kind==='ANSWERED');
+   /* 바뀐 내용은 있다는 것만 온다. */const events=row.events.map(e=>e.kind==='CHANGES'?e as MissionEvent:readMissionEvent(e)),answer=events.find(e=>e.kind==='ANSWERED');
    return{ref:row.ref,mode:row.snapshot.mode,targets:row.snapshot.mode==='WORK'?row.snapshot.targets:[],/* C4 때 만든 기록에는 없다. */checks:row.snapshot.mode==='WORK'?row.snapshot.checks??[]:[],assignmentRef:row.snapshot.assignmentRef,contextBundleRef:row.snapshot.contextBundleRef,previousRef:row.snapshot.previousRef,prompt:row.snapshot.prompt??null,auto:row.snapshot.mode==='WORK'?row.snapshot.auto??false:false,calls:row.snapshot.mode==='WORK'?row.snapshot.limits?.calls??null:null,run:row.snapshot.mode==='WORK'?row.snapshot.run??null:null,takeover:readOf(row.snapshot)?.record??null,changed:changedSince(events,all.slice(n+1).find(r=>r.snapshot.mode==='WORK'||r.events.some(e=>e.kind==='BASELINE'))?.events),requestedAt:row.snapshot.requestedAt,expiresAt:row.snapshot.expiresAt,progress:missionProgress(events.map(e=>e.kind),row.expired,row.review!==null,row.stopRequested),open:open(row),stopRequested:row.stopRequested,decisions:row.decisions,events,answer:answer?.kind==='ANSWERED'?answer.payload.text:null,understanding:answer?.kind==='ANSWERED'&&row.snapshot.mode==='READ'?understandingOf(answer.payload.text):null,review:row.review};
   }),observedAt:new Date().toISOString()}));
+ }
+ /** 파일 작업 하나의 바뀐 내용. 커질 수 있어 목록에 싣지 않고 사람이 펼칠 때 읽는다. */
+ async changes(token:string,pid:string,missionId:string){
+  if(!uuidV1(pid)||!uuidV1(missionId))throw new AuthFailure('INPUT_INVALID',400);
+  return this.access.authenticated(token,null,async(db,actor)=>{
+   const v=(await db.query('SELECT anvil.agent_mission_changes($1,$2,$3,$4,$5) AS v',[actor.authSession!.id,actor.actorId,actor.clientId,pid,missionId])).rows[0].v;if(v===null)throw new AuthFailure('NOT_FOUND',404);if(!workChanges(v))throw Error('MISSION_EVENT_INVALID');
+   return{projectId:pid,missionId,files:v.files,observedAt:new Date().toISOString()};
+  });
  }
  /** 등록된 PC의 왕복. 서명과 본문 해시가 맞을 때만 기록을 붙인다. */
  async exchange(input:unknown){

@@ -36,3 +36,20 @@ test('증거가 하나라도 빠지거나 확인 명령이 0으로 끝나지 않
     assert.equal((await admin.query('SELECT count(*)::int n FROM anvil.agent_mission_reviews WHERE project_id=$1 AND decision=$2', [qa.projectId, 'ACCEPTED'])).rows[0].n, 2);
   } finally { await admin.end(); await qa.close(); }
 });
+
+test('바뀐 내용은 파일 작업에 한 번만 받고, 목록에는 있는지만 알리고, 이전 작업의 것도 하나씩 읽으며, 합격 조건은 그대로다', async () => {
+  const w = await openWriterQa(600_000, [...assignmentOperations, ...missionOperations]), { qa } = w, m = missionQa(w), admin = await openAdmin();
+  try {
+    const { assignment } = await confirmedAssignment(qa); await m.active(['src/a.ts']); const asked = await m.understood(assignment.ref), start = () => [m.event(1, 'DELIVERED'), m.event(2, 'RECEIVED')], begin = async () => (await w.ok(m.work(assignment.ref, asked))).data.ref;
+    const first = await begin(); await m.exchange({ missionRef: first, events: [m.event(1, 'DELIVERED')] }); await code(m.send({ missionRef: first, events: [m.changes(2)] }), 'MISSION_EVENT_CONFLICT');
+    await m.exchange({ missionRef: first, events: [m.event(2, 'RECEIVED'), m.changes(3)] }); await code(m.send({ missionRef: first, events: [m.changes(4)] }), 'MISSION_EVENT_CONFLICT'); await m.exchange({ missionRef: first, events: [m.event(4, 'FAILED', { code: 'AGENT_CALL_LIMIT' })] });
+    // 가장 큰 기록도 DB의 한도 안이다.
+    const second = await begin(), big = [{ path: 'src/a.ts', change: 'ADDED', diff: '+' + '\u0001'.repeat(16_000), omitted: null }]; await m.exchange({ missionRef: second, events: [...start(), m.evidence(3), m.changes(4, big), m.answered(5)] });
+    const { items } = await m.list(assignment.ref.id), works = items.filter((v: any) => v.mode === 'WORK'); assert.deepEqual(works.map((v: any) => v.events.filter((e: any) => e.kind === 'CHANGES').map((e: any) => e.payload)), [[{}], [{}]]); assert(!items.find((v: any) => v.mode === 'READ').events.some((e: any) => e.kind === 'CHANGES'));
+    assert.deepEqual((await m.read(second.id)).json().files, big); const old = await m.read(first.id); assert.equal(old.statusCode, 200, old.body); assert.equal(old.json().files[0].diff, '@@ -0,0 +1,1 @@\n+새 줄'); assert.equal(old.json().missionId, first.id);
+    assert.equal((await m.read(asked.id)).statusCode, 404); assert.equal((await m.read('x')).statusCode, 400); const other = await m.read(first.id, '00000000-0000-4000-8000-000000000001'); assert([403, 404].includes(other.statusCode), other.body); assert.equal((await qa.app.inject({ method: 'GET', url: `/api/v1/projects/${qa.projectId}/agent-missions/changes?missionId=${first.id}`, headers: { host: qa.headers.host } })).statusCode, 401);
+    await w.ok(m.review(second, 'ACCEPTED'));
+    const read = (await w.ok(m.request(assignment.ref))).data.ref; await m.exchange({ missionRef: read, events: start() }); await code(m.send({ missionRef: read, events: [m.changes(3)] }), 'MISSION_EVENT_CONFLICT');
+    // 기록이 없는 옛 PC 프로그램의 결과도 그대로 합격할 수 있다는 것은 앞의 시험들이 확인한다.
+  } finally { await admin.end(); await qa.close(); }
+});

@@ -38,13 +38,13 @@ const answered=(n:number)=>({sequence:2,eventId:id(n+500),kind:'ANSWERED',at,pay
 const work=(n:number,output:string,exitCode:number|null=1,more:object={})=>({...base,mode:'WORK',targets:['a.ts'],checks:['npm test'],ref:ref(n),answer:'답',calls:50,events:[{sequence:1,eventId:id(n+400),kind:'EVIDENCE',at,payload:{files:[{path:'a.ts',before:h,after:h}],checks:[{command:'npm test',exitCode,output,startedAt:at,finishedAt:at,outputHash:h}],commit:null,agent:{version:'0.172.0',model:'m'}}},answered(n)],...more});
 const nodes=(n:MemoryNode):MemoryNode[]=>[n,...n.childNodes.flatMap(nodes)];
 async function settle(check:()=>boolean){for(const within=waitLimit();within();){if(check())return;await ui.React.act(async()=>{await new Promise<void>(r=>setImmediate(r));});}assert.fail('React 유한 정착 실패');}
-async function open(items:any[],post:(body:any)=>Response|Promise<Response>=()=>{throw Error('SYNTHETIC_LOST');}){
- const state={items,reads:0,sent:[] as any[]},container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);
- const transport=async(url:string,init?:RequestInit)=>{if(init?.method==='POST'){const body=JSON.parse(String(init.body));state.sent.push(body);return post(body);}if(String(url).includes('/agent-missions')){state.reads++;return Response.json({projectId:pid,assignmentId:id(4),busy:false,items:state.items,observedAt:at});}if(String(url).endsWith('/agent-runs'))return Response.json({projectId:pid,run:null,ready:[],observedAt:at});return Response.json({id:pid,participation:'OWNER',controlState:{actorId:id(2),clientId:id(3),generation:1,status:'HELD'}});};
+async function open(items:any[],post:(body:any)=>Response|Promise<Response>=()=>{throw Error('SYNTHETIC_LOST');},changes:(mission:string)=>any=()=>{throw Error('SYNTHETIC_LOST');}){
+ const state={items,reads:0,sent:[] as any[],opened:[] as string[]},container=document.createElement('div');document.body.appendChild(container);const root=ui.createRoot(container);
+ const transport=async(url:string,init?:RequestInit)=>{if(init?.method==='POST'){const body=JSON.parse(String(init.body));state.sent.push(body);return post(body);}if(String(url).includes('/agent-missions/changes')){const mission=new URL(String(url),'https://x').searchParams.get('missionId')!;state.opened.push(mission);return Response.json({projectId:pid,missionId:mission,observedAt:at,...changes(mission)});}if(String(url).includes('/agent-missions')){state.reads++;return Response.json({projectId:pid,assignmentId:id(4),busy:false,items:state.items,observedAt:at});}if(String(url).endsWith('/agent-runs'))return Response.json({projectId:pid,run:null,ready:[],observedAt:at});return Response.json({id:pid,participation:'OWNER',controlState:{actorId:id(2),clientId:id(3),generation:1,status:'HELD'}});};
  await ui.React.act(async()=>root.render(ui.React.createElement(ui.AgentMissionPanel,{client:new ui.ApiClient(transport),projectId:pid,assignmentRef:ref(4),session,onUnavailable:()=>{}})));
  const button=(name:string)=>nodes(container).find(n=>n.tagName==='BUTTON'&&n.textContent===name),area=()=>nodes(container).find(n=>n.tagName==='TEXTAREA');await settle(()=>!!button('고쳐 달라고 하기'));
  const props=(n:any)=>n[Object.keys(n).find(k=>k.startsWith('__reactProps$'))!];
- return{state,area,button,text:()=>area()?props(area()).value as string:null,click:async(name:string)=>{await ui.React.act(async()=>{props(button(name)).onClick();});},type:async(value:string)=>{const target={value};await ui.React.act(async()=>{props(area()).onChange({target,currentTarget:target});});},
+ return{state,area,button,all:()=>container.textContent as string,part:(label:string)=>nodes(container).find(n=>n.attributes.get('aria-label')===label),unfold:async(n:MemoryNode)=>{await ui.React.act(async()=>{props(n).onToggle({currentTarget:{open:true}});});},text:()=>area()?props(area()).value as string:null,click:async(name:string)=>{await ui.React.act(async()=>{props(button(name)).onClick();});},type:async(value:string)=>{const target={value};await ui.React.act(async()=>{props(area()).onChange({target,currentTarget:target});});},
   send:async()=>{const reads=state.reads;await ui.React.act(async()=>{props(nodes(container).find(n=>n.tagName==='FORM')).onSubmit({preventDefault(){}});});await settle(()=>state.reads>reads&&!nodes(container).some(n=>n.tagName==='TEXTAREA'&&props(n).disabled));},close:()=>ui.React.act(async()=>root.unmount())};
 }
 test('고쳐 달라고 하기를 누르면 실패한 명령과 출력이 채워지고, 누르기 전에는 아무것도 보내지 않는다',async()=>{
@@ -60,4 +60,25 @@ test('같은 결과에서는 취소하거나 보내지 못해도 적던 글이 �
 test('답을 잃은 사이 다음 결과가 나오면 칸을 닫고 이전 글을 새 결과에 쓰지 않는다',async()=>{
  const f=await open([work(5,'이전 출력')]);await f.click('고쳐 달라고 하기');await f.type('이전 결과에 적은 글');f.state.items=[work(6,'새 출력'),work(5,'이전 출력',1,{review:{decision:'REVISE',reason:'이전 결과에 적은 글',checks:null,reviewedAt:at}})];
  await f.send();assert.equal(f.state.sent.length,1);assert.equal(f.text(),null,'칸이 닫혀 있다');await f.click('고쳐 달라고 하기');assert.match(f.text()!,/새 출력/);assert.doesNotMatch(f.text()!,/이전/);await f.close();
+});
+
+/** 목록에는 내용 없이 있다는 것만 온다. */
+const seen=[{sequence:1,eventId:id(300),kind:'CHANGES',at,payload:{}},answered(5)];
+const diff={path:'a.ts',change:'MODIFIED',diff:'@@ -1,1 +1,1 @@\n-옛 줄\n+새 줄',omitted:null};
+test('파일 작업마다 바뀐 내용을 오래된 것부터 보이고, 마지막 작업만 바로 읽고 이전 것은 펼칠 때 읽는다',async()=>{
+ const f=await open([work(7,'x',1,{events:seen}),work(6,'x',1,{events:seen,review:{decision:'REVISE',reason:'고쳐',checks:null,reviewedAt:at}}),work(5,'x',1)],undefined,m=>({files:[{...diff,diff:diff.diff+m.slice(-1)}]}));
+ await settle(()=>f.all().includes('새 줄7'));assert.deepEqual(f.state.opened,[id(7)]);const box=f.part('바뀐 내용')!,rows=nodes(box).filter(n=>n.tagName==='DETAILS'&&/^(?:이전|마지막) 작업/.test(n.textContent));assert.deepEqual(rows.map(n=>n.textContent.slice(0,2)),['이전','이전','마지']);assert.match(rows[0]!.textContent,/기록되지 않음/);
+ await f.unfold(rows[1]!);await settle(()=>f.all().includes('새 줄6'));assert.deepEqual(f.state.opened,[id(7),id(6)]);await f.unfold(rows[1]!);assert.equal(f.state.opened.length,2);await f.close();
+});
+test('내용을 남기지 못한 파일은 이유를 보이고, 바뀐 파일이 없으면 없다고 적는다',async()=>{
+ const of=(omitted:string,path:string)=>({path,change:'MODIFIED',diff:null,omitted});
+ const f=await open([work(5,'x',1,{events:seen})],undefined,()=>({files:[of('SECRET','s'),of('NOT_TEXT','b'),of('TOO_LARGE','l'),of('INVISIBLE','e'),{path:'n',change:'ADDED',diff:'',omitted:null},{path:'z',change:'SAME',diff:null,omitted:null}]}));await settle(()=>f.all().includes('비밀번호나 키로 보이는'));
+ for(const t of ['글자 파일이 아니라','너무 커서','보이지 않는 글자만','빈 파일','그대로 · z'])assert(f.all().includes(t),t);await f.close();
+ const same=await open([work(5,'x',1,{events:seen})],undefined,()=>({files:[{path:'a.ts',change:'SAME',diff:null,omitted:null}]}));await settle(()=>same.all().includes('바뀐 파일이 없습니다'));await same.close();
+});
+test('바뀐 내용을 읽지 못하면 다시 읽을 수 있고, 형식이 다르거나 다른 작업의 답이면 보이지 않는다',async()=>{
+ let n=0;const f=await open([work(5,'x',1,{events:seen})],undefined,()=>++n===1?{files:[{...diff,omitted:'SECRET'}]}:n===2?{missionId:id(9),files:[diff]}:{files:[diff]});await settle(()=>!!f.button('다시 읽기'));assert(!f.all().includes('새 줄'));await f.click('다시 읽기');await settle(()=>!!f.button('다시 읽기')&&n===2);assert(!f.all().includes('새 줄'));await f.click('다시 읽기');await settle(()=>f.all().includes('새 줄'));await f.close();
+});
+test('이해 확인만 있거나 아직 하는 중인 작업은 바뀐 내용을 보이지 않는다',async()=>{
+ const read=await open([{...base,mode:'READ',targets:[],checks:[],ref:ref(5),answer:'답',events:[answered(5)]}]);assert.equal(read.part('바뀐 내용'),undefined);await read.close();
 });

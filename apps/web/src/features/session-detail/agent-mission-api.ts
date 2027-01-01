@@ -1,4 +1,4 @@
-import {workEvidence,type WorkEvidence} from '../../../../../contracts/runtime/agent-mission-v1.ts';
+import {workChanges,workEvidence,type WorkChanges,type WorkEvidence} from '../../../../../contracts/runtime/agent-mission-v1.ts';
 import {ApiClient,ApiError} from '../../api/client.ts';
 import type {DocumentSession} from '../design-trace/editor-api.ts';
 import type {PlanRef} from '../design-trace/work-plan-api.ts';
@@ -32,6 +32,13 @@ function valid(v:any,assignment:PlanRef):v is MissionItem{
 export async function readMissions(client:ApiClient,projectId:string,assignment:PlanRef):Promise<{items:MissionItem[];/** 연결된 PC가 이 프로젝트의 다른 임무를 하고 있다. */busy:boolean}>{
  const v=await client.get<any>(`/api/v1/projects/${projectId}/agent-missions?assignmentId=${assignment.id}`);
  if(!exact(v,['projectId','assignmentId','busy','items','observedAt'])||typeof v.busy!=='boolean'||v.projectId!==projectId||v.assignmentId!==assignment.id||!Array.isArray(v.items)||!v.items.every((i:any)=>valid(i,assignment)))throw new ApiError('RESPONSE_INVALID');return{items:v.items,busy:v.busy};
+}
+/** 바뀐 내용의 기록이 있는지. 목록에는 내용 없이 오고, 내용은 따로 읽는다. */
+export const hasChanges=(v:MissionItem)=>v.events.some(e=>e.kind==='CHANGES');
+/** 파일 작업 하나에서 PC가 직접 비교한 바뀐 내용. */
+export async function readChanges(client:ApiClient,projectId:string,missionId:string):Promise<WorkChanges['files']>{
+ const v=await client.get<any>(`/api/v1/projects/${projectId}/agent-missions/changes?missionId=${missionId}`);
+ if(!exact(v,['projectId','missionId','files','observedAt'])||v.projectId!==projectId||v.missionId!==missionId||!workChanges({files:v.files}))throw new ApiError('RESPONSE_INVALID');return v.files;
 }
 const validRun=(v:any)=>exact(v,['ref','requestedAt','minutes','calls','auto','end','steps'])&&reference(v.ref)&&time(v.requestedAt)&&count(v.minutes)&&count(v.calls)&&typeof v.auto==='boolean'&&(v.end===null||exact(v.end,['step','reason'])&&count(v.end.step)&&typeof v.end.reason==='string')
  &&Array.isArray(v.steps)&&v.steps.length>0&&v.steps.every((s:any)=>exact(s,['title','assignmentRef','draftRef','pause','progress'])&&typeof s.title==='string'&&reference(s.assignmentRef)&&reference(s.draftRef)&&typeof s.pause==='boolean'&&text(s.progress));
