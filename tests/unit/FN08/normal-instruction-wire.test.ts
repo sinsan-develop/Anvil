@@ -117,6 +117,8 @@ test('wire 재검산에서 짧아진 current 기한의 timer가 pending driver�
    if(timer)queueMicrotask(timer.callback);
    return new Promise(r=>signal.addEventListener('abort',()=>{aborted=true;r(response());},{once:true}));
   }}});
+  // 짧아진 기한으로 다시 건 타이머를 직접 부른다. 실제 시간이 지나 먼저 끝나지 않게 시계를 멈춘다.
+  const tick=performance.now();t.mock.method(performance,'now',()=>tick);
   const out=await c.dispatch(f.item.envelope,p,wire,f.signal);assert.equal(out.state,'UNKNOWN');assert.equal(calls,1);assert.equal(aborted,true);assert.equal(shorter,true);
  }finally{t.mock.restoreAll();await f.h.close();}
 });

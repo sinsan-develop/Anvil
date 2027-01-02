@@ -29,6 +29,10 @@ test('활성 요청이 오면 한 번만 띄우고 살아 있음을 보고한다
  w.phase('ACTIVE');w.ask('EXTEND');await w.agent.step();assert.deepEqual(w.calls,['start']);assert.equal(w.sent.length,4);
  w.set(0);w.ask('EXTEND');await w.agent.step();assert.deepEqual(w.calls,['start']);assert.ok(!w.sent.slice(4).some(v=>v.report.purpose==='WRITER_AUTHORITY'));assert.match(w.messages.at(-1)!,/끝나 있어/);
 });
+test('끝난 실행자의 같은 연장 요청에는 한 번만 안내하고 새 요청에는 다시 안내한다',async()=>{
+ const w=world(),said=()=>w.messages.filter(m=>/끝나 있어/.test(m)).length;w.phase('ACTIVE');w.ask('EXTEND');for(let i=0;i<3;i++)await w.agent.step();assert.equal(said(),1);
+ w.ask('EXTEND');await w.agent.step();assert.equal(said(),2);assert.deepEqual(w.calls,[]);assert.ok(!w.sent.some(v=>v.report.purpose==='WRITER_AUTHORITY'));
+});
 test('파일 작업 중에는 쓰기 문이 열렸다고 알리며 연장하고, 회수할 때는 끝난 뒤에만 닫혔다고 알린다',async()=>{
  const w=world({count:2,writing:true});w.phase('ACTIVE');w.ask('EXTEND');await w.agent.step();assert.deepEqual(w.sent.map(v=>v.facts.writeGate),['OPEN','OPEN']);
  w.phase('RECLAIM_PENDING');w.ask('RECLAIM');await w.agent.step();assert.deepEqual(w.calls,['stop']);assert.deepEqual(w.sent.slice(2).map(v=>[v.facts.trackedProcesses,v.facts.writeGate]),[[0,'CLOSED'],[0,'CLOSED']]);

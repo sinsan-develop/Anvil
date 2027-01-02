@@ -15,7 +15,7 @@ const unsure=new Set(['CONNECTOR_RESULT_UNKNOWN','CONNECTOR_HTTPS_TIMEOUT']);
 export interface WriterAgentOptions{identity:WriterIdentity;runtime:WriterRuntimeV1;process:AgentProcess;server:WriterServer;/** 지금 파일 작업 임무를 하고 있는지 */writing?:()=>boolean;notify:(message:string)=>void;now?:()=>number}
 /** 서버의 요청을 하나씩 확인하고, 직접 센 사실이 물음에 맞을 때만 보고한다. 쓰기 문은 파일 작업 임무를 하는 동안만 열려 있다. */
 export class WriterAgent{
- readonly #o:WriterAgentOptions;#stopped=false;/** 마지막으로 확인한 쓰기 기한. 두 시계 중 하나라도 지나면 끝난 것이다. */#until:{wall:number;elapsed:number}|null=null;#ended=false;/** 마지막 답의 서버 시각과 그때의 경과 시간. */#served={at:0,elapsed:0};
+ readonly #o:WriterAgentOptions;#stopped=false;/** 마지막으로 확인한 쓰기 기한. 두 시계 중 하나라도 지나면 끝난 것이다. */#until:{wall:number;elapsed:number}|null=null;#ended=false;/** 마지막 답의 서버 시각과 그때의 경과 시간. */#served={at:0,elapsed:0};/** 실행자가 이미 끝났다고 안내한 요청. 같은 요청은 기한까지 계속 온다. */#noticed:string|null=null;
  constructor(o:WriterAgentOptions){this.#o=o;}
  /** 쓰기 기한이 지나 실행자를 멈춘 상태인지. */
  get expired(){return this.#ended;}
@@ -47,7 +47,11 @@ export class WriterAgent{
    if(stage==='RECLAIM'&&!this.#stopped&&await process.count()!==0){this.#stopped=true;await process.stop();}
    const count=await process.count();if(count===null){notify('확인 안 됨: 남은 프로세스를 셀 수 없어 보고하지 않았습니다.');continue;}
    const facts:WriterFactsV1={schemaVersion:1,runtime,trackedProcesses:count,writeGate:count&&this.#o.writing?.()?'OPEN':'CLOSED'};
-   if(!writerAssertionOf(request.snapshot.payload.purpose,stage,facts)){notify(count?`확인 안 됨: 프로세스 ${count}개가 남아 있어 새 쓰기를 계속 막습니다.`:'실행자가 이미 끝나 있어 연장하지 않았습니다. 화면에서 회수해 주세요.');continue;}
+   if(!writerAssertionOf(request.snapshot.payload.purpose,stage,facts)){
+    if(count)notify(`확인 안 됨: 프로세스 ${count}개가 남아 있어 새 쓰기를 계속 막습니다.`);
+    else if(this.#noticed!==request.ref.id){this.#noticed=request.ref.id;notify('실행자가 이미 끝나 있어 연장하지 않았습니다. 화면에서 회수해 주세요.');}
+    continue;
+   }
    // 켜는 데 오래 걸려 기한이 지났으면 서버는 근거가 맞지 않는다고만 답한다. 그 이유를 구별해 준다.
    const late=(ms:number)=>this.#served.at+performance.now()-this.#served.elapsed+ms>=Date.parse(request.snapshot.expiresAt);
    if(late(0))throw Error('WRITER_DEADLINE');await server.observe(this.#report(request,facts),facts).catch((e:Error)=>{throw e.message==='WRITER_PROOF_INVALID'&&late(5000)?Error('WRITER_DEADLINE'):e;});if(stage==='ACTIVATE')activated=true;

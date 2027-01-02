@@ -20,7 +20,7 @@ windowsTest('BOM·CRLF·바이너리 바이트를 실제 보관하고 독립 재
     const bytes=Buffer.from([239,187,191,65,13,10,0,255]);await put('data.bin',bytes);
     const input=await inputFor(root,parent);input.source.limits.maxTotalBytes=bytes.length;input.source.limits.maxFileBytes=bytes.length;
     const result=await createFileBundle(input);
-    assert.equal(result.complete,true);assert.equal(result.state,'complete');
+    assert.equal(result.complete,true,JSON.stringify({manifest:input.manifest.issues,bundle:result.issues}));assert.equal(result.state,'complete');
     const actual=await fs.readFile(path.join(parent,'bundle/payload/data.bin'));
     assert.deepEqual(actual,bytes);assert.equal(createHash('sha256').update(actual).digest('hex'),input.manifest.entries[0]!.sha256);
     assert.deepEqual(JSON.parse(await fs.readFile(path.join(parent,'bundle/manifest.json'),'utf8')),input.manifest);
