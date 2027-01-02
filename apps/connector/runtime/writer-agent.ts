@@ -25,10 +25,10 @@ export class WriterAgent{
   if(this.#ended||this.#left()>0)return;this.#ended=true;if(await this.#o.process.count()!==0)await this.#o.process.stop();const n=await this.#o.process.count();
   this.#o.notify(`쓰기 기한이 지나 실행자를 멈췄습니다. ${n===null?'남은 프로세스는 셀 수 없습니다(확인 안 됨).':`남은 프로세스 ${n}개.`} 화면에서 회수해 주세요.`);
  }
- /** 답이 늦어도 기한에는 멈춘다. */
- async #read(){
-  await this.#expire();const wall=(this.#o.now??Date.now)(),elapsed=performance.now(),left=this.#left();let expiring:Promise<void>|undefined;
-  const timer=!this.#ended&&left<60_000?setTimeout(()=>{expiring=this.#expire();expiring.catch(()=>{});},Math.max(0,left)+1):undefined;
+ /** 답이 늦어도 기한에는 멈춘다. 방금 활성이 됐으면 아는 기한이 옛 예약 것이므로 새 기한을 받은 뒤에 판단한다. */
+ async #read(activated=false){
+  if(!activated)await this.#expire();const wall=(this.#o.now??Date.now)(),elapsed=performance.now(),left=this.#left();let expiring:Promise<void>|undefined;
+  const timer=!activated&&!this.#ended&&left<60_000?setTimeout(()=>{expiring=this.#expire();expiring.catch(()=>{});},Math.max(0,left)+1):undefined;
   let state;try{state=await this.#o.server.requests();}finally{clearTimeout(timer);await expiring;}
   this.#served={at:Date.parse(state.observedAt),elapsed:performance.now()};
   const head=state.head?.snapshot;if(head&&['RESERVED','ACTIVE','RECLAIM_PENDING'].includes(head.phase)){const left=Date.parse(head.expiresAt)-Date.parse(state.observedAt);this.#until={wall:wall+left,elapsed:elapsed+left};if(left>0)this.#ended=false;}else this.#until=null;
@@ -56,7 +56,7 @@ export class WriterAgent{
    if(started&&!unsure.has((error as Error).message))await process.stop();throw error;
   }
   // 활성이 되면 기한이 예약 때보다 길어진다. 바로 다시 읽어 짧은 예약 기한으로 멈추지 않게 한다.
-  if(activated)state=await this.#read();
+  if(activated)state=await this.#read(true);
   return {phase:state.head?.snapshot.phase??null,expiresAt:state.head?.snapshot.expiresAt??null,processes:await process.count()};
  }
  #report(request:WriterEvent,facts:WriterFactsV1):WriterReport{
