@@ -75,3 +75,8 @@ test('assignmentInventory 원입력·명령2MiB이내 생성초안snapshot초과
 });
 
 test('assignmentInventory 정상 child 검토·내용확정은 기존 동일형식으로 수집한다',async()=>{for(const mode of ['childReview','childConfirm']){const f=fixture();if(mode==='childReview'){const review=f.review(f.child),r=await f.run();assert(r.reviews.some((v:any)=>v.ref.id===review.ref.id));}else{const c=f.draft(null,{...clone(f.d1.snapshot.definition),parentAssignmentRef:f.c1.ref}),confirmation=f.confirmation(c,[f.review(c)]),r=await f.run();assert(r.confirmations.some((v:any)=>canonicalJson(v.ref)===canonicalJson(confirmation.ref)));}assert.equal(f.state.rr,0);}});
+test('assignmentInventory 계획의 허용 파일로 확정한 임무는 받고, 하위 임무는 파일 범위 없이 확정됐으면 거절한다',async()=>{
+ const f=fixture(),d=f.draft(null,{allowedScopes:[]}),r=f.review(d);assert(d.snapshot.readinessIssues.some((i:any)=>i.code==='SOURCE_SCOPE_MISSING'));f.confirmation(d,[r]);
+ const v=await f.run();assert(v.confirmations.some((c:any)=>c.ref.id===d.ref.id));
+ const g=fixture(),child=g.draft(null,{parentAssignmentRef:clone(g.c1.ref),allowedScopes:[]}),cr=g.review(child);g.confirmation(child,[cr]);await assert.rejects(g.run(),rejected(503));
+});

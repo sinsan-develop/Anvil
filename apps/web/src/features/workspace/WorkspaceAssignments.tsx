@@ -186,7 +186,7 @@ export function WorkspaceAssignments({mobile=false,providedDefinitionReport=null
 
 function AssignmentConditions({ snapshot }: { snapshot: AssignmentDraftView['snapshot'] }) {
   const value = snapshot.definition;
-  return <section aria-label="임무 고정 조건"><div className="title-row"><h5>고정 임무 전체 조건</h5><Help><span>저장 당시 고정 원문입니다.</span><span>참조와 범위 표시는 현재 권한·환경·예산·능력 검증이나 실행 허가가 아닙니다.</span></Help></div><dl>
+  return <section aria-label="임무 고정 조건"><div className="title-row"><h5>고정 임무 전체 조건</h5><Help><span>저장 당시 고정 원문입니다.</span><span>참조와 범위 표시는 현재 권한·환경·예산·능력 검증이나 실행 허가가 아닙니다.</span><span>상위가 없는 임무에 소스 범위가 없으면 작업계획의 허용 파일이 바꿀 파일이 됩니다. 확정할 때 목록을 보여 줍니다.</span></Help></div><dl>
     {([['goal', '목표'], ['purpose', '목적'], ['ownerRole', '책임 역할'], ['integrationResponsibility', '통합 책임']] as const).map(([field, label]) => <div key={field}><dt>{label}</dt><dd><pre>{value[field] || '미입력'}</pre></dd></div>)}
     <div><dt>업무 · 방법론 단계</dt><dd>{value.taskRef.taskCode} · {value.taskRef.nodeId}</dd></div>
     {([['inputs', '입력'], ['outputs', '산출물'], ['acceptanceCriteria', '완료 조건'], ['verificationRequirements', '검증 조건'], ['included', '포함 범위'], ['excluded', '제외 범위'], ['requiredCapabilities', '필요 능력']] as const).map(([field, label]) => <div key={field}><dt>{label}</dt><dd>{value[field].length ? <ul>{value[field].map((text, index) => <li key={index}><pre>{text || '미입력'}</pre></li>)}</ul> : '미입력'}</dd></div>)}

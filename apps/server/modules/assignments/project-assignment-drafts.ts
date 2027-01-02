@@ -13,6 +13,7 @@ import { assertAssignmentRoot, readAssignmentDraftInput, type AssignmentDraftInp
 import { ProjectAssignmentConfirmations } from './project-assignment-confirmations.ts';
 import { inspectSourceScopeContainment } from './source-scope-containment.ts';
 import { assertReadAccess, grantCore, humanRead, type ReadAccess } from '../context/read-access.ts';
+import { exactFilesV1 } from '../../../../contracts/runtime/mission-files-v1.ts';
 
 const same = (one: unknown, two: unknown) => canonicalJson(one) === canonicalJson(two);
 const uuid = (id: unknown) => isVersionRef({ id, version: 1, contentHash: '0'.repeat(64) });
@@ -118,6 +119,12 @@ export class ProjectAssignmentDrafts {
       if (!same(issues, snapshot.readinessIssues) || (version === 1 ? snapshot.previousRef !== null : !isVersionRef(snapshot.previousRef) || snapshot.previousRef.id !== id || snapshot.previousRef.version !== version - 1)) throw Error();
     } catch { throw new AuthFailure('ASSIGNMENT_INTEGRITY_FAILED', 503); }
     return { projectId, ref, snapshot, headVersion: Number(row.head_version), sourceCurrentness: 'NOT_RECHECKED', observedAt: new Date().toISOString() };
+  }
+  /** 파일 범위가 없는 임무가 쓸 계획의 허용 파일. 쓸 수 없으면 null이다. */
+  async planFiles(db: PoolClient, actor: AuthenticatedIdentity, projectId: string, definition: AssignmentDraftInput['definition']): Promise<string[] | null> {
+    if (definition.allowedScopes.length || definition.parentAssignmentRef !== null) return null;
+    const { planRef, taskCode } = definition.taskRef, plan = await this.plans.read(db, actor, projectId, planRef.id, planRef.version);
+    return same(plan.ref, planRef) ? exactFilesV1(plan.tasks.find((item: any) => item.taskCode === taskCode)?.allowedFileRefs) : null;
   }
   async read(db: PoolClient, actor: AuthenticatedIdentity, projectId: string, id: string, version: number) {
     await projectMember(db, actor, projectId);

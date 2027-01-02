@@ -5,11 +5,21 @@ import {readHumanRegistration} from '../connections/trust-api.ts';
 import {prepareBoundary,prepareRevoke,readWriterControl,sendWriterCommand,writerHeld} from '../connections/writer-control-api.ts';
 import {documentControl,type DocumentSession} from '../design-trace/editor-api.ts';
 import type {PlanRef} from '../design-trace/work-plan-api.ts';
+import {exactFilesV1,missionTargetsV1} from '../../../../../contracts/runtime/mission-files-v1.ts';
+import type {SessionDetail} from './api.ts';
+import {readAssignmentPlanOriginal} from './assignment-plan-original.ts';
 import {readMissions,requestWork,startRun} from './agent-mission-api.ts';
 
 export type WorkStep='남은 권한 회수 중'|'파일 범위 확인 중'|'쓰기 권한 받는 중'|'작업 맡기는 중';
 /** 확정한 임무가 바꿔도 된다고 적은 파일. */
 export const writeTargets=(definition:{allowedScopes:{targets:{relativePath:string;access:string}[]}[]}):string[]=>[...new Set(definition.allowedScopes.flatMap(s=>s.targets.filter(t=>t.access==='WRITE').map(t=>t.relativePath)))];
+/** 임무만 보고 알 수 있는 바꿀 파일. 확정한 계획에서 읽어야 하면 null. */
+export const ownTargets=({allowedScopes,parentAssignmentRef}:{allowedScopes:{targets:{relativePath:string;access:string}[]}[];parentAssignmentRef:unknown}):string[]|null=>allowedScopes.length||parentAssignmentRef!==null?writeTargets({allowedScopes}):null;
+/** 작업 시작 전에 보여 줄 바꿀 파일. 화면을 떠났으면 null. */
+export async function readWorkTargets(client:ApiClient,detail:Pick<SessionDetail,'projectId'|'draft'|'confirmed'>,active:()=>boolean=()=>true):Promise<string[]|null>{
+ const {definition}=detail.confirmed!.snapshot,own=ownTargets(definition);if(own)return own;
+ const plan=await readAssignmentPlanOriginal(client,detail,active);return plan&&missionTargetsV1(definition,exactFilesV1(plan.tasks.find(t=>t.taskCode===definition.taskRef.taskCode)!.allowedFileRefs));
+}
 export interface WorkOptions{client:ApiClient;/** 비밀번호를 방금 확인한 로그인 */session:DocumentSession;projectId:string;assignmentRef:PlanRef;understandingRef:PlanRef;targets:string[];/** 끝난 뒤 PC가 실행할 확인 명령 */checks:string[];/** 이어서 할 임무와 한도. 없으면 이 임무 하나를 기본 한도로 한다 */run?:{next:{assignmentRef:PlanRef;understandingRef:PlanRef;targets:string[];checks:string[]}[];minutes:number;calls:number;auto:boolean}|null;onStep:(step:WorkStep)=>void;active?:()=>boolean;sleep?:(ms:number)=>Promise<void>;now?:()=>number}
 const pause=(ms:number)=>new Promise<void>(done=>{setTimeout(done,ms);}),/** 관측 요청의 기한(120초)보다 조금 길게 기다린다. */waitMs=130_000,totalMs=300_000;
 /** 남은 권한 회수, 파일 범위 확인, 쓰기 예약, 임무 전달을 차례로 한다. 매번 서버의 지금 상태를 보고 다음 일을 정하므로 도중에 끊겨도 다시 누르면 된다. */

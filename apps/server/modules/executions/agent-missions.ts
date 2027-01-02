@@ -5,6 +5,7 @@ import {isVersionRef} from '../../../../contracts/references.ts';
 import type {VersionRef} from '../../../../contracts/generated-types.ts';
 import {checkCommands,draftOf,missionBodyHash,missionCalls,missionEnds,missionExchangeBytes,missionLimits,missionMinutes,missionProgress,missionRef,readMissionBody,readMissionEvent,readMissionExchange,readMissionReply,readMissionSnapshot,understandingChecks,understandingItems,understandingOf,workChanges,type MissionEvent,type MissionSnapshot,type UnderstandingCheck,type WorkChanges,type WorkEvidence} from '../../../../contracts/runtime/agent-mission-v1.ts';
 import {readRunSnapshot,runRef,type RunStep} from '../../../../contracts/runtime/agent-run-v1.ts';
+import {missionTargetsV1} from '../../../../contracts/runtime/mission-files-v1.ts';
 import {recordV1,uuidV1} from '../../../../contracts/runtime/validation-v1.ts';
 import {readWriterHead} from '../../../../contracts/runtime/project-writer-authority-v1.ts';
 import type {WriterRuntimeV1} from '../../../../contracts/runtime/writer-connector-v1.ts';
@@ -34,7 +35,7 @@ export function changedSince(now:readonly {kind:string;payload:any}[],before:rea
  const old=end?.map(f=>[f.path,f.after] as const)??start?.map(f=>[f.path,f.hash] as const);if(!files||!old)return null;const known=new Map(old);
  return{since:end?'FINISHED':'STARTED',paths:files.filter(f=>known.has(f.path)&&known.get(f.path)!==f.hash).map(f=>f.path)};
 }
-const writeTargets=(d:{allowedScopes:{targets:{relativePath:string;access:string}[]}[]})=>d.allowedScopes.flatMap(s=>s.targets.filter(t=>t.access==='WRITE').map(t=>t.relativePath)),readOf=(s:StoredSnapshot)=>s.mode==='READ'?s.takeover:undefined;
+const readOf=(s:StoredSnapshot)=>s.mode==='READ'?s.takeover:undefined;
 /** 고칠 점에 항목별 판정을 함께 적는다. */
 const reasonOf=(r:{reason:string;checks:UnderstandingCheck[]|null})=>[r.reason,...(r.checks??[]).filter(c=>c.judgement!=='MATCH').map(c=>`- ${understandingItems.find(([code])=>code===c.code)![1]}: ${c.judgement==='MISMATCH'?'다름':'부족'} · ${c.reason}`)].join('\n');
 /** 이해 확인(READ)과 파일 작업(WORK) 임무. 실제 실행은 등록된 PC가 한다. 서버는 PC가 보낸 기록만 상태로 보여 준다. */
@@ -60,7 +61,7 @@ export class AgentMissions{
   const assignment=await this.confirmations.read(db,actor,pid,ref.id,ref.version);if(!same(assignment.ref,ref))throw new AuthFailure('NOT_FOUND',404);await this.confirmations.drafts.current(db,actor,pid,assignment.snapshot.draftRef);
   const state=(await db.query('SELECT anvil.writer_authority_read($1,$2,$3,$4) AS state',[actor.authSession!.id,actor.actorId,actor.clientId,pid])).rows[0].state.head;if(state===null)throw new AuthFailure('MISSION_PC_REQUIRED',409);
   const head=readWriterHead(state),registration=await registrationRow(db,pid,head.snapshot.registrationRef.id);if(!registration.active)throw new AuthFailure(registration.revoked?'MISSION_PC_REQUIRED':'WRITER_REGISTRATION_PAUSED',409);
-  return{assignment,head,registration};
+  const planFiles=await this.confirmations.drafts.planFiles?.(db,actor,pid,assignment.snapshot.definition)??null;return{assignment,head,registration,planFiles};
  }
  async #context(db:PoolClient,actor:AuthenticatedIdentity,pid:string,assignmentRef:VersionRef,ref:VersionRef|null){return ref===null?null:startContextBody(await this.contexts.readStartSource(db,actor,pid,ref),{contextBundleRef:ref,assignmentRef});}
  async #save(db:PoolClient,actor:AuthenticatedIdentity,request:ProjectCommand,policyRef:VersionRef,more:Record<string,unknown>,status:string,purpose:string,minutes:number=missionLimits.minutes){
@@ -71,12 +72,12 @@ export class AgentMissions{
  }
  async #request(db:PoolClient,actor:AuthenticatedIdentity,request:ProjectCommand,policyRef:VersionRef){
   const p=request.payload,pid=request.projectId;if(!recordV1(p,['assignmentRef','contextBundleRef',...(p?.takeover===true?['takeover']:[])])||!isVersionRef(p.assignmentRef)||p.contextBundleRef!==null&&!isVersionRef(p.contextBundleRef))throw new AuthFailure('MISSION_INPUT_INVALID',422);
-  const {assignment,registration}=await this.#basis(db,actor,pid,p.assignmentRef),context=await this.#context(db,actor,pid,assignment.ref,p.contextBundleRef);
+  const {assignment,registration,planFiles}=await this.#basis(db,actor,pid,p.assignmentRef),context=await this.#context(db,actor,pid,assignment.ref,p.contextBundleRef);
   const rows=await this.#rows(db,actor,pid,assignment.ref.id),last=rows.find(m=>m.snapshot.mode==='READ'),revise=last?.review?.decision==='REVISE'?last:null,{definition}=assignment.snapshot;
   // 이어받기를 고쳐 달라고 했으면 고친 답도 이어받기다.
   const from=p.takeover===true||revise!==null&&readOf(revise.snapshot)!==undefined;if(from&&!rows.length)throw new AuthFailure('MISSION_TAKEOVER_EMPTY',409);
-  const takeover=from?{targets:writeTargets(definition),record:takeoverRecord(rows,definition)}:null;
-  const prompt=missionPrompt({definition,context,...(takeover?{record:takeover.record}:{}),previous:revise?{answer:revise.events.find(e=>e.kind==='ANSWERED')!.payload.text,reason:reasonOf(revise.review!)}:null});
+  const takeover=from?{targets:missionTargetsV1(definition,planFiles),record:takeoverRecord(rows,definition)}:null;
+  const prompt=missionPrompt({definition,context,planFiles,...(takeover?{record:takeover.record}:{}),previous:revise?{answer:revise.events.find(e=>e.kind==='ANSWERED')!.payload.text,reason:reasonOf(revise.review!)}:null});
   return this.#save(db,actor,request,policyRef,{mode:'READ',assignmentRef:assignment.ref,contextBundleRef:p.contextBundleRef,previousRef:revise?.ref??(takeover?rows[0]!.ref:null),registrationRef:registration.ref,prompt,...(takeover?{takeover}:{})},'AGENT_MISSION_REQUESTED','READ_ONLY_AGENT_MISSION');
  }
  /** 끝난 파일 작업의 검수 초안. 읽기 전용이라 읽기 임무와 같은 권한을 쓴다. 대상이 맞는지는 DB가 마지막으로 본다. */
@@ -122,9 +123,9 @@ export class AgentMissions{
  }
  /** 임무 하나를 지금의 확정본, 통과한 이해 확인, 마지막 결과로 묶는다. */
  async step(db:PoolClient,actor:AuthenticatedIdentity,pid:string,p:{assignmentRef:VersionRef;understandingRef:VersionRef;checks:string[]}){
-  const {assignment,head,registration}=await this.#basis(db,actor,pid,p.assignmentRef),rows=await this.#rows(db,actor,pid,assignment.ref.id),last=rows.find(m=>m.snapshot.mode==='READ'),work=rows.find(m=>m.snapshot.mode==='WORK'),answered=rows.find(m=>m.snapshot.mode==='WORK'&&m.events.some(e=>e.kind==='ANSWERED')),/* 고치다 끊긴 작업이 있어도 고쳐 달라고 한 이유를 잃지 않는다. */revise=answered?.review?.decision==='REVISE'?answered:null,broken=work&&!work.events.some(e=>e.kind==='ANSWERED')?work:null;
+  const {assignment,head,registration,planFiles}=await this.#basis(db,actor,pid,p.assignmentRef),rows=await this.#rows(db,actor,pid,assignment.ref.id),last=rows.find(m=>m.snapshot.mode==='READ'),work=rows.find(m=>m.snapshot.mode==='WORK'),answered=rows.find(m=>m.snapshot.mode==='WORK'&&m.events.some(e=>e.kind==='ANSWERED')),/* 고치다 끊긴 작업이 있어도 고쳐 달라고 한 이유를 잃지 않는다. */revise=answered?.review?.decision==='REVISE'?answered:null,broken=work&&!work.events.some(e=>e.kind==='ANSWERED')?work:null;
   if(!last||!same(last.ref,p.understandingRef)||last.review?.decision!=='ACCEPTED')throw new AuthFailure('MISSION_UNDERSTANDING_REQUIRED',409);if(head.snapshot.leaseId===null)throw new AuthFailure('MISSION_WRITER_REQUIRED',409);
-  const targets=writeTargets(assignment.snapshot.definition);if(!targets.length)throw new AuthFailure('MISSION_SCOPE_CONFLICT',409);
+  const targets=missionTargetsV1(assignment.snapshot.definition,planFiles);if(!targets.length)throw new AuthFailure('MISSION_SCOPE_CONFLICT',409);
   const {contextBundleRef}=last.snapshot,prompt=workPrompt({definition:assignment.snapshot.definition,context:await this.#context(db,actor,pid,assignment.ref,contextBundleRef),understanding:last.events.find(e=>e.kind==='ANSWERED')!.payload.text,targets,checks:p.checks,interrupted:broken!==null,...(readOf(last.snapshot)?{record:readOf(last.snapshot)!.record}:{}),previous:revise?{answer:revise.events.find(e=>e.kind==='ANSWERED')!.payload.text,reason:revise.review!.reason}:null});
   return{step:{assignmentRef:assignment.ref,contextBundleRef,previousRef:(broken??revise)?.ref??null,prompt,understandingRef:last.ref,targets,checks:p.checks},title:assignment.snapshot.definition.goal as string,nodeId:assignment.snapshot.definition.taskRef.nodeId as string,registration,leaseId:head.snapshot.leaseId};
  }

@@ -25,7 +25,7 @@ test('확인 명령은 이전 것을 채워 두고, 증거는 종료 코드와 �
  for(const part of ['새로 생김 · a.ts','그대로 · b.ts','없음 · c.ts','종료 코드 1','&lt;실패&gt;','시간 안에 끝나지 않음','commit 그대로'])assert.ok(html.includes(part),part+html);
 });
 test('이어서 할 임무는 다른 임무만 고를 수 있고, 남은 명령 수가 없으면 시작할 수 없다',()=>{
- const html=section({ready:[ready(1,{usedCalls:12}),ready(3)]});assert.match(html,/임무 3/);assert.doesNotMatch(html,/임무 1</);assert.match(html,/max="38"[^>]*value="38"|value="38"[^>]*max="38"/);assert.match(html,/묻지 않기/);assert.doesNotMatch(html,/<details open/);
+ const html=section({ready:[ready(1,{usedCalls:12}),ready(3)]});assert.match(html,/임무 3/);assert.match(html,/바꿀 파일: b\.ts/);assert.doesNotMatch(html,/임무 1</);assert.match(html,/max="38"[^>]*value="38"|value="38"[^>]*max="38"/);assert.match(html,/묻지 않기/);assert.doesNotMatch(html,/<details open/);
  assert.match(section({ready:[ready(1,{usedCalls:50})]}),/명령을 더 실행할 수 없습니다/);
 });
 test('이어서 하기는 어디까지 했고 왜 멈췄는지, 어디서 사람을 기다리는지 보여 준다',()=>{

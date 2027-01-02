@@ -16,8 +16,8 @@ import type { openDefinitionQa } from './definition-journey.ts';
 /** confirmedAssignment에 필요한 자동 허용 연산. */
 export const assignmentOperations = ['uploadArtifact', 'saveDocumentDraft', 'recordContentReview', 'confirmDocument', 'indexDesignDocument', 'saveWorkPlanDraft', 'confirmWorkPlan', 'prepareAssignment', 'reviewAssignmentContent', 'confirmAssignment'];
 
-/** 설계·계획 문서부터 임무 확정까지 실제 API로 거친다. */
-export async function confirmedAssignment(qa: Awaited<ReturnType<typeof openDefinitionQa>>, files = ['src/a.ts']) {
+/** 설계·계획 문서부터 임무 확정까지 실제 API로 거친다. fromPlan이면 화면처럼 임무에 파일 범위를 넣지 않고 계획의 허용 파일에 맡긴다. */
+export async function confirmedAssignment(qa: Awaited<ReturnType<typeof openDefinitionQa>>, files = ['src/a.ts'], fromPlan = false) {
   const { projectId: project, user, own, headers, app, save } = qa, session = { user: { id: user }, clientId: own.clientId, csrfToken: own.csrfToken }, yes = () => true;
   const client = new ApiClient(async (url, init) => {
     const body = init?.body, payload = body instanceof Blob ? Buffer.from(await body.arrayBuffer()) : body instanceof Uint8Array ? Buffer.from(body) : body as string | undefined;
@@ -64,10 +64,11 @@ export async function confirmedAssignment(qa: Awaited<ReturnType<typeof openDefi
   const applicationRef = { id: applied.id, version: Number(applied.application_version), contentHash: applied.snapshot_hash }, nodeId = applied.snapshot_json.graph.nodes.find((n: any) => n.role === 'STAGE_OWNER').nodeId;
   const edits = new Map<string, () => Promise<void>>(), edit = (ref: { id: string }) => edits.get(ref.id)!();
   /** 같은 계획의 업무로 임무를 하나 더 확정한다. */
-  const assign = async (nodeId: string, path: string, goal?: string) => {
+  const assign = async (nodeId: string, path: string, goal?: string, parentAssignmentRef: { id: string; version: number; contentHash: string } | null = null) => {
   const buffer = newAssignmentDraft(project, session, 1, plan, 'FN01', applicationRef, nodeId), ref = () => ({ id: randomUUID(), version: 1, contentHash: 'a'.repeat(64) });
   buffer.input.reason = '임무'; if (goal) buffer.input.definition.goal = goal; buffer.input.definition.integrationResponsibility = '책임자 통합'; buffer.input.definition.requiredCapabilities = ['FILE_WRITE'];
-  buffer.input.definition.allowedScopes = [{ sourceRootRef: ref(), mappingRef: null, observationRef: ref(), baselineRef: ref(), targets: [{ relativePath: path, kind: 'FILE', access: 'WRITE', recursive: false }] }];
+  buffer.input.definition.parentAssignmentRef = parentAssignmentRef;
+  if (!fromPlan) buffer.input.definition.allowedScopes = [{ sourceRootRef: ref(), mappingRef: null, observationRef: ref(), baselineRef: ref(), targets: [{ relativePath: path, kind: 'FILE', access: 'WRITE', recursive: false }] }];
   const draft = await sendAssignmentDraft(client, prepareAssignmentWrite(buffer, session), designRef, session.csrfToken);
   const ar = newAssignmentDecision(draft, session, 1, 'REVIEW', []), input = ar.input as AssignmentContentReview; input.items = input.items.map(i => ({ ...i, outcome: 'ACCEPTED', reason: '검수' })); input.outcome = 'ACCEPTED'; input.reason = '실행 아님'; ar.acknowledged = true;
   const reviewed = await sendAssignmentDecision(client, prepareAssignmentDecision(ar, session), draft, session);

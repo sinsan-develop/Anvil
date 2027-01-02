@@ -1,0 +1,38 @@
+-- 화면으로 만든 임무에는 파일 범위가 없어 확정할 수 없었다. 임무에 범위가 없으면 확정한 작업계획의 허용 파일을 쓴다.
+-- 파일이 모두 정확한 경로일 때만 쓰고, 상위가 있는 하위 임무에는 쓰지 않는다. 임무에 범위가 있으면 전과 같다.
+-- 기존 함수 둘은 조건만 바꾼다. 표·열·행은 바꾸지 않는다. 원문 해시가 다르면 멈춘다.
+-- 새 함수는 부른 역할의 권한으로 읽는다. 앱이 이미 읽을 수 있는 계획 표만 본다.
+CREATE FUNCTION anvil.assignment_plan_files(p uuid,d jsonb) RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $$
+DECLARE f jsonb;
+BEGIN
+ IF d->'allowedScopes' IS DISTINCT FROM '[]'::jsonb OR d->'parentAssignmentRef' IS DISTINCT FROM 'null'::jsonb THEN RETURN NULL;END IF;
+ SELECT t.card_json->'allowedFileRefs' INTO f FROM anvil.plan_tasks t JOIN anvil.work_plan_versions v ON v.project_id=t.project_id AND v.plan_id=t.plan_id AND v.version=t.plan_version
+  WHERE t.project_id=p AND t.task_code=d->'taskRef'->>'taskCode' AND jsonb_build_object('id',v.plan_id,'version',v.version,'contentHash',v.content_hash)=d->'taskRef'->'planRef';
+ IF jsonb_typeof(f) IS DISTINCT FROM 'array' OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(f) x WHERE x<>btrim(x,E' \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'))
+  OR anvil.source_read_targets((SELECT jsonb_agg(jsonb_build_object('relativePath',x,'kind','FILE','access','READ_ATTRIBUTES','recursive',false)) FROM jsonb_array_elements(f) x)) IS NOT TRUE THEN RETURN NULL;END IF;
+ RETURN f;
+END;$$;
+REVOKE ALL ON FUNCTION anvil.assignment_plan_files(uuid,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION anvil.assignment_plan_files(uuid,jsonb) TO anvil_v3_app;
+DO $fix$
+DECLARE body text;definition text;changed text;i integer;
+ target text[]:=ARRAY['anvil.guard_assignment_content()','anvil.guard_assignment_content()','anvil.agent_run_read(uuid,uuid,uuid,uuid)'];
+ source_hash text[]:=ARRAY['de6ad3dbe9001e86d1e9185265dd6373',NULL,'5b21b75248ce09dead66da9fe4668d76'];
+ old_text text[]:=ARRAY[
+  $o$WHERE i->>'code' IN('REQUIRED_TEXT_MISSING','REQUIRED_LIST_MISSING','SOURCE_SCOPE_MISSING','BASELINE_REFERENCE_MISSING'))$o$,
+  $o$OR jsonb_array_length(s->'definition'->field)=0 THEN$o$,
+  $o$LATERAL(SELECT jsonb_agg(DISTINCT y->'relativePath') paths FROM$o$];
+ new_text text[]:=ARRAY[
+  $n$WHERE i->>'code' IN('REQUIRED_TEXT_MISSING','REQUIRED_LIST_MISSING','BASELINE_REFERENCE_MISSING') OR i->>'code'='SOURCE_SCOPE_MISSING' AND anvil.assignment_plan_files(NEW.project_id,s->'definition') IS NULL)$n$,
+  $n$OR jsonb_array_length(s->'definition'->field)=0 AND(field<>'allowedScopes' OR anvil.assignment_plan_files(NEW.project_id,s->'definition') IS NULL) THEN$n$,
+  $n$LATERAL(SELECT COALESCE(jsonb_agg(DISTINCT y->'relativePath'),anvil.assignment_plan_files(p,v.version_json->'definition')) paths FROM$n$];
+BEGIN
+ IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'PLAN_FILES_MIGRATOR_REQUIRED';END IF;
+ FOR i IN 1..3 LOOP
+  SELECT p.prosrc,pg_catalog.pg_get_functiondef(p.oid) INTO STRICT body,definition FROM pg_catalog.pg_proc p WHERE p.oid=target[i]::pg_catalog.regprocedure;
+  IF source_hash[i] IS NOT NULL AND pg_catalog.md5(body)<>source_hash[i] OR pg_catalog.strpos(definition,'AS $function$'||body)=0
+   OR pg_catalog.length(body)-pg_catalog.length(pg_catalog.replace(body,old_text[i],''))<>pg_catalog.length(old_text[i]) THEN RAISE EXCEPTION 'PLAN_FILES_SOURCE_CHANGED %',i;END IF;
+  changed=pg_catalog.replace(body,old_text[i],new_text[i]);
+  EXECUTE pg_catalog.replace(definition,'AS $function$'||body,'AS $function$'||changed);
+ END LOOP;
+END;$fix$;
