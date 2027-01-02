@@ -75,6 +75,15 @@ test('활성 보고가 받아들여지면 바로 새 기한을 읽어, 다음 �
  const w=world();w.phase('RESERVED');w.left(300);w.ask('ACTIVATE');w.o.onSent=()=>{w.phase('ACTIVE');w.left(600_000);};assert.equal((await w.agent.step()).phase,'ACTIVE');
  w.slow(new Promise(done=>setTimeout(done,500)));await w.agent.step();assert.deepEqual(w.calls,['start']);
 });
+test('활성이 된 직후 새 기한을 읽는 동안 옛 예약 기한이 지나도 실행자를 멈추지 않는다',async()=>{
+ const begin=()=>{const w=world();w.phase('RESERVED');w.left(300);w.ask('ACTIVATE');return w;};
+ const w=begin();w.o.onSent=()=>{w.phase('ACTIVE');w.left(600_000);w.slow(new Promise(done=>setTimeout(done,600)));};assert.equal((await w.agent.step()).processes,2);assert.deepEqual(w.calls,['start']);assert.equal(w.agent.expired,false);
+ // 읽기 전에 이미 지났어도 같다.
+ const passed=begin();passed.o.onSent=()=>{passed.phase('ACTIVE');passed.left(600_000);passed.pass(1000);};assert.equal((await passed.agent.step()).processes,2);assert.deepEqual(passed.calls,['start']);
+ // 새 기한을 읽지 못했거나 활성이 아니면 옛 기한대로 멈춘다.
+ const lost=begin();lost.o.onSent=()=>{lost.o.readError='CONNECTOR_RESULT_UNKNOWN';lost.pass(1000);};await assert.rejects(lost.agent.step(),{message:'CONNECTOR_RESULT_UNKNOWN'});await assert.rejects(lost.agent.step(),{message:'CONNECTOR_RESULT_UNKNOWN'});assert.deepEqual(lost.calls,['start','stop']);
+ const still=begin();still.o.onSent=()=>{still.left(-1);};await still.agent.step();assert.deepEqual(still.calls,['start','stop']);
+});
 test('서버 시계가 PC보다 느리게 가도 실행자를 켠 뒤의 보고가 서버의 지금보다 늦지 않다',async()=>{
  const w=world({startMs:400});w.phase('RESERVED');w.ask('ACTIVATE');const from=Date.now();await w.agent.step();const passed=Date.now()-from;assert.ok(passed>=390);
  // 이 서버의 시계는 PC보다 10% 느리게 간다.

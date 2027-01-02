@@ -6,14 +6,14 @@ import {agentPermissions,type CodexSession} from './codex-agent-process.ts';
 import {fileSha256} from './connector-helpers.ts';
 import {windowsFolder} from './windows-folder.ts';
 
-/** 바꿔도 되는 파일의 지금 해시. 없으면 null이다. 링크로 작업 폴더 밖을 가리키면 읽지 않는다. */
+/** 작업 폴더 안의 실제 파일. 없으면 null이다. 링크로 작업 폴더 밖을 가리키면 읽지 않는다. */
+export function insideFile(cwd:string,target:string):string|null{
+ let real:string;try{real=realpathSync(join(cwd,target));}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;return null;}
+ const inside=relative(realpathSync(cwd),real);if(!inside||inside.startsWith('..')||isAbsolute(inside)||!statSync(real).isFile())throw Error('EVIDENCE_PATH_INVALID');return real;
+}
+/** 바꿔도 되는 파일의 지금 해시. 없으면 null이다. */
 export async function targetHashes(cwd:string,targets:readonly string[]):Promise<(string|null)[]>{
- const root=realpathSync(cwd),all:(string|null)[]=[];
- for(const target of targets){
-  let real:string;try{real=realpathSync(join(cwd,target));}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;all.push(null);continue;}
-  const inside=relative(root,real);if(!inside||inside.startsWith('..')||isAbsolute(inside)||!statSync(real).isFile())throw Error('EVIDENCE_PATH_INVALID');all.push(await fileSha256(real));
- }
- return all;
+ const all:(string|null)[]=[];for(const target of targets){const path=insideFile(cwd,target);all.push(path===null?null:await fileSha256(path));}return all;
 }
 const read=(path:string)=>existsSync(path)?readFileSync(path,'utf8').trim():null,commit=(v:string|null|undefined)=>v&&/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(v)?v:null;
 /** 작업 폴더의 지금 commit. Git을 실행하지 않고 파일만 읽는다. Git 폴더가 아니거나 읽을 수 없으면 null이다. */

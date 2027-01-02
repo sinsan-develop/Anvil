@@ -1,0 +1,58 @@
+-- 파일 작업의 바뀐 내용(CHANGES)을 받는다. 기록 종류 하나와 읽는 함수 하나를 더하고, 기존 행과 합격 조건은 바꾸지 않는다.
+DO $check$BEGIN IF current_user<>'anvil_v3_migrator' OR session_user<>'anvil_v3_migrator' THEN RAISE EXCEPTION 'MISSION_MIGRATOR_REQUIRED';END IF;END;$check$;
+ALTER TABLE anvil.agent_mission_events DROP CONSTRAINT agent_mission_events_kind_check;
+ALTER TABLE anvil.agent_mission_events ADD CONSTRAINT agent_mission_events_kind_check CHECK(kind IN('DELIVERED','RECEIVED','BASELINE','PROGRESS','APPROVAL_REQUESTED','APPROVAL_APPLIED','EVIDENCE','CHANGES','ANSWERED','FAILED','STOPPED'));
+
+-- 목록에는 바뀐 내용이 있다는 기록만 빈 내용으로 준다. 내용은 사람이 펼칠 때 하나씩 읽는다.
+CREATE OR REPLACE FUNCTION anvil.agent_mission_read(s uuid,a uuid,c uuid,p uuid,assignment uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+ PERFORM anvil.writer_access_caller();PERFORM anvil.fn01_active(s,a,c);
+ IF NOT EXISTS(SELECT 1 FROM anvil.project_members m WHERE m.project_id=p AND m.user_id=a AND m.participation='OWNER' AND m.revoked_at IS NULL) THEN RAISE EXCEPTION 'WRITER_ACCESS_DENIED' USING ERRCODE='42501';END IF;
+ RETURN(SELECT COALESCE(jsonb_agg(jsonb_build_object('ref',jsonb_build_object('id',m.id,'version',1,'contentHash',m.content_hash),'snapshot',CASE WHEN m.n=1 THEN m.snapshot_json ELSE m.snapshot_json-'prompt' END,'expired',m.expires_at<=clock_timestamp(),
+   'stopRequested',EXISTS(SELECT 1 FROM anvil.agent_mission_stops x WHERE x.project_id=p AND x.mission_id=m.id),
+   'decisions',(SELECT COALESCE(jsonb_agg(jsonb_build_object('approvalId',d.approval_id,'decision',d.decision) ORDER BY d.created_at,d.approval_id),'[]'::jsonb) FROM anvil.agent_mission_decisions d WHERE d.project_id=p AND d.mission_id=m.id),
+   'events',(SELECT COALESCE(jsonb_agg(jsonb_build_object('sequence',e.sequence,'eventId',e.event_id,'kind',e.kind,'at',to_char(e.at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'payload',CASE WHEN e.kind='CHANGES' THEN '{}'::jsonb ELSE e.payload_json END) ORDER BY e.sequence),'[]'::jsonb) FROM anvil.agent_mission_events e
+     WHERE e.project_id=p AND e.mission_id=m.id AND(m.n=1 OR e.kind NOT IN('APPROVAL_REQUESTED','APPROVAL_APPLIED')) AND(e.kind<>'PROGRESS' OR NOT EXISTS(SELECT 1 FROM anvil.agent_mission_events l WHERE l.project_id=p AND l.mission_id=m.id AND l.kind='PROGRESS' AND l.sequence>e.sequence))),
+   'review',(SELECT jsonb_build_object('decision',r.decision,'reason',r.reason,'checks',r.checks_json,'reviewedAt',to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) FROM anvil.agent_mission_reviews r WHERE r.project_id=p AND r.mission_id=m.id)) ORDER BY m.requested_at DESC,m.id),'[]'::jsonb)
+  FROM(SELECT x.*,row_number() OVER(PARTITION BY x.snapshot_json->>'mode' ORDER BY x.requested_at DESC,x.id) n FROM anvil.agent_missions x WHERE x.project_id=p AND(assignment IS NULL OR x.assignment_id=assignment)) m WHERE m.n<=10);
+END;$$;
+CREATE FUNCTION anvil.agent_mission_changes(s uuid,a uuid,c uuid,p uuid,mission uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+ PERFORM anvil.writer_access_caller();PERFORM anvil.fn01_active(s,a,c);
+ IF NOT EXISTS(SELECT 1 FROM anvil.project_members m WHERE m.project_id=p AND m.user_id=a AND m.participation='OWNER' AND m.revoked_at IS NULL) THEN RAISE EXCEPTION 'WRITER_ACCESS_DENIED' USING ERRCODE='42501';END IF;
+ RETURN(SELECT e.payload_json FROM anvil.agent_mission_events e WHERE e.project_id=p AND e.mission_id=mission AND e.kind='CHANGES');
+END;$$;
+REVOKE ALL ON FUNCTION anvil.agent_mission_changes(uuid,uuid,uuid,uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION anvil.agent_mission_changes(uuid,uuid,uuid,uuid,uuid) TO anvil_v3_app;
+CREATE OR REPLACE FUNCTION anvil.agent_mission_exchange(rid uuid,target jsonb,events jsonb) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE pid uuid;m anvil.agent_missions;last anvil.agent_mission_events;old anvil.agent_mission_events;e jsonb;
+BEGIN
+ pid=anvil.writer_access_registration(rid);
+ IF jsonb_typeof(target)='object' THEN
+  SELECT * INTO m FROM anvil.agent_missions x WHERE x.project_id=pid AND x.id=(target->>'id')::uuid AND x.registration_id=rid AND x.content_hash=target->>'contentHash';
+  IF NOT FOUND THEN RAISE EXCEPTION 'MISSION_NOT_FOUND';END IF;
+  FOR e IN SELECT value FROM jsonb_array_elements(events) LOOP
+   SELECT * INTO last FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id ORDER BY x.sequence DESC LIMIT 1;
+   IF (e->>'sequence')::integer<=COALESCE(last.sequence,0) THEN
+    SELECT * INTO old FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id AND x.sequence=(e->>'sequence')::integer;
+    IF old.event_id::text IS DISTINCT FROM e->>'eventId' OR old.kind IS DISTINCT FROM e->>'kind' OR old.payload_json IS DISTINCT FROM e->'payload' OR old.at IS DISTINCT FROM (e->>'at')::timestamptz THEN RAISE EXCEPTION 'MISSION_EVENT_CONFLICT';END IF;
+    CONTINUE;
+   END IF;
+   IF (e->>'sequence')::integer<>COALESCE(last.sequence,0)+1 THEN RAISE EXCEPTION 'MISSION_EVENT_GAP';END IF;
+   IF anvil.agent_mission_ends(last.kind) OR e->>'kind' IN('BASELINE','PROGRESS','EVIDENCE','CHANGES','ANSWERED','APPROVAL_REQUESTED','APPROVAL_APPLIED') AND last.kind='DELIVERED' OR e->>'kind'='RECEIVED' AND last.kind<>'DELIVERED' THEN RAISE EXCEPTION 'MISSION_EVENT_CONFLICT';END IF;
+   IF e->>'kind'='STOPPED' AND NOT EXISTS(SELECT 1 FROM anvil.agent_mission_stops x WHERE x.project_id=pid AND x.mission_id=m.id)
+    OR e->>'kind' IN('BASELINE','EVIDENCE','CHANGES') AND (m.snapshot_json->>'mode'<>'WORK' AND (e->>'kind'<>'BASELINE' OR m.snapshot_json->'takeover' IS NULL) OR EXISTS(SELECT 1 FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id AND x.kind=e->>'kind'))
+    OR e->>'kind'='APPROVAL_REQUESTED' AND (m.snapshot_json->>'mode'<>'WORK' OR EXISTS(SELECT 1 FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id AND x.kind='APPROVAL_REQUESTED' AND x.payload_json->>'approvalId'=e->'payload'->>'approvalId'))
+    OR e->>'kind'='APPROVAL_APPLIED' AND (NOT EXISTS(SELECT 1 FROM anvil.agent_mission_decisions d WHERE d.project_id=pid AND d.mission_id=m.id AND d.approval_id::text=e->'payload'->>'approvalId' AND d.decision=e->'payload'->>'decision')
+     OR EXISTS(SELECT 1 FROM anvil.agent_mission_events x WHERE x.project_id=pid AND x.mission_id=m.id AND x.kind='APPROVAL_APPLIED' AND x.payload_json->>'approvalId'=e->'payload'->>'approvalId')) THEN RAISE EXCEPTION 'MISSION_EVENT_CONFLICT';END IF;
+   IF last.sequence IS NULL AND m.expires_at<=clock_timestamp() THEN RAISE EXCEPTION 'MISSION_EXPIRED';END IF;
+   INSERT INTO anvil.agent_mission_events(project_id,mission_id,sequence,event_id,kind,payload_json,at) VALUES(pid,m.id,(e->>'sequence')::integer,(e->>'eventId')::uuid,e->>'kind',e->'payload',(e->>'at')::timestamptz);
+  END LOOP;
+  IF m.run_id IS NOT NULL THEN PERFORM anvil.agent_run_advance(m);END IF;
+ END IF;
+ RETURN(SELECT jsonb_build_object('ref',jsonb_build_object('id',x.id,'version',1,'contentHash',x.content_hash),'snapshot',x.snapshot_json,'lastSequence',COALESCE(l.sequence,0),
+   'stopRequested',EXISTS(SELECT 1 FROM anvil.agent_mission_stops z WHERE z.project_id=pid AND z.mission_id=x.id),
+   'decisions',(SELECT COALESCE(jsonb_agg(jsonb_build_object('approvalId',d.approval_id,'decision',d.decision) ORDER BY d.created_at,d.approval_id),'[]'::jsonb) FROM anvil.agent_mission_decisions d WHERE d.project_id=pid AND d.mission_id=x.id)) FROM anvil.agent_missions x
+  LEFT JOIN LATERAL(SELECT z.sequence,z.kind FROM anvil.agent_mission_events z WHERE z.project_id=pid AND z.mission_id=x.id ORDER BY z.sequence DESC LIMIT 1) l ON true
+  WHERE x.registration_id=rid AND x.project_id=pid AND NOT anvil.agent_mission_ends(l.kind) AND(x.expires_at>clock_timestamp() OR l.sequence IS NOT NULL) ORDER BY x.requested_at DESC,x.id LIMIT 1);
+END;$$;
