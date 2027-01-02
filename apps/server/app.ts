@@ -8,7 +8,8 @@ import {ProjectConversations} from './modules/knowledge/conversations.ts';
 import {ProjectDocuments} from './modules/documents/project-documents.ts';
 import {readNormalInstructionOptions,type NormalInstructionOptions} from './modules/executions/normal-instruction-command.ts';
 import type {NormalGrantRevocationOptions} from './modules/executions/normal-grant-revocation.ts';
-import {types} from 'node:util';
+import {promisify,types} from 'node:util';
+import {gzip} from 'node:zlib';
 import {NativeWorkerDeploymentStore} from './modules/executions/native-worker-deployment-store.ts';
 import {createNativeWorkerDeploymentOwnershipBasisSource} from './modules/executions/native-worker-ownership-basis-source.ts';
 import {ProjectNativePreparations} from './modules/executions/project-native-preparations.ts';
@@ -139,11 +140,21 @@ export function buildApp(options: FastifyServerOptions & { https?: HttpsOptions 
   if (controlHandoff?.enabled === true) registerControlHandoffRoutes(app, controlHandoff);
   if (webRoot) {
     app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(await readFile(new URL('index.html', webRoot))));
+    // 파일 이름마다 한 번만 압축한다. 이름에는 내용의 해시가 들어 있어 같은 이름은 내용도 같다.
+    const compressed = new Map<string, Promise<Buffer>>(), acceptsGzip = (value: unknown) => String(value ?? '').split(',').some(v => /^\s*gzip\s*(?:;\s*q=(?:1(?:\.0{0,3})?|0\.(?!0{1,3}\s*$)\d{1,3})\s*)?$/i.test(v));
     app.get<{ Params: { name: string } }>('/assets/:name', async (request, reply) => {
       const { name } = request.params;
       if (!/^[a-zA-Z0-9_-]+\.(js|css|woff2)$/.test(name)) return reply.callNotFound();
       try {
         const body = await readFile(new URL('assets/' + name, webRoot));
+        if (!name.endsWith('.woff2')) {
+          reply.header('vary', 'accept-encoding');
+          if (acceptsGzip(request.headers['accept-encoding'])) {
+            const zipped = compressed.get(name) ?? promisify(gzip)(body); compressed.set(name, zipped);
+            const small = await zipped.catch(() => { compressed.delete(name); return null; });
+            if (small) return reply.header('content-encoding', 'gzip').type(name.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8').send(small);
+          }
+        }
         return reply.type(name.endsWith('.js') ? 'text/javascript; charset=utf-8' : name.endsWith('.css') ? 'text/css; charset=utf-8' : 'font/woff2').send(body);
       } catch { return reply.callNotFound(); }
     });

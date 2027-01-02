@@ -11,13 +11,16 @@ export async function withExportFixture(run:(source:string,target:string,record:
  await fs.mkdir(qaRoot);const started=Date.now();created.set(qaRoot,await fs.lstat(qaRoot,{bigint:true}));console.log('QA_CREATED',new Date().toISOString(),qaRoot);
  const record=async(paths:string[])=>{for(const p of paths){const relative=path.relative(qaRoot,p);if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))throw Error('QA_OUTSIDE');const s=await fs.lstat(p,{bigint:true});if(s.isSymbolicLink())throw Error('QA_LINK_PRESERVED');created.set(p,s);}};
  const source=path.join(qaRoot,'source'),target=path.join(qaRoot,'target');await fs.mkdir(source);await fs.mkdir(target);await record([source,target]);
- try{await run(source,target,record);if(Date.now()-started>30*60000)throw Error('QA_LIFETIME');}
- finally{
+ const failures:unknown[]=[];
+ try{await run(source,target,record);if(Date.now()-started>30*60000)throw Error('QA_LIFETIME');}catch(e){failures.push(e);}
+ try{
   // 소유 목록 밖 경로는 삭제하지 않고 정리를 실패로 표시한다.
   const walk=async(dir:string)=>{for(const name of await fs.readdir(dir)){const p=path.join(dir,name),s=await fs.lstat(p,{bigint:true}),known=created.get(p);if(!known||s.isSymbolicLink()||known.dev!==s.dev||known.ino!==s.ino)throw Error('QA_UNKNOWN_PRESERVED:'+p);if(s.isDirectory())await walk(p);}};await walk(qaRoot);
   for(const [p,known] of [...created].sort((a,b)=>b[0].length-a[0].length)){const s=await fs.lstat(p,{bigint:true});if(s.isSymbolicLink()||s.dev!==known.dev||s.ino!==known.ino)throw Error('QA_CHANGED_PRESERVED');if(s.isDirectory())await fs.rmdir(p);else await fs.unlink(p);}
   try{await fs.lstat(qaRoot);throw Error('QA_RESIDUE');}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}console.log('QA_REMOVED',new Date().toISOString(),[...created.keys()]);
- }
+ }catch(e){failures.push(e);}
+ // 정리까지 실패해도 먼저 난 오류를 가리지 않는다.
+ if(failures.length>1)throw new AggregateError(failures,failures.map(e=>e instanceof Error?e.message:String(e)).join(' | '));if(failures.length)throw failures[0];
 }
 
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';

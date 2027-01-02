@@ -16,6 +16,8 @@ desktopTest('원 publisher→store/GET→client/설치조정기 및 보호 basis
  const api=await import('../../../apps/server/modules/executions/native-worker-ownership-basis-source.ts');
  assert.equal(typeof (api as any).createNativeWorkerDeploymentOwnershipBasisSource,'function','목적 store에서 원 runtime 배포 객체를 생산하는 연결이 없다');
  await withWorkerBuild(async(f:any)=>{
+  // 시각과 상관없는 빌드는 30초짜리 관측이 시작되기 전에 끝낸다.
+  const runtimeBuild=require('../../../apps/desktop/scripts/native-proof-runtime-build.cjs'),built=runtimeBuild.readNativeProofRuntime(await runtimeBuild.buildNativeProofRuntime());
   const native=await nativeFixture(false,10000,true,false,false,false,2),oldNow=Date.now;
   Date.now=()=>native.clockDate().getTime();
   let publicApp:any,ownershipApp:any;
@@ -32,7 +34,6 @@ desktopTest('원 publisher→store/GET→client/설치조정기 및 보호 basis
    const store=new NativeWorkerDeploymentStore({connect:async()=>db} as any,{readOriginal:publisher.readCurrentWorkerPublication});
    await publisher.publishWorkerDeployment(store,id(9901),product);assert.equal(publishes,1);
    const {buildApp}=await import('../../../apps/server/app.ts'),args:any[]=Array(18).fill(undefined);args[0]={};args[6]={enabled:true,preparations:native.service};publicApp=(buildApp as any)(...args,store);publicApp.addHook('onRequest',async(request:any)=>{Object.defineProperty(request.raw.socket,'encrypted',{value:true,configurable:true});});
-   const runtimeBuild=require('../../../apps/desktop/scripts/native-proof-runtime-build.cjs'),built=runtimeBuild.readNativeProofRuntime(await runtimeBuild.buildNativeProofRuntime());
    const memory:any=new Module('deployment-journey.memory.cjs');memory.require=(n:string)=>{assert.ok(runtimeBuild.EXTERNALS.includes(n));return require(n);};memory._compile(built.code,'deployment-journey.memory.cjs');
    const clientPath=require.resolve('../../../apps/desktop/src/native-worker-deployment-client.cjs'),load=(Module as any)._load;
    (Module as any)._load=function(name:string,parent:any,...rest:any[]){if(name==='./native-proof-runtime.cjs'&&parent?.filename===clientPath)return memory.exports;return Reflect.apply(load,this,[name,parent,...rest]);};

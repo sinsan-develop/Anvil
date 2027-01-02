@@ -246,7 +246,13 @@ export async function normalInstructionPollingFixture(ttl=Infinity,instruction?:
  const options=()=>({clients:{get:f.get,post:f.post,expiresAt:f.h.q.j.credentialExpiresAt},owner:()=> 'RAM-normal-owner',deadline:f.clock()+50000,maxPages:1,idleMs:1,
   start:{intake:startIntake,store:f.store,spool,post:f.post,current:f.current,grantRef:f.scope.grantRef,clock:f.clock,timeoutMs:1000,wire:{transport:'NORMAL_PROTECTED' as const,async send(){effects.start++;return response();}}},
   instruction:{intake:f.intake,store:f.store.instructionAttempts(),current:f.current,grantRef:f.scope.grantRef,clock:f.clock,timeoutMs:1000,wire}});
- return{...f,spool,effects,hooks,options,poll:()=>new NormalStartPolling(options())};
+ /** HEARTBEAT를 제품의 저장 형식 그대로 한 번의 잠금 안에서 쓴다. 한 건씩 쓰면 그때마다 앞의 기록을 모두 다시 읽는다. 형식은 제품이 읽을 때 전부 검산한다. */
+ const heartbeats=(count:number,commandId:string,envelopeHash:string)=>f.store.exclusive('observations',async tx=>{
+  const rows=await tx.read() as any[];let previousRef=rows.at(-1)?.ref??null;
+  for(let i=1;i<=count;i++){const sequence=rows.length+i,event={...f.localScope,sequence,eventId:randomUUID(),type:'HEARTBEAT',commandId,envelopeHash,localRecordRef:{id:randomUUID(),version:1,contentHash:'c'.repeat(64)},processRef:null,occurredAt:new Date(f.clock()).toISOString(),reasonCode:'NONE'},snapshot={sequence,event,previousRef},ref={id:randomUUID(),version:1,contentHash:contentHash(canonicalJson(snapshot))};
+   await tx.appendAndSync({ref,snapshot});previousRef=ref;}
+ });
+ return{...f,spool,heartbeats,effects,hooks,options,poll:()=>new NormalStartPolling(options())};
 }
 
 /** 별도 command의 실제 보호 자료와 permit을 준비한다. 부모/현재 원장 훼손 반례는 이 뒤에만 주입한다. */

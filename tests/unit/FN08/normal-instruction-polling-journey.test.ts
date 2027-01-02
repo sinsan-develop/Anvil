@@ -101,13 +101,12 @@ test('관측 append 불명 lock은 재시작에도 그대로 남아 추가 drive
 test('SEND 원 ref가 두 번째 batch에 있으면 첫 200 ACK로 cursor를 확정하지 않는다',async()=>{
  const f=await normalInstructionPollingFixture();try{
   const {NormalStartPolling}=await import('../../../apps/connector/runtime/normal-start-polling.ts');
-  f.hooks.afterSend=async()=>{for(let i=0;i<201;i++)await f.spool.record({type:'HEARTBEAT',commandId:f.item.envelope.commandId,envelopeHash:f.item.envelope.envelopeHash,
-   localRecordRef:{id:randomUUID(),version:1,contentHash:'c'.repeat(64)},processRef:null,occurredAt:new Date(f.clock()).toISOString(),reasonCode:'NONE'});};
+  f.hooks.afterSend=()=>f.heartbeats(201,f.item.envelope.commandId,f.item.envelope.envelopeHash);
   let replies=0;f.mode.mutateObservations=v=>{if(++replies===3)v.ack.ref.contentHash='b'.repeat(64);};
   const o=f.options();o.instruction.timeoutMs=10000;const r=await new NormalStartPolling(o).run(f.signal);
   assert.equal(r.state,'UNKNOWN');assert.equal(r.cursor.afterSequence,0);assert.equal(f.effects.send,1);
   const posts=f.calls.filter(c=>c.path.endsWith('/observations')).map(c=>c.body as any);assert.deepEqual(posts.map(b=>b.events.length),[5,200,5]);
-  const source=await f.make().observations(f.item.envelope,f.signal),wanted=source.inputs.at(-1)!.localRecordRef;
+  const source=await f.make().observations(f.item.envelope,f.signal);assert.equal(source.state,'RESPONSE_RECORDED');const wanted=source.inputs.at(-1)!.localRecordRef;
   assert(!posts[1].events.some((e:any)=>e.localRecordRef.id===wanted.id));assert(posts[2].events.some((e:any)=>e.localRecordRef.id===wanted.id));
   const coverage=await f.spool.coverage();assert.equal(coverage.sequence,210);assert.equal(coverage.highestContiguous,205);assert.equal(coverage.covered,false);
   f.mode.mutateObservations=null;const restart=await f.poll().run(f.signal);assert.equal(restart.state,'LIMIT_REACHED');assert.equal(f.effects.send,1);assert.equal(f.effects.start,1);assert.equal((await f.spool.coverage()).highestContiguous,210);
@@ -148,8 +147,7 @@ test('첫 SEND 로컬 4행은 마지막 permit의 두 번째 batch ACK 뒤에만
  const {firstSendFixture}=await import('../FN07/normal-first-send-owner.test.ts');const f=await firstSendFixture();
  try{
   const create=f.source.create.bind(f.source);f.source.create=async(...args)=>{
-   for(let i=0;i<201;i++)await f.spool.record({type:'HEARTBEAT',commandId:f.item.envelope.commandId,envelopeHash:f.item.envelope.envelopeHash,
-    localRecordRef:{id:randomUUID(),version:1,contentHash:'c'.repeat(64)},processRef:null,occurredAt:new Date(f.clock()).toISOString(),reasonCode:'NONE'});
+   await f.heartbeats(201,f.item.envelope.commandId,f.item.envelope.envelopeHash);
    return create(...args);
   };
   const {NormalStartPolling}=await import('../../../apps/connector/runtime/normal-start-polling.ts'),opts=f.options();opts.instruction.timeoutMs=10000;
@@ -188,7 +186,7 @@ test('후속 SEND의 201번째 permit 관측은 첫 200 ACK와 구분하고 마�
  const {NormalStartPolling}=await import('../../../apps/connector/runtime/normal-start-polling.ts');
  let yields=0,id='',hash='';const f=await firstSendFixture('yield-first',{async provide(_query,input){
   for await(const _ of input)yields++;
-  for(let i=0;i<198;i++)await f.spool.record({type:'HEARTBEAT',commandId:id,envelopeHash:hash,localRecordRef:{id:randomUUID(),version:1,contentHash:'c'.repeat(64)},processRef:null,occurredAt:new Date(f.clock()).toISOString(),reasonCode:'NONE'});
+  await f.heartbeats(198,id,hash);
  }});
  try{
   const opts=f.options();opts.instruction.timeoutMs=10000;

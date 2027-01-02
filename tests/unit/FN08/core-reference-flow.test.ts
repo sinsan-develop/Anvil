@@ -5,11 +5,12 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 const ps='C:\\Program Files\\PowerShell\\7\\pwsh.exe';
 const binding={decisionId:'A3_CORE_REFERENCE_COMPILE_01',runId:'a3-core-reference-compile-01',commit:'a'.repeat(40),scriptHash:'b'.repeat(64),issuedAt:'2026-10-18T04:20:00Z',expiresAt:'2026-10-18T04:50:00Z'};
-const command=String.raw`$ErrorActionPreference='Stop';. ./scripts/source-read-absolute-flow.ps1;if(!(Test-Path -LiteralPath './scripts/source-read-core-reference-flow.ps1')){@{missing=$true}|ConvertTo-Json -Compress;exit 0};. ./scripts/source-read-core-reference-flow.ps1;$v=ConvertFrom-Json -AsHashtable -DateKind String ([Console]::In.ReadToEnd());try{$r=Read-A3CoreReferenceBinding $v.binding ([datetimeoffset]$v.now);@{ok=$true;decisionId=$r.decisionId;runId=$r.runId;executionAuthorized=$r.executionAuthorized}|ConvertTo-Json -Compress}catch{@{ok=$false}|ConvertTo-Json -Compress}`;
-const read=(v:unknown)=>JSON.parse(execFileSync(ps,['-NoProfile','-NonInteractive','-Command',command],{input:JSON.stringify({binding:v,now:'2026-10-18T04:30:00Z'}),encoding:'utf8',windowsHide:true,timeout:10000}));
+const command=String.raw`$ErrorActionPreference='Stop';. ./scripts/source-read-absolute-flow.ps1;if(!(Test-Path -LiteralPath './scripts/source-read-core-reference-flow.ps1')){@{missing=$true}|ConvertTo-Json -Compress;exit 0};. ./scripts/source-read-core-reference-flow.ps1;$v=ConvertFrom-Json -AsHashtable -DateKind String ([Console]::In.ReadToEnd());$results=foreach($b in $v.bindings){try{$r=Read-A3CoreReferenceBinding $b ([datetimeoffset]$v.now);@{ok=$true;decisionId=$r.decisionId;runId=$r.runId;executionAuthorized=$r.executionAuthorized}}catch{@{ok=$false}}};ConvertTo-Json -InputObject @($results) -Compress`;
+/** PowerShell을 한 번만 켜고 하나씩 따로 판정한다. */
+const read=(bindings:unknown[])=>JSON.parse(execFileSync(ps,['-NoProfile','-NonInteractive','-Command',command],{input:JSON.stringify({bindings,now:'2026-10-18T04:30:00Z'}),encoding:'utf8',windowsHide:true,timeout:10000}));
 windowsTest('Core의 새policy/run만 유한창 형식을 검사하고 실제허가로 승격하지 않는다',()=>{
- assert.deepEqual(read(binding),{ok:true,decisionId:'A3_CORE_REFERENCE_COMPILE_01',runId:'a3-core-reference-compile-01',executionAuthorized:false});
- for(const patch of [{decisionId:'A3_ABSOLUTE_SOURCE_COMPILE_01'},{runId:'a3-absolute-source-compile-01'},{expiresAt:'2026-10-18T04:30:30Z'},{issuedAt:'2026-10-18T04:40:00Z'},{expiresAt:'2026-10-18T04:50:01Z'},{executionAuthorized:true}])assert.deepEqual(read({...binding,...patch}),{ok:false});
+ const wrong=[{decisionId:'A3_ABSOLUTE_SOURCE_COMPILE_01'},{runId:'a3-absolute-source-compile-01'},{expiresAt:'2026-10-18T04:30:30Z'},{issuedAt:'2026-10-18T04:40:00Z'},{expiresAt:'2026-10-18T04:50:01Z'},{executionAuthorized:true}].map(patch=>({...binding,...patch}));
+ assert.deepEqual(read([binding,...wrong]),[{ok:true,decisionId:'A3_CORE_REFERENCE_COMPILE_01',runId:'a3-core-reference-compile-01',executionAuthorized:false},...wrong.map(()=>({ok:false}))]);
 });
 windowsTest('새runner Plan은 Core 참조1개와 정확별도QA·소비·이전소비보존만 제시하고 실행하지 않는다',()=>{
  const file=new URL('../../../scripts/run-source-read-core-reference-compile.ps1',import.meta.url);assert.ok(existsSync(file));const path=decodeURIComponent(file.pathname).replace(/^\/([A-Za-z]:)/,'$1');
