@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { openAdmin, openWriterQa } from '../support/writer-journey.ts';
 import { assignmentOperations, confirmedAssignment } from '../support/assignment-journey.ts';
 import { missionOperations, missionQa } from '../support/mission-journey.ts';
+import { handoffQa } from '../support/handoff-journey.ts';
 
 const code = async (r: Promise<any>, expected: string) => { const v = await r; assert.notEqual(v.statusCode, 200, expected); assert.equal(v.json().code, expected); };
 test('증거가 하나라도 빠지거나 확인 명령이 0으로 끝나지 않으면 합격을 거절하고, 고쳐 달라고 하면 다음 작업에 이유가 간다', async () => {
@@ -91,4 +92,25 @@ test('증거나 바뀐 내용의 기록이 없는 작업은 검수 초안을 만
     const partial = await begin(); await m.exchange({ missionRef: partial, events: [...start(), m.evidence(3, { checks: [] }), m.changes(4), m.answered(5)] }); await code(m.draft(assignment.ref, partial), 'MISSION_EVIDENCE_REQUIRED');
     const old = await begin(); await m.exchange({ missionRef: old, events: [...start(), m.evidence(3), m.answered(4)] }); await code(m.draft(assignment.ref, old), 'MISSION_DRAFT_PC_OLD'); await w.ok(m.review(old, 'ACCEPTED'));
   } finally { await qa.close(); }
+});
+
+test('프로젝트에 참여한 보기 계정과 다음 담당도 바뀐 내용과 초안을 읽거나 만들지 못한다', async () => {
+  const w = await openWriterQa(600_000, [...assignmentOperations, ...missionOperations, 'saveProjectMembership']), { qa } = w, m = missionQa(w), h = handoffQa(qa), admin = await openAdmin();
+  try {
+    const viewer = await h.person('조회자'), next = await h.person('다음 담당'), outsider = await h.person('외부인'); await h.member(viewer, 'VIEWER'); await h.member(next, 'HANDOFF_ELIGIBLE');
+    const { assignment } = await confirmedAssignment(qa); await m.active(['src/a.ts']); const asked = await m.understood(assignment.ref), work = (await w.ok(m.work(assignment.ref, asked))).data.ref;
+    await m.exchange({ missionRef: work, events: [m.event(1, 'DELIVERED'), m.event(2, 'RECEIVED'), m.evidence(3), m.changes(4), m.answered(5)] });
+    const none = '00000000-0000-4000-8000-000000000001', paths = (mission: string, task: string) => [`/agent-missions/changes?missionId=${mission}`, `/agent-missions/drafts?assignmentId=${task}`];
+    // 주인은 읽는다. 참여자는 프로젝트를 열 수 있지만, 있는 번호와 없는 번호의 답이 같다.
+    for (const path of paths(work.id, assignment.ref.id)) assert.equal((await h.get(h.owner, path)).statusCode, 200, path);
+    for (const p of [viewer, next]) assert.equal((await h.get(p, '')).statusCode, 200);
+    const count = async () => (await admin.query('SELECT count(*)::int n FROM anvil.agent_missions WHERE project_id=$1', [qa.projectId])).rows[0].n, before = await count();
+    for (const p of [viewer, next, outsider]) {
+      const real = paths(work.id, assignment.ref.id), missing = paths(none, none);
+      for (const [n, path] of real.entries()) { const a = await h.get(p, path), b = await h.get(p, missing[n]!); assert.equal(a.statusCode, 403, a.body); assert.deepEqual(a.json().code, b.json().code); assert.equal(b.statusCode, 403); assert(!a.body.includes('새 줄')); }
+      const body = { ...qa.command('requestAgentMission', { assignmentRef: assignment.ref, subjectRef: work }, { clientId: p.own.clientId }) }, r = await qa.app.inject({ method: 'POST', url: `/api/v1/projects/${qa.projectId}/agent-missions`, headers: { ...h.headers(p.own), 'idempotency-key': body.commandId }, payload: body });
+      assert([403, 404].includes(r.statusCode), r.body);
+    }
+    assert.equal(await count(), before);
+  } finally { await admin.end(); await qa.close(); }
 });
