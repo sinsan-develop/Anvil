@@ -6,7 +6,7 @@ import type { VersionRef } from '../../../../contracts/generated-types.ts';
 import { AuthFailure, type AuthenticatedIdentity } from '../access/repository.ts';
 import { persistProjectReceipt, projectMember, type ProjectCommand } from '../access/project-command.ts';
 import type { ProjectAssignmentDrafts } from './project-assignment-drafts.ts';
-import { assertAssignmentRoot, readAssignmentDraftInput } from './assignment-input.ts';
+import { assertAssignmentRoot, readAssignmentDraftInput, type AssignmentDraftInput } from './assignment-input.ts';
 import { assignmentContentCriteria, readAssignmentConfirmation, readAssignmentContentReview } from './assignment-confirmation-input.ts';
 import { assertReadAccess, grantCore, humanRead, type ReadAccess } from '../context/read-access.ts';
 
@@ -19,8 +19,8 @@ const contentIssues = (issues: { code: string; location: string }[]) => issues.f
 
 /** ProjectPolicyRepository.command transaction 내에서만 쓰며, 내용 확정은 실행 허가가 아니다. */
 export class ProjectAssignmentConfirmations {
-  readonly drafts: Pick<ProjectAssignmentDrafts, 'current' | 'read'> & Partial<Pick<ProjectAssignmentDrafts, 'currentForContent' | 'readCore' | 'currentCore'>>;
-  constructor(drafts: Pick<ProjectAssignmentDrafts, 'current' | 'read'> & Partial<Pick<ProjectAssignmentDrafts, 'currentForContent' | 'readCore' | 'currentCore'>>) { this.drafts = drafts; }
+  readonly drafts: Pick<ProjectAssignmentDrafts, 'current' | 'read'> & Partial<Pick<ProjectAssignmentDrafts, 'currentForContent' | 'readCore' | 'currentCore' | 'planFiles'>>;
+  constructor(drafts: Pick<ProjectAssignmentDrafts, 'current' | 'read'> & Partial<Pick<ProjectAssignmentDrafts, 'currentForContent' | 'readCore' | 'currentCore' | 'planFiles'>>) { this.drafts = drafts; }
   #envelope(request: ProjectCommand, operation: string, ref: VersionRef) {
     if (request.operation !== operation || request.targetId !== ref.id || request.expectedVersion !== ref.version) throw new AuthFailure('VERSION_CONFLICT', 409);
     if (request.approvalRef !== null || request.baselineRefs.length) throw new AuthFailure('ASSIGNMENT_APPROVAL_NOT_CONNECTED', 412);
@@ -62,13 +62,18 @@ export class ProjectAssignmentConfirmations {
     await db.query('INSERT INTO anvil.assignment_content_reviews(project_id,review_id,draft_id,draft_version,draft_hash,content_hash,review_json,created_by,client_id,command_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [request.projectId, ref.id, input.draftRef.id, input.draftRef.version, input.draftRef.contentHash, ref.contentHash, JSON.stringify(snapshot), actor.actorId, actor.clientId, receipt.id]);
     return receipt.result;
   }
+  /** 상위가 없는 임무의 확정을 막는 이유. 파일 범위가 없어도 계획의 허용 파일을 그대로 쓸 수 있으면 막지 않는다. */
+  async #rootIssues(db: PoolClient, actor: AuthenticatedIdentity, projectId: string, definition: AssignmentDraftInput['definition'], issues: { code: string; location: string }[]) {
+    const found = contentIssues(issues);
+    return found.some(i => i.code === 'SOURCE_SCOPE_MISSING') && await this.drafts.planFiles?.(db, actor, projectId, definition) ? found.filter(i => i.code !== 'SOURCE_SCOPE_MISSING') : found;
+  }
   async confirm(db: PoolClient, actor: AuthenticatedIdentity, request: ProjectCommand, policyRef: VersionRef) {
     const input = readAssignmentConfirmation(request.payload); this.#envelope(request, 'confirmAssignment', input.draftRef);
     const draft = await this.drafts.current(db, actor, request.projectId, input.draftRef);
     assertAssignmentRoot(draft.snapshot.definition);
     if ((await db.query(versionsSelect + 'WHERE v.project_id=$1 AND v.assignment_id=$2 AND v.version=$3', [request.projectId, input.draftRef.id, input.draftRef.version])).rows.length) throw new AuthFailure('VERSION_CONFLICT', 409);
     const analysis = readAssignmentDraftInput({ baseRef: draft.snapshot.previousRef ?? null, definition: draft.snapshot.definition, reason: draft.snapshot.reason ?? '내용 필수 검사' });
-    if (contentIssues([...analysis.readinessIssues, ...draft.snapshot.readinessIssues]).length) throw new AuthFailure('ASSIGNMENT_CONTENT_INCOMPLETE', 422);
+    if ((await this.#rootIssues(db, actor, request.projectId, draft.snapshot.definition, [...analysis.readinessIssues, ...draft.snapshot.readinessIssues])).length) throw new AuthFailure('ASSIGNMENT_CONTENT_INCOMPLETE', 422);
     const latest = (await this.#reviews(db, request.projectId, input.draftRef))[0];
     if (!latest || latest.snapshot.outcome !== 'ACCEPTED' || !same(latest.snapshot.draftRef, input.draftRef) || !input.reviewRefs.some(ref => same(ref, latest.ref))) throw new AuthFailure('ASSIGNMENT_REVIEW_REQUIRED', 422);
     for (const ref of input.reviewRefs) { const review = await this.#referencedReview(db, request.projectId, ref); if (!same(review.snapshot.draftRef, input.draftRef) || review.snapshot.outcome !== 'ACCEPTED') throw new AuthFailure('ASSIGNMENT_REVIEW_REQUIRED', 422); }
@@ -113,7 +118,7 @@ export class ProjectAssignmentConfirmations {
     try { await this.drafts.current(db, actor, projectId, draft.ref); } catch (error) { if (!(error instanceof AuthFailure) || error.statusCode >= 500) throw error; currentIssue = error.message; }
     const rows = (await db.query(versionsSelect + 'WHERE v.project_id=$1 AND v.assignment_id=$2 AND v.version=$3', [projectId, id, version])).rows;
     const confirmed = rows.length ? await this.read(db, actor, projectId, id, version) : null;
-    return { projectId, draftRef: draft.ref, criteriaVersion: 1, criteria: assignmentContentCriteria, reviews: reviews.slice(0, 200), hasMoreReviews: reviews.length > 200, contentIssues: contentIssues(draft.snapshot.readinessIssues), currentIssue, confirmedRef: confirmed?.ref ?? null, latestReviewAccepted: reviews[0]?.snapshot.outcome === 'ACCEPTED', readinessIssues: draft.snapshot.readinessIssues, ready: false, executionAuthorized: false, dispatchPerformed: false, observedAt: new Date().toISOString() };
+    return { projectId, draftRef: draft.ref, criteriaVersion: 1, criteria: assignmentContentCriteria, reviews: reviews.slice(0, 200), hasMoreReviews: reviews.length > 200, contentIssues: await this.#rootIssues(db, actor, projectId, draft.snapshot.definition, draft.snapshot.readinessIssues), currentIssue, confirmedRef: confirmed?.ref ?? null, latestReviewAccepted: reviews[0]?.snapshot.outcome === 'ACCEPTED', readinessIssues: draft.snapshot.readinessIssues, ready: false, executionAuthorized: false, dispatchPerformed: false, observedAt: new Date().toISOString() };
   }
   /** 하위 내용 원형은 현재 부모 head와 분리해 원명령·영수증·감사 전체를 검산한다. */
   async #contentProof(db: PoolClient, row: any, payload: Record<string, unknown>, ref: VersionRef, at: string) {

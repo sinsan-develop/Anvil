@@ -1,4 +1,5 @@
 import type {WorkChanges,WorkEvidence} from '../../../../contracts/runtime/agent-mission-v1.ts';
+import {missionTargetsV1} from '../../../../contracts/runtime/mission-files-v1.ts';
 import type {AssignmentDefinition} from '../assignments/assignment-input.ts';
 
 const list=(v:readonly string[])=>v.length?v.length===1?v[0]!:'\n'+v.map(x=>'- '+x).join('\n'):'(적힌 것 없음)';
@@ -7,8 +8,8 @@ const mission=(d:AssignmentDefinition)=>['# 임무',`목적: ${d.purpose}`,`목�
 /** 이어받을 때만 넣는다. */
 const history=(record:string|undefined)=>record===undefined?[]:['','# 이전 세션의 기록',record,'','위 기록에서 끝난 일을 다시 하지 말고, 사람이 확정한 결정을 바꾸지 마세요. 기록과 지금 파일이 다르면 파일을 직접 확인하고 다르다고 적으세요.'];
 /** 확정한 임무와 자료를 Agent가 읽을 글로 옮긴다. 저장된 내용만 쓰고, 비어 있으면 비었다고 적는다. */
-export function missionPrompt(o:{definition:AssignmentDefinition;context:string|null;/** 이전 세션의 기록 */record?:string;previous:{answer:string;reason:string}|null}):string{
- const d=o.definition,files=d.allowedScopes.flatMap(s=>s.targets.map(t=>`${t.relativePath} (${t.access})`));
+export function missionPrompt(o:{definition:AssignmentDefinition;context:string|null;/** 이전 세션의 기록 */record?:string;/** 임무에 파일 범위가 없을 때 쓰는 계획의 허용 파일 */planFiles?:readonly string[]|null;previous:{answer:string;reason:string}|null}):string{
+ const d=o.definition,files=d.allowedScopes.length?d.allowedScopes.flatMap(s=>s.targets.map(t=>`${t.relativePath} (${t.access})`)):missionTargetsV1(d,o.planFiles??null).map(p=>`${p} (WRITE)`);
  return[
   '아래 임무를 맡기 전에 제대로 이해했는지 확인합니다. 작업 폴더의 파일은 읽어도 되지만 파일을 바꾸지 마세요. 만들거나 지우거나 이름을 바꾸는 것도 안 됩니다.',
   '확인한 사실만 적고, 모르는 것은 모른다고 적으세요. 답은 한국어로, 정해진 여섯 항목에 맞춰 주세요.',

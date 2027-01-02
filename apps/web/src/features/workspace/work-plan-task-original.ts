@@ -18,7 +18,7 @@ export function WorkPlanTaskOriginal({ plan, taskCode }: { plan: WorkPlanView; t
    h('div', null, h('dt', null, '업무 유형 · 책임 역할'), h('dd', null, task.type + ' · ' + task.ownerRole)),
    h('div', null, h('dt', null, '목적'), h('dd', null, h('pre', null, task.purpose))),
    list('입력', task.inputs), list('산출물', task.outputs), list('포함 범위', task.included), list('제외 범위', task.excluded),
-   list('계획상 파일 경계 · 실제 접근/수정 허가 아님', task.allowedFileRefs),
+   list('허용 파일 · 임무에 파일 범위가 없으면 바꿀 파일이 됨', task.allowedFileRefs),
    list('착수 선행 정의 · 완료 미확인', task.startPrerequisites), list('검수 선행 정의 · 완료 미확인', task.acceptancePrerequisites),
    list('수행 절차', task.steps), list('완료 조건', task.acceptanceCriteria), list('필수 증거', task.evidenceRequirements),
    h('div', null, h('dt', null, '복구 방법'), h('dd', null, h('pre', null, task.rollback))),

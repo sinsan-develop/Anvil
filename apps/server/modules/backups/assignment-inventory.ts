@@ -13,6 +13,7 @@ import {inspectArtifact} from '../../storage/sensitive-inspection.ts';
 import {readDocumentInventoryInput} from './document-inventory-input.ts';
 import {checkProjectHistoryOrigin,projectHistoryOriginColumns,readProjectHistoryOrigin} from './document-inventory.ts';
 import {checkAssignmentApplicationHistoryRow,readAssignmentApplicationHistoryRow} from './methodology-application-inventory.ts';
+import {exactFilesV1} from '../../../../contracts/runtime/mission-files-v1.ts';
 type Row=Record<string,any>;
 const columns={
  assignment_drafts:'project_id id head_version created_by client_id created_at updated_at'.split(' '),
@@ -99,7 +100,7 @@ function assignmentDraft(projectId:string,scope:RootAssignmentHistoryScope,planR
   ||!same(basis,{planRef,applicationRef:scope.applicationRef,designRef,taskCode:taskRef.taskCode,nodeId:taskRef.nodeId,taskCardHash:card.card_hash}))return bad();
  const issues=[...parsed.readinessIssues];
  if(!definition.baselineRefs.some(r=>same(r,designRef)))issues.push({code:'BASELINE_REFERENCE_MISSING',location:'baselineRefs'});
- if(!same(issues,snapshot.readinessIssues)||issues.some(i=>['REQUIRED_TEXT_MISSING','REQUIRED_LIST_MISSING','SOURCE_SCOPE_MISSING','BASELINE_REFERENCE_MISSING'].includes(i.code)))return bad();
+ if(!same(issues,snapshot.readinessIssues)||issues.some(i=>['REQUIRED_TEXT_MISSING','REQUIRED_LIST_MISSING','BASELINE_REFERENCE_MISSING'].includes(i.code)||i.code==='SOURCE_SCOPE_MISSING'&&!exactFilesV1(card.card_json.allowedFileRefs)))return bad();
  return {row,snapshot,input:parsed.input,nodeId:taskRef.nodeId,taskCode:taskRef.taskCode};
 }
 function assignmentReview(projectId:string,draftRef:RuntimeRefV1,ref:RuntimeRefV1,value:unknown){
@@ -314,7 +315,8 @@ export async function collectAssignmentInventory(access:AccessRepository,token:s
     check();const version=integer(row.version,1),ref=refFor(row,row.assignment_id,version),s=object(row.version_json,['draftRef','definition','reviewRefs','reason','confirmedBy','confirmedAt','contentConfirmed','readinessIssues','ready','executionAuthorized','dispatchPerformed']);bounded(s);if(hash(s)!==ref.contentHash)bad();falseFlags(s);person(s.confirmedBy,row);
     const input=readAssignmentConfirmation({draftRef:s.draftRef,reviewRefs:s.reviewRefs,reason:s.reason,acknowledged:true}),draft=draftMap.get(canonicalJson(input.draftRef));
     if(!draft||input.draftRef.id!==ref.id||input.draftRef.version!==version||!same(s.definition,draft.snapshot.definition)||!same(s.readinessIssues,draft.snapshot.readinessIssues)||s.contentConfirmed!==true||stamp(s.confirmedAt)!==stamp(row.created_at)||!uuidV1(row.confirmation_id)||confirmationIds.has(row.confirmation_id))bad();confirmationIds.add(row.confirmation_id);
-    if(draft.snapshot.readinessIssues.some((issue:Row)=>['REQUIRED_TEXT_MISSING','REQUIRED_LIST_MISSING','SOURCE_SCOPE_MISSING','BASELINE_REFERENCE_MISSING'].includes(issue.code)))bad();
+    // 상위가 없는 임무는 계획의 허용 파일로도 확정된다. 계획 원문은 이 목록에 없어 참조만 남기고, 대조는 확정할 때 DB가 한다.
+    if(draft.snapshot.readinessIssues.some((issue:Row)=>['REQUIRED_TEXT_MISSING','REQUIRED_LIST_MISSING','BASELINE_REFERENCE_MISSING'].includes(issue.code)||issue.code==='SOURCE_SCOPE_MISSING'&&s.definition.parentAssignmentRef!==null))bad();
     const sourceEvidence=evidence(row,ref,input,'confirmAssignment',{status:'ASSIGNMENT_CONTENT_CONFIRMED',confirmationId:row.confirmation_id,snapshot:s},'EXPLICIT_ASSIGNMENT_CONTENT_ONLY');
     for(const selected of input.reviewRefs){const review=reviewMap.get(canonicalJson(selected));if(!review||!same(review.snapshot.draftRef,input.draftRef)||review.snapshot.outcome!=='ACCEPTED'||review.sourceEvidence.serverSequence>=sourceEvidence.serverSequence)bad();}
     const preceding=[...reviewMap.values()].filter(r=>same(r.snapshot.draftRef,input.draftRef)&&r.sourceEvidence.serverSequence<sourceEvidence.serverSequence).sort((a,b)=>b.sourceEvidence.serverSequence-a.sourceEvidence.serverSequence),latest=preceding[0];if(!latest||latest.snapshot.outcome!=='ACCEPTED'||!input.reviewRefs.some(r=>same(r,latest.ref)))bad();

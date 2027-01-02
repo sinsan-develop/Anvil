@@ -34,7 +34,7 @@ for(const mode of ['DENY','LEAVE']as const)test('PROVIDER_HISTORY_'+mode+' 기�
  await page.route(`**/api/v1/projects/${pid}/agent-sessions/${h.q.agentSessionId}/provider-session-claim-receipt?*`,async r=>{originals++;if(originals===2){if(mode==='DENY')return r.fulfill({status:403,json:{code:'ACCESS_DENIED'}});await new Promise<void>(resolve=>release=resolve);}return r.fulfill({json:{found:true,receipt,observedAt:observed,historyOnly:true,executionAuthorized:false,dispatchPerformed:false}});});
  await page.getByRole('button',{name:'확정 임무 원본 재조회',exact:true}).click();await page.getByRole('button',{name:'현재 역할·예약·준비 이력 조회',exact:true}).click();const panel=page.getByRole('region',{name:'공급자 세션 기록',exact:true});await expect(panel).toBeVisible();expect(pages).toBe(0);await expect(panel).toContainText('현재 사용 가능성: 미확인');await panel.getByRole('button',{name:'공급자 세션 기록 조회',exact:true}).click();const open=panel.getByRole('button',{name:'이 기록의 원 결과 확인: '+receipt.claimRef.id,exact:true});await expect(open).toBeVisible();await open.click();await expect(panel.getByRole('article',{name:'공급자 기록 원 결과'})).toContainText(receipt.claimRef.contentHash);
  const response=page.waitForResponse(r=>r.url().includes('/provider-session-claim-receipt?'));await open.click();await expect(panel.getByRole('article',{name:'공급자 기록 원 결과'})).toHaveCount(0);
- if(mode==='DENY'){await response;await expect(panel.getByRole('alert')).toContainText('ACCESS_DENIED');await expect(open).toHaveCount(0);}else{await expect.poll(()=>originals).toBe(2);await page.getByRole('button',{name:'현재 역할·예약·준비 이력 조회',exact:true}).click();await expect(panel).toHaveCount(0);release();await response;await expect(panel).toBeVisible();await expect(panel.getByRole('article',{name:'공급자 기록 원 결과'})).toHaveCount(0);await expect(panel.getByRole('button',{name:'공급자 세션 기록 조회',exact:true})).toBeVisible();}
+ if(mode==='DENY'){await response;await expect(panel.getByRole('alert')).toContainText('ACCESS_DENIED');await expect(open).toHaveCount(0);}else{await expect.poll(()=>originals).toBe(2);let show:()=>void=()=>{};const held=new Promise<void>(resolve=>show=resolve);await page.route(`**/api/v1/projects/${pid}/assignments/${id}/versions/1/execution-preparation-state`,async r=>{await held;return r.fulfill({json:state});});await page.getByRole('button',{name:'현재 역할·예약·준비 이력 조회',exact:true}).click();await expect(panel).toHaveCount(0);show();release();await response;await expect(panel).toBeVisible();await expect(panel.getByRole('article',{name:'공급자 기록 원 결과'})).toHaveCount(0);await expect(panel.getByRole('button',{name:'공급자 세션 기록 조회',exact:true})).toBeVisible();}
  expect(f.commands.map(c=>c.operation)).toEqual(['reviewAssignmentContent','confirmAssignment']);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);
 });
 for(const kind of ['DOCUMENT_VERSION','USER_INSTRUCTION'] as const)test('CONTEXT_OTHER_'+kind+' 저장 선택 원문·본문을 읽고 거절시 숨긴다',async({page})=>{
@@ -90,9 +90,9 @@ for(const mode of ['DENIED','STALE'] as const) test('CHILD_PARENT_'+mode+' 부�
  if(mode==='DENIED') await page.route('**/api/v1/projects/'+pid+'/assignment-drafts/'+id+'/versions/1',r=>r.fulfill({status:403,json:{code:'PERMISSION_DENIED'}}));
  else await page.route('**/api/v1/projects/'+pid+'/assignment-drafts/'+id+'/versions/1/decision',r=>r.fulfill({json:{projectId:pid,draftRef,criteriaVersion:1,criteria,reviews:[],hasMoreReviews:false,contentIssues:[],currentIssue:'VERSION_CONFLICT',confirmedRef:null,latestReviewAccepted:false,readinessIssues:snapshot.readinessIssues,ready:false,executionAuthorized:false,dispatchPerformed:false,observedAt:at}}));
  await page.getByRole('button',{name:'이 임무를 부모로 하위 초안 준비',exact:true}).click();
- await expect(page.getByRole('alert')).toContainText(mode==='DENIED'?'PERMISSION_DENIED':'ASSIGNMENT_PARENT_NOT_CURRENT');
+ await expect(page.getByRole('alert').filter({hasText:mode==='DENIED'?'PERMISSION_DENIED':'ASSIGNMENT_PARENT_NOT_CURRENT'})).toHaveCount(1);
  await expect(page.getByRole('region',{name:'저장한 임무 초안',exact:true})).toHaveCount(0);
- await expect(page.getByText('부모 연결 하위 초안 · 검토·확정·배정·실행 불가',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('부모 연결 하위 초안 · 사람 내용 검토·별도 확정 가능 · 배정·실행 불가',{exact:true})).toHaveCount(0);
  expect(f.commands).toEqual([]);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);
 });
 
@@ -119,7 +119,7 @@ for(const mode of ['NORMAL','LOSS','PARENT_STALE','HEAD_STALE'] as const) test('
  await page.getByRole('button',{name:'임무 버전 열기: 1',exact:true}).click();
  await page.getByRole('button',{name:'현재 버전으로 개정 준비',exact:true}).click();
  if(mode==='HEAD_STALE'){
-  await expect(page.getByRole('alert')).toContainText('VERSION_CONFLICT');
+  await expect(page.getByRole('alert').filter({hasText:'VERSION_CONFLICT'})).toHaveCount(1);
   await expect(page.getByRole('textbox',{name:'임무 목표',exact:true})).toHaveCount(0);
   expect(commands).toEqual([]);expect(commits).toBe(0);
  }else{
@@ -129,14 +129,14 @@ for(const mode of ['NORMAL','LOSS','PARENT_STALE','HEAD_STALE'] as const) test('
   expect(commands).toHaveLength(0);
   await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();
   if(mode==='PARENT_STALE'){
-   await expect(page.getByRole('alert')).toContainText('ASSIGNMENT_PARENT_NOT_CURRENT');
+   await expect(page.getByRole('alert').filter({hasText:'ASSIGNMENT_PARENT_NOT_CURRENT'})).toHaveCount(1);
    await expect(goal).toHaveValue('수정한 하위 업무');expect(commands).toHaveLength(1);expect(commits).toBe(0);
   }else{
    if(mode==='LOSS'){
-    await expect(page.getByRole('alert')).toContainText('CONNECTION_LOST');await expect(goal).toBeDisabled();
+    await expect(page.getByRole('alert').filter({hasText:'CONNECTION_LOST'})).toHaveCount(1);await expect(goal).toBeDisabled();
     await page.getByRole('button',{name:'같은 임무 명령 결과 확인',exact:true}).click();
    }
-   await expect(page.getByRole('status')).toContainText('임무 초안 저장 확인');expect(commits).toBe(1);
+   await expect(page.getByRole('status').filter({hasText:'임무 초안 저장 확인'})).toHaveCount(1);expect(commits).toBe(1);
    expect(commands).toHaveLength(mode==='LOSS'?2:1);if(mode==='LOSS')expect(commands[1]).toEqual(commands[0]);
    expect(commands[0].payload.definition.allowedScopes).toEqual([]);
    await page.getByRole('button',{name:'저장 버전 재조회',exact:true}).click();
@@ -150,7 +150,7 @@ for(const mode of ['NORMAL','LOSS','PARENT_STALE','HEAD_STALE'] as const) test('
  expect(f.commands).toEqual([]);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);
 });
 
-test('CHILD_DRAFT 명시 부모 조회·준비 뒤 별도 저장/정확 재조회와 후속 확정 차단',async({page})=>{
+test('CHILD_DRAFT 명시 부모 조회·준비 뒤 별도 저장/정확 재조회와 배정·실행 차단',async({page})=>{
  const f=await setup(page); await fillReview(page);
  await page.getByRole('button',{name:'임무 내용 판단 저장',exact:true}).click();
  await expect(page.getByText('임무 내용 검토 저장 확인',{exact:true})).toBeVisible();
@@ -169,7 +169,7 @@ test('CHILD_DRAFT 명시 부모 조회·준비 뒤 별도 저장/정확 재조�
  await page.route('**/api/v1/projects/'+pid+'/assignment-drafts/99999999-9999-4999-8999-999999999999/versions/1',r=>r.fulfill({json:saved}));
  await page.getByRole('button',{name:'이 임무를 부모로 하위 초안 준비',exact:true}).click();
  expect(commands).toHaveLength(0);
- await expect(page.getByText('부모 연결 하위 초안 · 검토·확정·배정·실행 불가',{exact:true})).toBeVisible();
+ await expect(page.getByText('부모 연결 하위 초안 · 사람 내용 검토·별도 확정 가능 · 배정·실행 불가',{exact:true})).toBeVisible();
  await page.getByRole('textbox',{name:'임무 목표',exact:true}).fill('한정 하위 목표');
  const taskSelection=page.getByRole('region',{name:'하위 초안 계획 업무 선택',exact:true});
  await taskSelection.getByRole('button',{name:'하위 초안의 고정 계획 조회',exact:true}).click();
@@ -181,26 +181,27 @@ test('CHILD_DRAFT 명시 부모 조회·준비 뒤 별도 저장/정확 재조�
  await expect(page.getByRole('textbox',{name:'임무 목표',exact:true})).toHaveValue('한정 하위 목표');
  await page.route('**/api/v1/projects/'+pid+'/work-plans/'+planRef.id+'/versions/1',r=>r.fulfill({status:403,json:{code:'PERMISSION_DENIED'}}));
  await taskSelection.getByRole('button',{name:'하위 초안의 고정 계획 조회',exact:true}).click();
- await expect(page.getByRole('alert')).toContainText('PERMISSION_DENIED');
+ await expect(page.getByRole('alert').filter({hasText:'PERMISSION_DENIED'})).toHaveCount(1);
  await expect(taskSelection.getByRole('combobox',{name:'하위 초안의 계획 업무',exact:true})).toHaveCount(0);
  await expect(page.getByRole('textbox',{name:'임무 목표',exact:true})).toHaveValue('한정 하위 목표');
  const tampered=structuredClone(childTaskPlan);tampered.tasks[1]!.title='해시와 다른 내용';
  await page.route('**/api/v1/projects/'+pid+'/work-plans/'+planRef.id+'/versions/1',r=>r.fulfill({json:tampered}));
  await taskSelection.getByRole('button',{name:'하위 초안의 고정 계획 조회',exact:true}).click();
- await expect(page.getByRole('alert')).toContainText('WORK_PLAN_INTEGRITY_FAILED');
+ await expect(page.getByRole('alert').filter({hasText:'WORK_PLAN_INTEGRITY_FAILED'})).toHaveCount(1);
  await expect(taskSelection.getByRole('combobox',{name:'하위 초안의 계획 업무',exact:true})).toHaveCount(0);
  await expect(page.getByRole('group',{name:'작성 중인 임무 · FN02',exact:true})).toBeVisible();
  expect(commands).toHaveLength(0);
  await page.getByRole('textbox',{name:'임무 저장 이유',exact:true}).fill('부모 연결 초안 저장');
  await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();
- await expect(page.getByRole('status')).toContainText('임무 초안 저장 확인');
+ await expect(page.getByRole('status').filter({hasText:'임무 초안 저장 확인'})).toHaveCount(1);
  expect(commands).toHaveLength(1);expect(commands[0].payload.definition.goal).toBe('한정 하위 목표');expect(commands[0].payload.definition.taskRef.taskCode).toBe('FN02');
  await page.getByRole('button',{name:'저장 버전 재조회',exact:true}).click();
  await expect(page.getByText('저장 버전 재조회 확인',{exact:true})).toBeVisible();
  const stored=page.getByRole('region',{name:'저장한 임무 초안',exact:true});
  await expect(stored.getByText(f.confirmed.ref.id+' · v1 · '+f.confirmed.ref.contentHash+' · 초안 연결이며 위임·실행 허가 아님',{exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:'임무 내용 검토 준비',exact:true})).toHaveCount(0);
- await expect(page.getByRole('button',{name:'임무 별도 확정 준비',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'임무 내용 검토 준비',exact:true})).toHaveCount(1);
+ await expect(page.getByRole('button',{name:'임무 별도 확정 준비',exact:true})).toHaveCount(1);
+ await expect(page.getByRole('link',{name:'책임자·실행 상세',exact:true})).toHaveCount(0);
  const parentOriginal=page.getByRole('region',{name:'하위 초안의 고정 부모 원문',exact:true});
  await parentOriginal.getByRole('button',{name:'고정 부모 원문 열기',exact:true}).click();
  const parentBody=parentOriginal.getByRole('region',{name:'조회한 부모 고정 원문',exact:true});
@@ -211,7 +212,7 @@ test('CHILD_DRAFT 명시 부모 조회·준비 뒤 별도 저장/정확 재조�
  expect(commands).toHaveLength(1);
  await page.route('**/api/v1/projects/'+pid+'/assignments/'+id+'/versions/1',r=>r.fulfill({status:403,json:{code:'PERMISSION_DENIED'}}));
  await parentOriginal.getByRole('button',{name:'고정 부모 원문 열기',exact:true}).click();
- await expect(page.getByRole('alert')).toContainText('PERMISSION_DENIED');
+ await expect(page.getByRole('alert').filter({hasText:'PERMISSION_DENIED'})).toHaveCount(1);
  await expect(parentBody).toHaveCount(0);
  let releaseParent!:()=>void,markParentStarted!:()=>void,extraDraftReads=0;
  const parentGate=new Promise<void>(resolve=>{releaseParent=resolve;}),parentStarted=new Promise<void>(resolve=>{markParentStarted=resolve;});
@@ -241,6 +242,6 @@ for(const mode of ['OTHER','HASH']as const)test('RESPONSIBLE_SELECTION_'+mode+' 
  const panel=page.getByRole('region',{name:'책임 역할·예약 세션',exact:true});await panel.getByRole('button',{name:'책임 세션 입력 준비',exact:true}).click();await panel.getByRole('button',{name:'현재 역할·예약·준비 이력 조회',exact:true}).click();const select=panel.getByRole('combobox',{name:'기존 코딩 Agent 연결 후보',exact:true});await select.selectOption(canonicalJson(original));await panel.getByRole('textbox',{name:'책임 역할·예약 이유',exact:true}).fill('원 도구 선택 유지');await panel.getByRole('button',{name:'다음 연결 후보 조회',exact:true}).click();await expect.poll(()=>pages).toBe(2);await expect(select).toHaveValue(canonicalJson(original));await expect(select.locator('option:checked')).toContainText('보관 선택');await expect(panel).toContainText(original.contentHash);await expect(panel.getByRole('textbox',{name:'책임 역할·예약 이유',exact:true})).toHaveValue('원 도구 선택 유지');expect(f.commands.map(c=>c.operation)).toEqual(['reviewAssignmentContent','confirmAssignment']);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);
 });
 
-test('UI04_REVIEW_DETAIL 보관6항목/이유·원문ref를읽고불신본문텍스트/거절숨김·쓰기0',async({page})=>{const f=await setup(page),reviewId='44444444-4444-4444-8444-444444444444',payload={draftRef,criteriaVersion:1,items:criteria.map((criterionId,index)=>({criterionId,outcome:index?'ACCEPTED':'REWORK',reason:index?'보관 이유 '+criterionId:'<script>window.bad=1</script> 설계 보완 필요',evidenceRefs:[]})),outcome:'REWORK',reason:'원문을 기준으로 재작업',reviewedBy:{kind:'HUMAN',userId:user},reviewedAt:at,independence:'NOT_CLAIMED'},ref={id:reviewId,version:1,contentHash:contentHash(canonicalJson(payload))};f.reviews.push({ref,snapshot:payload,serverSequence:7,sameAuthor:true});await page.getByRole('button',{name:'임무 판단 이력 조회',exact:true}).click();const details=page.getByRole('region',{name:'보관 임무 검토 상세 '+reviewId,exact:true});await page.getByText('항목별 보관 검토 보기',{exact:true}).click();await expect(details).toBeVisible();for(const item of payload.items)await expect(details.getByText(item.reason,{exact:true})).toBeVisible();await expect(details).toContainText(ref.contentHash);await expect(details).toContainText('현재 실행·배정 허가 아님');expect(await page.evaluate(()=>Object.prototype.hasOwnProperty.call(window,'bad'))).toBe(false);await page.route(`**/api/v1/projects/${pid}/assignment-drafts/${id}/versions/1/decision`,r=>r.fulfill({status:403,json:{code:'PERMISSION_DENIED'}}));await page.getByRole('button',{name:'임무 판단 이력 조회',exact:true}).click();await expect(page.getByRole('alert')).toContainText('PERMISSION_DENIED');await expect(details).toHaveCount(0);expect(f.commands).toEqual([]);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);});
-test('임무 6기준 검토·별도 확정은 실행 허가가 아니며 재준비 조회 거절 시 이전 원문을 숨긴다',async({page})=>{const f=await setup(page);await fillReview(page);await page.getByRole('button',{name:'임무 내용 판단 저장',exact:true}).click();await expect(page.getByText('임무 내용 검토 저장 확인',{exact:true})).toBeVisible();await page.getByRole('button',{name:'임무 별도 확정 준비',exact:true}).click();await page.getByLabel('임무 내용 판단 이유',{exact:true}).fill('별도 내용 확정');await page.getByLabel('임무 내용 판단을 직접 확인했습니다',{exact:true}).check();await page.getByRole('button',{name:'임무 내용 판단 저장',exact:true}).click();await expect(page.getByText('임무 내용 확정 저장 확인 · 실행 허가 아님',{exact:true})).toBeVisible();await page.getByRole('button',{name:'확정 임무 원본 재조회',exact:true}).click();await expect(page.getByRole('region',{name:'내용 확정 임무',exact:true})).toContainText('실행 허가 없음');await page.route(`**/api/v1/projects/${pid}/assignment-drafts/${id}/versions/1`,r=>r.fulfill({status:403,json:{code:'PERMISSION_DENIED'}}));const denied=page.waitForResponse(r=>r.url().endsWith(`/assignment-drafts/${id}/versions/1`)&&r.status()===403);await page.getByRole('button',{name:'임무 내용 검토 준비',exact:true}).click();await denied;await expect(page.getByRole('alert')).toContainText('PERMISSION_DENIED');await expect(page.getByRole('region',{name:'내용 확정 임무',exact:true})).toHaveCount(0);expect(f.commands.map(c=>c.operation)).toEqual(['reviewAssignmentContent','confirmAssignment']);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);});
-test('검토 응답 유실 뒤 화면을 이동해도 원 판단과 같은 명령만 재확인한다',async({page})=>{const f=await setup(page,true);await fillReview(page);await page.getByRole('button',{name:'임무 내용 판단 저장',exact:true}).click();await expect(page.getByRole('alert')).toContainText('CONNECTION_LOST');await page.evaluate(value=>{location.hash=`/projects/${value}/session`;},pid);await expect(page.getByText('프로젝트 작업에서 임무를 선택하고 확정 원본의 ‘책임자·실행 상세’로 이동하세요.',{exact:true})).toBeVisible();await page.evaluate(value=>{location.hash=`/projects/${value}/workspace`;},pid);await expect(page.getByRole('textbox',{name:'임무 내용 판단 이유',exact:true})).toHaveValue('내용만 검토·실행 조건은 미확인');const retry=page.getByRole('button',{name:'같은 임무 판단 명령 결과 확인',exact:true}).and(page.locator('button:enabled'));await expect(retry).toHaveCount(1);await retry.click();await expect(page.getByText('임무 내용 검토 저장 확인',{exact:true})).toBeVisible();expect(f.commands).toHaveLength(2);expect(f.commands[1]).toEqual(f.commands[0]);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);});
+test('UI04_REVIEW_DETAIL 보관6항목/이유·원문ref를읽고불신본문텍스트/거절숨김·쓰기0',async({page})=>{const f=await setup(page),reviewId='44444444-4444-4444-8444-444444444444',payload={draftRef,criteriaVersion:1,items:criteria.map((criterionId,index)=>({criterionId,outcome:index?'ACCEPTED':'REWORK',reason:index?'보관 이유 '+criterionId:'<script>window.bad=1</script> 설계 보완 필요',evidenceRefs:[]})),outcome:'REWORK',reason:'원문을 기준으로 재작업',reviewedBy:{kind:'HUMAN',userId:user},reviewedAt:at,independence:'NOT_CLAIMED'},ref={id:reviewId,version:1,contentHash:contentHash(canonicalJson(payload))};f.reviews.push({ref,snapshot:payload,serverSequence:7,sameAuthor:true});await page.getByRole('button',{name:'임무 판단 이력 조회',exact:true}).click();const details=page.getByRole('region',{name:'보관 임무 검토 상세 '+reviewId,exact:true});await page.getByText('항목별 보관 검토 보기',{exact:true}).click();await expect(details).toBeVisible();for(const item of payload.items)await expect(details.getByText(item.reason,{exact:true})).toBeVisible();await expect(details).toContainText(ref.contentHash);await expect(details).toContainText('현재 실행·배정 허가 아님');expect(await page.evaluate(()=>Object.prototype.hasOwnProperty.call(window,'bad'))).toBe(false);await page.route(`**/api/v1/projects/${pid}/assignment-drafts/${id}/versions/1/decision`,r=>r.fulfill({status:403,json:{code:'PERMISSION_DENIED'}}));await page.getByRole('button',{name:'임무 판단 이력 조회',exact:true}).click();await expect(page.getByRole('alert').filter({hasText:'PERMISSION_DENIED'})).toHaveCount(1);await expect(details).toHaveCount(0);expect(f.commands).toEqual([]);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);});
+test('임무 6기준 검토·별도 확정은 실행 허가가 아니며 재준비 조회 거절 시 이전 원문을 숨긴다',async({page})=>{const f=await setup(page);await fillReview(page);await page.getByRole('button',{name:'임무 내용 판단 저장',exact:true}).click();await expect(page.getByText('임무 내용 검토 저장 확인',{exact:true})).toBeVisible();await page.getByRole('button',{name:'임무 별도 확정 준비',exact:true}).click();await page.getByLabel('임무 내용 판단 이유',{exact:true}).fill('별도 내용 확정');await page.getByLabel('임무 내용 판단을 직접 확인했습니다',{exact:true}).check();await page.getByRole('button',{name:'임무 내용 판단 저장',exact:true}).click();await expect(page.getByText('임무 내용 확정 저장 확인 · 실행 허가 아님',{exact:true})).toBeVisible();await page.getByRole('button',{name:'확정 임무 원본 재조회',exact:true}).click();await expect(page.getByRole('region',{name:'내용 확정 임무',exact:true})).toContainText('실행 허가 없음');await page.route(`**/api/v1/projects/${pid}/assignment-drafts/${id}/versions/1`,r=>r.fulfill({status:403,json:{code:'PERMISSION_DENIED'}}));const denied=page.waitForResponse(r=>r.url().endsWith(`/assignment-drafts/${id}/versions/1`)&&r.status()===403);await page.getByRole('button',{name:'임무 내용 검토 준비',exact:true}).click();await denied;await expect(page.getByRole('alert').filter({hasText:'PERMISSION_DENIED'})).toHaveCount(1);await expect(page.getByRole('region',{name:'내용 확정 임무',exact:true})).toHaveCount(0);expect(f.commands.map(c=>c.operation)).toEqual(['reviewAssignmentContent','confirmAssignment']);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);});
+test('검토 응답 유실 뒤 화면을 이동해도 원 판단과 같은 명령만 재확인한다',async({page})=>{const f=await setup(page,true);await fillReview(page);await page.getByRole('button',{name:'임무 내용 판단 저장',exact:true}).click();await expect(page.getByRole('alert').filter({hasText:'CONNECTION_LOST'})).toHaveCount(1);await page.evaluate(value=>{location.hash=`/projects/${value}/session`;},pid);await expect(page.getByText('아직 시키지 않은 임무는 프로젝트 작업에서 임무를 선택하고 확정 원본의 ‘책임자·실행 상세’로 이동하세요.',{exact:true})).toBeVisible();await page.evaluate(value=>{location.hash=`/projects/${value}/workspace`;},pid);await expect(page.getByRole('textbox',{name:'임무 내용 판단 이유',exact:true})).toHaveValue('내용만 검토·실행 조건은 미확인');const retry=page.getByRole('button',{name:'같은 임무 판단 명령 결과 확인',exact:true}).and(page.locator('button:enabled'));await expect(retry).toHaveCount(1);await retry.click();await expect(page.getByText('임무 내용 검토 저장 확인',{exact:true})).toBeVisible();expect(f.commands).toHaveLength(2);expect(f.commands[1]).toEqual(f.commands[0]);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);});
