@@ -2,7 +2,7 @@ import {test,expect,type Page} from '@playwright/test';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
 import {contentCriteria} from '../../../apps/web/src/features/workspace/assignment-confirmation-api.ts';
 import {sessionDetailHref} from '../../../apps/web/src/shell/routes.ts';
-import {installWorkspaceBundle} from '../UI04/bundle.ts';
+import {installWorkspaceBundle} from '../UI04/bundle.ts';import {idleAgentWork} from '../UI04/agent-work.ts';
 import {assignmentPlanFixture,planProject as pid,assignmentId as aid,planId} from '../../unit/UI05/assignment-plan-original-fixture.ts';
 async function setup(page:Page,badBasis=false){
  const f=assignmentPlanFixture(),draft=f.detail.draft,confirmed=f.detail.confirmed!,at=draft.observedAt;
@@ -14,7 +14,7 @@ async function setup(page:Page,badBasis=false){
  await page.route(`**/api/v1/projects/${pid}/**`,async r=>{const path=new URL(r.request().url()).pathname,base=`/api/v1/projects/${pid}/`;let value:unknown;
   if(path===base+`assignment-drafts/${aid}/versions/1`)value=draft;else if(path===base+`assignment-drafts/${aid}/versions/1/decision`)value=decision;else if(path===base+`assignments/${aid}/versions/1`)value=confirmed;else if(path===base+`assignments/${aid}/versions/1/execution-preparation-state`)value=state;else if(path===base+`assignments/${aid}/versions/1/result-pages`)value={projectId:pid,assignmentRef:confirmed.ref,items:[],hasMore:false,nextCursor:null,selectionState:'NOT_SELECTED',observedAt:at};
   else if(path===base+`work-plans/${planId}/versions/2`){reads++;if(mode==='DELAY')await new Promise<void>(resolve=>release=resolve);if(mode==='DENIED')return r.fulfill({status:403,json:{code:'ACCESS_DENIED'}});value=f.plan;}
-  else{unknown.push(path);return r.abort();}return r.fulfill({json:value});
+  else if(idleAgentWork(r.request(),pid))value=idleAgentWork(r.request(),pid);else{unknown.push(path);return r.abort();}return r.fulfill({json:value});
  });
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.method()!=='GET')writes.push(r.url());if(new URL(r.url()).origin!=='https://localhost:3830')unknown.push(r.url());});
  await page.goto('https://localhost:3830/'+sessionDetailHref(pid,draft.ref));

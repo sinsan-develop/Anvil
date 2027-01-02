@@ -1,5 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-import {installWorkspaceBundle} from '../UI04/bundle.ts';
+import {installWorkspaceBundle} from '../UI04/bundle.ts';import {showPane} from '../UI04/panes.ts';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
 const pid='11111111-1111-4111-8111-111111111111',uid='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333',at='2026-10-20T00:00:00.000Z';
 const rule=(ruleId:string,operations:string[])=>({ruleId,subjectRef:{kind:'HUMAN',userId:uid},operations,targetScopes:[{kind:'PROJECT',projectId:pid}],disposition:'DENY',limitPolicyRef:null,expiresAt:new Date(Date.now()+3600000).toISOString()});
@@ -17,7 +17,7 @@ async function fixture(page:Page,mode:string){
  await page.route(`**/api/v1/projects/${pid}/source-read-grants?*`,r=>r.fulfill({json:{view:'SOURCE_READ_GRANTS',items:[],hasMore:false,nextCursor:null,observedAt:at}}));
  await page.route(`**/api/v1/projects/${pid}/conversations?*`,r=>r.fulfill({json:{items:[],hasMore:false,nextCursor:null,observedAt:at}}));
  await page.route(`**/api/v1/projects/${pid}/commands`,r=>{const c=r.request().postDataJSON();writes.push(c);expect(c.operation).toBe('savePermissionPolicy');if(mode==='REAUTH')return r.fulfill({status:412,json:{code:'REAUTHENTICATION_REQUIRED'}});let receipt=receipts.get(c.commandId);if(!receipt){const ref={id,version:c.expectedVersion+1,contentHash:contentHash(canonicalJson(c.payload))};policy={ref,...c.payload,createdAt:at};receipt={operationId:id,commandId:c.commandId,projectId:pid,status:'APPLIED',targetId:id,version:ref.version,data:{status:'POLICY_SAVED',ref},serverReceivedAt:at};receipts.set(c.commandId,receipt);}if(mode==='LOSS'&&writes.length===1)return r.abort('connectionreset');return r.fulfill({json:receipt});});
- await page.goto(`/#/projects/${pid}/connections`);return{unknown,errors,writes,bump:()=>{policy=base();}};
+ await page.goto(`/#/projects/${pid}/connections`);await showPane(page,'도구·환경 작업','행동 정책');return{unknown,errors,writes,bump:()=>{policy=base();}};
 }
 for(const mode of ['INITIAL','EDIT','LOSS','STALE'])test('RESULT_POLICY_'+mode,async({page})=>{
  const f=await fixture(page,mode),panel=page.getByRole('region',{name:'결과 제출·검수 권한 정책 편집',exact:true});await panel.getByRole('button',{name:'결과 정책 작성 준비',exact:true}).click();
@@ -29,7 +29,7 @@ for(const mode of ['INITIAL','EDIT','LOSS','STALE'])test('RESULT_POLICY_'+mode,a
   const send=panel.getByRole('button',{name:'보존 결과 정책 명령 전송',exact:true});await expect(send).toBeVisible();expect(f.writes).toHaveLength(0);await send.click();
   if(mode==='LOSS'){
    await expect(panel.getByRole('alert')).toContainText('CONNECTION_LOST');
-   await page.evaluate(projectId=>{location.hash='/projects/'+projectId+'/workspace';},pid);await expect(page.getByRole('heading',{name:'정책 프로젝트',exact:true})).toBeVisible();await page.evaluate(projectId=>{location.hash='/projects/'+projectId+'/connections';},pid);await expect(panel.getByLabel('결과 정책 변경 이유',{exact:true})).toHaveValue('본인 결과만 명시 허용');
+   await page.evaluate(projectId=>{location.hash='/projects/'+projectId+'/workspace';},pid);await expect(page.getByRole('heading',{name:'정책 프로젝트',exact:true})).toBeVisible();await page.evaluate(projectId=>{location.hash='/projects/'+projectId+'/connections';},pid);await showPane(page,'도구·환경 작업','행동 정책');await expect(panel.getByLabel('결과 정책 변경 이유',{exact:true})).toHaveValue('본인 결과만 명시 허용');
    await expect(panel.getByLabel('결과 정책 변경 이유',{exact:true})).toBeDisabled();await panel.getByRole('button',{name:'같은 결과 정책 명령 결과 확인',exact:true}).click();
   }
   if(mode==='REAUTH'){await expect(panel.getByRole('alert')).toContainText('REAUTHENTICATION_REQUIRED');await expect(panel.getByRole('button',{name:'거절된 결과 정책 명령 분리',exact:true})).toBeEnabled();await expect(panel.getByLabel('결과 정책 변경 이유',{exact:true})).toHaveValue('본인 결과만 명시 허용');expect(f.writes).toHaveLength(1);}

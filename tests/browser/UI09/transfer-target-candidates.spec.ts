@@ -77,7 +77,7 @@ for (const mode of ['DENIED', 'TAMPER', 'EXPIRED'] as const) test('TRANSFER_TARG
   const detail = page.getByRole('region', { name: '이전 검토 후보 원문', exact: true });
   await expect(detail).toBeVisible();
   f.mode(mode); await page.getByRole('button', { name: '다른 코딩 도구 고정 후보 검토', exact: true }).click();
-  if (mode === 'EXPIRED') { await expect(detail).toContainText('기한 경과'); await expect(detail.getByRole('button')).toBeDisabled(); }
+  if (mode === 'EXPIRED') { await expect(detail).toContainText('기한 경과'); const actions = detail.locator('button:not(.help-tip-trigger)'); await expect(actions).toHaveCount(1); await expect(actions).toBeDisabled(); }
   else { await expect(page.getByRole('region', { name: '이전 대상 후보 비교', exact: true }).getByRole('alert')).toBeVisible(); await expect(detail).toHaveCount(0); }
   expect(f.writes).toEqual([]); expect(f.unexpected).toEqual([]); expect(f.errors).toEqual([]);
 });

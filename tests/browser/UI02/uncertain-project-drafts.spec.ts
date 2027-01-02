@@ -26,16 +26,20 @@ async function fixture(page:Page,mode:string){
  await page.route('**/api/v1/project-drafts/'+did,r=>{if(r.request().method()==='GET'){reads++;return r.fulfill({json:draft(1,input)});}return submit(r);});
  await page.route('**/api/v1/project-drafts',submit);
  await page.route('**/api/v1/projects',submit);
+ await page.route('**/api/v1/methodologies',r=>r.fulfill({json:{items:[],hasMore:false,nextCursor:null,observedAt:'2026-10-21T03:00:00Z',baselineVersion:null}}));
  await page.route('**/api/v1/projects?*',r=>r.fulfill({json:{items:[],hasMore:false,nextCursor:null,observedAt:'2026-10-21T03:00:00Z'}}));
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(new URL(r.url()).origin!=='https://localhost:3830')unknown.push(r.url());});
  await page.goto(mode==='POST'?'/#/projects/new':'/?draftId='+did+'#/projects/new');
  await expect(page.getByLabel('프로젝트 이름',{exact:true})).toHaveValue(mode==='POST'?'':input.name);
  return{calls,unknown,errors,get reads(){return reads;},firstRelease,secondRelease};
 }
+// 생성은 마지막 '생성 전 확인' 단계에서만 한다. 그 단계에는 입력칸이 없으므로, 명령이 남아 있는 동안 이전 단계로 돌아가 고칠 수 없는 것으로 편집 잠금을 확인한다.
+async function toConfirmation(page:Page){for(const name of ['방법론·자료로 다음','총괄·환경으로 다음','생성 전 확인으로 다음'])await page.getByRole('button',{name,exact:true}).click();}
+async function expectLocked(page:Page,creating:boolean){if(creating){await expect(page.getByText(input.purpose,{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'총괄·환경으로 이전',exact:true})).toBeDisabled();}else await expect(page.getByLabel('프로젝트 이름',{exact:true})).toHaveJSProperty('readOnly',true);}
 for(const mode of ['POST','PATCH','CREATE','RESTORE','FIRST_REJECT'])test('DRAFT_UNCERTAIN_'+mode+' 유실뒤권한거절은원명령을보존하고확실한첫거절만편집한다',async({page})=>{
  const f=await fixture(page,mode),title=page.getByLabel('프로젝트 이름',{exact:true});
  if(mode==='POST'){await title.fill(input.name);await page.getByLabel('왜 만드는가',{exact:true}).fill(input.purpose);await page.getByLabel('기대 결과',{exact:true}).fill(input.desiredOutcome);}
- else if(mode!=='CREATE')await title.fill('개정 입력 보존');
+ else if(mode!=='CREATE')await title.fill('개정 입력 보존');else await toConfirmation(page);
  await page.getByRole('button',{name:mode==='CREATE'?'저장 초안으로 프로젝트 생성':'중간 저장',exact:true}).click();
  if(mode==='FIRST_REJECT'){await expect(page.getByRole('button',{name:'중간 저장',exact:true})).toBeEnabled();await expect(title).toHaveJSProperty('readOnly',false);}
  else{
@@ -43,7 +47,7 @@ for(const mode of ['POST','PATCH','CREATE','RESTORE','FIRST_REJECT'])test('DRAFT
   await expect(retry()).toBeEnabled();
   if(mode==='RESTORE'){await expect(page.getByRole('button',{name:'저장본 다시 조회',exact:true})).toBeDisabled();expect(f.reads).toBe(1);}
   else{
-   await retry().click();await expect(retry()).toBeEnabled();await expect(title).toHaveJSProperty('readOnly',true);expect(f.calls).toHaveLength(2);expect(f.calls[1]).toEqual(f.calls[0]);
+   await retry().click();await expect(retry()).toBeEnabled();await expectLocked(page,mode==='CREATE');expect(f.calls).toHaveLength(2);expect(f.calls[1]).toEqual(f.calls[0]);
    await retry().click();
    if(mode==='CREATE')await expect(page.getByRole('region',{name:'생성된 프로젝트 원본',exact:true})).toContainText('프로젝트 원본 생성 확인');
    else await expect(page.getByRole('status')).toContainText('초안 버전 '+(mode==='POST'?1:2));
@@ -54,7 +58,7 @@ for(const mode of ['POST','PATCH','CREATE','RESTORE','FIRST_REJECT'])test('DRAFT
 });
 for(const creating of [false,true])test('DRAFT_OVERLAP_'+(creating?'CREATE':'PATCH')+' 늦은첫거절은이탈복귀후재확인의원명령을해제하지않는다',async({page})=>{
  const f=await fixture(page,creating?'OVERLAP_CREATE':'OVERLAP_PATCH');
- if(!creating)await page.getByLabel('프로젝트 이름',{exact:true}).fill('중첩 입력 보존');
+ if(!creating)await page.getByLabel('프로젝트 이름',{exact:true}).fill('중첩 입력 보존');else await toConfirmation(page);
  await page.getByRole('button',{name:creating?'저장 초안으로 프로젝트 생성':'중간 저장',exact:true}).click();await expect.poll(()=>f.calls.length).toBe(1);
  await page.evaluate(()=>{location.hash='#/projects';});await expect(page.getByRole('region',{name:'프로젝트 생성 중간본',exact:true})).toHaveCount(0);
  await page.evaluate(()=>{location.hash='#/projects/new';});
@@ -62,7 +66,7 @@ for(const creating of [false,true])test('DRAFT_OVERLAP_'+(creating?'CREATE':'PAT
  await retry().click();await expect.poll(()=>f.calls.length).toBe(2);
  f.firstRelease();await expect.poll(()=>page.evaluate(()=>(window as any).__denialParsed)).toBe(true);
  await page.evaluate(()=>new Promise<void>(resolve=>{const channel=new MessageChannel();channel.port1.onmessage=()=>{channel.port1.close();channel.port2.close();resolve();};channel.port2.postMessage(null);}));
- f.secondRelease();await expect(retry()).toBeEnabled();await expect(page.getByLabel('프로젝트 이름',{exact:true})).toHaveJSProperty('readOnly',true);
+ f.secondRelease();await expect(retry()).toBeEnabled();await expectLocked(page,creating);
  await retry().click();
  if(creating)await expect(page.getByRole('region',{name:'생성된 프로젝트 원본',exact:true})).toBeVisible();
  else await expect(page.getByRole('status')).toContainText('초안 버전 2');

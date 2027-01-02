@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { installWorkspaceBundle } from '../UI04/bundle.ts';
+import { installWorkspaceBundle } from '../UI04/bundle.ts';import {showPane} from '../UI04/panes.ts';
 const id = '10000000-0000-4000-8000-000000000001';
 function version(n = 1, scope = 'SYSTEM') {
  const node = { nodeId: 'N', name: '설계 단계', purpose: '설계 원본 목적', kind: 'JOIN', position: { x: 0, y: 0 }, role: n === 1 ? 'STAGE_OWNER' : 'USER', mode: n === 1 ? 'AUTO' : 'CASE_BY_CASE', taskScope: { included: [`포함-v${n}`], excluded: [`제외-v${n}`] }, inputs: [], outputs: [], completionCriteria: ['원본 검수'], approvalBoundary: ['USER_CHECK'], recordRequirements: ['원본 기록'], requirements: { capabilities: [`능력-v${n}`], environment: [`환경-v${n}`] }, limitPolicyRef: { id, version: n, contentHash: 'b'.repeat(64) }, joinRule: { mode: n === 1 ? 'ALL' : 'DECLARED_CONDITION', ...(n === 2 ? { condition: { fieldRef: { nodeId: 'N', field: 'USER_DECISION' }, operator: 'EQ', value: 'PROCEED' } } : {}) } };
@@ -34,21 +34,21 @@ test('시스템·공통 원본의 상세를 복사/저장 없이 읽고 버전 �
 });
 test('403 재조회는 이전 실행 정의를 숨기되 미저장 방법론을 보존한다', async ({ page }) => {
  const s = await setup(page); await expect(detail(page)).toBeVisible();
- await page.getByRole('button', { name: '새 방법론 작성', exact: true }).click();
+ await showPane(page,'방법론 작업','작성·개정'); await page.getByRole('button', { name: '새 방법론 작성', exact: true }).click();
  await page.getByLabel('방법론 이름', { exact: true }).fill('보존할 미저장 이름');
  s.deny(); const rejected = page.waitForResponse(r => /\/methodologies\/[^/]+\/versions\/1$/.test(r.url()) && r.status() === 403);
- await page.getByRole('button', { name: '방법론 다시 조회', exact: true }).click();
+ await showPane(page,'방법론 작업','조회'); await page.getByRole('button', { name: '방법론 다시 조회', exact: true }).click();
  expect((await rejected).status()).toBe(403);
  await expect(detail(page)).toHaveCount(0); await expect(page.getByRole('alert').first()).toHaveText('요청을 처리하지 못했습니다. 결과를 확인한 뒤 다시 시도하세요.');
- await expect(page.getByLabel('방법론 이름', { exact: true })).toHaveValue('보존할 미저장 이름'); s.clean();
+ await showPane(page,'방법론 작업','작성·개정'); await expect(page.getByLabel('방법론 이름', { exact: true })).toHaveValue('보존할 미저장 이름'); s.clean();
 });
 
 test('잘못된 책임 원본 재조회는 이전 정의를 새 정상 자료로 표시하지 않는다', async ({ page }) => {
  const s = await setup(page); await expect(detail(page)).toContainText('단계책임자');
- await page.getByLabel('복사본 이름', { exact: true }).fill('복사 가능 여부 대조');
+ await showPane(page,'방법론 작업','작성·개정'); await page.getByLabel('복사본 이름', { exact: true }).fill('복사 가능 여부 대조');
  await expect(page.getByRole('button', { name: '내 공통본으로 복사', exact: true })).toBeEnabled();
- s.malformed(); await page.getByRole('button', { name: '방법론 다시 조회', exact: true }).click();
+ s.malformed(); await showPane(page,'방법론 작업','조회'); await page.getByRole('button', { name: '방법론 다시 조회', exact: true }).click();
  await expect(page.getByRole('alert').first()).toContainText('서버 응답 형식을 확인할 수 없습니다.');
  await expect(detail(page)).toHaveCount(0);
- await expect(page.getByRole('button', { name: '내 공통본으로 복사', exact: true })).toBeDisabled(); s.clean();
+ await showPane(page,'방법론 작업','작성·개정'); await expect(page.getByRole('button', { name: '내 공통본으로 복사', exact: true })).toBeDisabled(); s.clean();
 });

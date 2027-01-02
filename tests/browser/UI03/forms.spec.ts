@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { buildOfficialForms } from '../../../apps/server/modules/documents/forms.ts';
-import { installWorkspaceBundle } from '../UI04/bundle.ts';
+import { installWorkspaceBundle } from '../UI04/bundle.ts';import {showPane} from '../UI04/panes.ts';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
 
 const catalog = buildOfficialForms(await readFile(new URL('../../../docs/design/공식산출물_양식정의.md', import.meta.url)), await readFile(new URL('../../../docs/design/문서작성_공통기준.md', import.meta.url)));
@@ -25,7 +25,7 @@ test('FORM_FIELD_DETAILS 같은 제목의 필수·선택 필드를 ID/형식으�
  page.on('request',r=>{if(r.method()!=='GET')writes.push(r.method());if(new URL(r.url()).origin!=='https://localhost:3830')offOrigin.push(r.url());});page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/v1/forms',r=>r.fulfill({json:{items:[{ref,formCode:definition.formCode,name:definition.name,scope:definition.scope}],observedAt:new Date().toISOString(),hasMore:false,nextCursor:null,baselineVersion:null}}));
  await page.route(`**/api/v1/forms/${ref.id}/versions/1`,r=>r.fulfill({json:{ref,definition,authoringStandard:{ref:catalog.standard.ref,content:catalog.standard.body.toString('utf8')},validation:{formatOnly:true,contentReview:'NOT_PERFORMED',userAcceptance:'NOT_PERFORMED'}}}));
- await page.goto('/#/methodologies');const original=page.getByRole('article',{name:'선택 양식 원본',exact:true});
+ await page.goto('/#/methodologies');await showPane(page,'방법론 작업','공식 양식');const original=page.getByRole('article',{name:'선택 양식 원본',exact:true});
  await expect(original.getByRole('heading',{name:'AF01 필드 상세 QA',exact:true})).toBeVisible();
  await expect(original.getByText(`${row.fields[0]!.fieldId} · 필수 · TEXT`,{exact:true})).toBeVisible();
  await expect(original.getByText(`${row.fields[1]!.fieldId} · 선택 · TEXT`,{exact:true})).toBeVisible();
@@ -40,7 +40,7 @@ test('양식 화면 계약: 공식8종의 정확 버전·목차·반복필드·�
     const form = catalog.forms.find(item => route.request().url().includes(item.ref.id))!;
     return route.fulfill({ json: { ...form, authoringStandard: { ref: catalog.standard.ref, content: catalog.standard.body.toString('utf8') }, validation: { formatOnly: true, contentReview: 'NOT_PERFORMED', userAcceptance: 'NOT_PERFORMED' } } });
   });
-  await page.goto('/#/methodologies');
+  await page.goto('/#/methodologies');await showPane(page,'방법론 작업','공식 양식');
   await expect(page.getByLabel('공식 산출물 양식', { exact: true })).toBeVisible({ timeout: 1000 });
   await expect(page.getByLabel('공식 산출물 양식', { exact: true }).getByRole('option')).toHaveCount(8);
   await expect(page.getByRole('heading', { name: 'AF01 요구사항정의서', exact: true })).toBeVisible();
@@ -60,7 +60,7 @@ test('양식 화면 계약: 재조회 실패는 오래된 자료 표시, 다른 
     if (++calls > 1) return route.fulfill({ status: 503, json: { code: 'STORAGE_FAILED' } });
     return route.fulfill({ json: { ...catalog.forms[0], authoringStandard: { ref: catalog.standard.ref, content: catalog.standard.body.toString('utf8') }, validation: { formatOnly: true, contentReview: 'NOT_PERFORMED', userAcceptance: 'NOT_PERFORMED' } } });
   });
-  await page.goto('/#/methodologies');
+  await page.goto('/#/methodologies');await showPane(page,'방법론 작업','공식 양식');
   await expect(page.getByRole('heading', { name: 'AF01 요구사항정의서', exact: true })).toBeVisible({ timeout: 1000 });
   await page.getByRole('button', { name: '양식 다시 조회', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('오래된 자료');
@@ -86,7 +86,7 @@ test('양식 편집 계약: 공식본을 공통본으로 복사해 항목 제목
     await route.fulfill({ json: { scopeKind: 'USER_COMMON', ownerUserId: catalog.forms[0]!.ref.id, operationId: 'a6f30000-0000-4000-8000-000000000088', commandId: body.commandId, status: 'APPLIED', targetId: target, version,
       data: { ref: { id: target, version, contentHash: 'b'.repeat(64) }, status: 'DRAFT' }, serverReceivedAt: new Date().toISOString() } });
   });
-  await page.goto('/#/methodologies');
+  await page.goto('/#/methodologies');await showPane(page,'방법론 작업','공식 양식');
   await expect(page.getByRole('button', { name: '내 공통 양식으로 복사', exact: true })).toBeVisible({ timeout: 1000 });
   await page.getByLabel('양식 복사본 이름', { exact: true }).fill('내 문서 양식');
   await page.getByRole('button', { name: '내 공통 양식으로 복사', exact: true }).click();
@@ -114,7 +114,7 @@ test('내용 검토와 사용자 확정은 각각 직접 조작하고 같은 버
     await route.fulfill({ json: { scopeKind: 'USER_COMMON', ownerUserId: catalog.forms[0]!.ref.id, operationId: 'a6f30000-0000-4000-8000-000000000066', commandId: body.commandId, status: 'APPLIED', targetId: ref.id, version: 1,
       data: { ref, status: body.operation === 'recordContentReview' ? 'REVIEW_RECORDED' : 'CONFIRMED', ...(body.operation === 'recordContentReview' ? { reviewRef } : { confirmationId: confirmation.id }) }, serverReceivedAt: new Date().toISOString() } });
   });
-  await page.goto('/#/methodologies');
+  await page.goto('/#/methodologies');await showPane(page,'방법론 작업','공식 양식');
   await expect(page.getByRole('button', { name: '이 양식 내용 검토 시작', exact: true })).toBeVisible({ timeout: 1000 });
   await page.getByRole('button', { name: '이 양식 내용 검토 시작', exact: true }).click();
   for (const criterion of criteria) { await page.getByLabel(criterion.criterionId + ' 판정', { exact: true }).selectOption('ACCEPTED'); await page.getByLabel(criterion.criterionId + ' 검토 이유', { exact: true }).fill('본문을 직접 읽고 기준을 확인함'); }
@@ -168,7 +168,7 @@ test('저장 확정 상세 토글은 통신하지 않고 새 버전·조회 거�
     return route.fulfill({ json: { scopeKind: 'USER_COMMON', ownerUserId: catalog.forms[0]!.ref.id, operationId: 'a6f30000-0000-4000-8000-000000000084',
       commandId: body.commandId, status: 'APPLIED', targetId: id, version, data: { ref: ref2, status: 'DRAFT' }, serverReceivedAt: new Date().toISOString() } });
   });
-  await page.goto('/#/methodologies');
+  await page.goto('/#/methodologies');await showPane(page,'방법론 작업','공식 양식');
   await expect(page.getByText('현재 버전 사용자 확정 이력 있음 · 실행 승인은 별도', { exact: true })).toBeVisible({ timeout: 1000 });
   const confirmation = page.locator('details[aria-label="저장된 사용자 확정 기록"]');
   await expect(confirmation).toBeVisible();

@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
 import {contentCriteria} from '../../../apps/web/src/features/workspace/assignment-confirmation-api.ts';
+import {idleAgentWork} from '../UI04/agent-work.ts';
 import {sessionDetailHref} from '../../../apps/web/src/shell/routes.ts';
 import {installWorkspaceBundle} from '../UI04/bundle.ts';
 import {resultFixture} from '../../unit/UI05/result-view-fixture.ts';
@@ -14,7 +15,7 @@ for(const mode of ['NORMAL','TAMPER','DENY','LEAVE'])test('ISSUE_REVIEWS_'+mode,
  const flags={completionAccepted:false,formalFailureCounted:false,evidenceProvenanceVerified:false,executionAuthorized:false,dispatchPerformed:false},observedAt='2026-10-19T10:00:03.000Z';
  const review=(outcome:'REWORK'|'BLOCKED',n:number)=>{const reviewedAt=new Date(Date.parse(at)+n*1000).toISOString(),reviewedBy={kind:'HUMAN',userId:pid,clientId:pid},input={resultRef:f.entry.ref,criteriaRef:ref,outcome,items:[{criterionId:'flow',outcome,evidenceRefs:[],reason:outcome==='REWORK'?'원 조건 보완 필요':'사람 판단 필요'}],reason:outcome==='REWORK'?'명시한 보완 사유':'명시한 차단 사유'},snapshot={scope:f.entry.snapshot.scope,input,reviewedBy,sameAsSubmitter:true,reviewedAt,...flags};return{projectId:pid,ref:{id:String(n).repeat(8)+'-5555-4555-8555-555555555555',version:1,contentHash:hash(snapshot)},snapshot,reviewStored:true,...flags,observedAt};};
  const older=review('REWORK',1),newer=review('BLOCKED',2),summary=(v:ReturnType<typeof review>)=>({ref:v.ref,criteriaRef:v.snapshot.input.criteriaRef,outcome:v.snapshot.input.outcome,reviewedBy:v.snapshot.reviewedBy,sameAsSubmitter:true,reviewedAt:v.snapshot.reviewedAt,reviewStored:true,...flags});
- const history={projectId:pid,resultRef:f.entry.ref,items:[summary(newer),summary(older)],hasMore:false,selectionState:'NOT_SELECTED',observedAt};
+ const history={projectId:pid,resultRef:f.entry.ref,nextCursor:null,pageSize:20,window:{startedAt:observedAt,expiresAt:new Date(Date.parse(observedAt)+1800000).toISOString()},items:[summary(newer),summary(older)],hasMore:false,selectionState:'NOT_SELECTED',observedAt};
  const basis={projectId:pid,resultRef:f.entry.ref,reviewRef:older.ref,assignmentRef:cr,applicationRef:definition.taskRef.applicationRef,nodeId:definition.taskRef.nodeId,nodeName:'개발 단계',action:'REVIEW_REWORK_FOR_SELECTED_STAGE',reviewOutcome:'REWORK',sourceAssurance:'SERVER_STORED_REVIEW_WITH_CURRENT_METHODOLOGY',resultTransport:'SYNTHETIC_ONLY',reviewObservedAt:observedAt,applicationObservedAt:observedAt,reasonCodes:['COMPLETION_NOT_ACCEPTED','RUNTIME_STATE_NOT_VERIFIED','CURRENT_AUTHORITY_BUDGET_NOT_REVALIDATED'],completionAccepted:false,runtimeStateVerified:false,automaticTransitionPerformed:false,executionAuthorized:false,dispatchPerformed:false};
  let historyReads=0,reviewReads=0,basisReads=0,release:()=>void=()=>{};const writes:string[]=[],unexpected:string[]=[],errors:string[]=[];
  await page.route('**/*',r=>{unexpected.push(r.request().url());return r.abort();});await installWorkspaceBundle(page);
@@ -23,10 +24,10 @@ for(const mode of ['NORMAL','TAMPER','DENY','LEAVE'])test('ISSUE_REVIEWS_'+mode,
   if(p===base+'assignment-drafts/'+aid+'/versions/1')body=draft;else if(p===base+'assignment-drafts/'+aid+'/versions/1/decision')body=decision;
   else if(p===base+'assignments/'+aid+'/versions/1')body=confirmed;else if(p===base+'assignments/'+aid+'/versions/1/execution-preparation-state')body=state;
   else if(p===base+'assignments/'+aid+'/versions/1/result-pages')body={...f.page,nextCursor:null,selectionState:'NOT_SELECTED'};else if(p===base+'results/'+f.entry.ref.id)body=f.entry;
-  else if(p===base+'results/'+f.entry.ref.id+'/reviews'){historyReads++;body=history;}
+  else if(p===base+'results/'+f.entry.ref.id+'/review-pages'){historyReads++;body=history;}
   else if(p===base+'result-reviews/'+older.ref.id||p===base+'result-reviews/'+newer.ref.id){reviewReads++;if(mode==='LEAVE')await new Promise<void>(resolve=>release=resolve);body=p.endsWith(older.ref.id)?older:newer;if(mode==='TAMPER'){body=structuredClone(body);body.snapshot.input.reason='변조된 원문';}}
   else if(p===base+'result-reviews/'+older.ref.id+'/next-action-basis'){basisReads++;if(mode==='DENY')return route.fulfill({status:403,json:{code:'ACCESS_DENIED'}});body=basis;}
-  else if(p===base+'approvals')body={items:[],hasMore:false,nextCursor:null,observedAt:at};else{unexpected.push(p);return route.abort();}
+  else if(p===base+'approvals')body={items:[],hasMore:false,nextCursor:null,observedAt:at};else if(idleAgentWork(route.request(),pid))body=idleAgentWork(route.request(),pid);else{unexpected.push(p);return route.abort();}
   return route.fulfill({json:body});
  });
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.method()!=='GET')writes.push(r.url());if(new URL(r.url()).origin!=='https://localhost:3830')unexpected.push(r.url());});

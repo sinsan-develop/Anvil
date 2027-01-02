@@ -1,5 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-import {installWorkspaceBundle} from '../UI04/bundle.ts';
+import {installWorkspaceBundle} from '../UI04/bundle.ts';import {showPane} from '../UI04/panes.ts';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
 import {readFile} from 'node:fs/promises';
 import {buildOfficialForms} from '../../../apps/server/modules/documents/forms.ts';
@@ -22,7 +22,7 @@ async function setup(page:Page,lost=false){
  });
  await page.route('**/api/v1/methodologies/'+mid+'/versions/1',r=>r.fulfill({json:saved}));
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(new URL(r.url()).origin!=='https://localhost:3830')unknown.push(r.url());});
- await page.goto('/#/methodologies');await expect(page.getByText('조회 가능한 방법론이 없습니다.',{exact:true})).toBeVisible();
+ await page.goto('/#/methodologies');await expect(page.getByText('조회 가능한 방법론이 없습니다.',{exact:true})).toBeVisible();await showPane(page,'방법론 작업','작성·개정');
  return{commands,unknown,errors};
 }
 const file=(value:any)=>({name:'method.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(value))});

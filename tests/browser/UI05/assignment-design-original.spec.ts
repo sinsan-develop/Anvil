@@ -1,7 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 import {contentCriteria} from '../../../apps/web/src/features/workspace/assignment-confirmation-api.ts';
 import {sessionDetailHref} from '../../../apps/web/src/shell/routes.ts';
-import {installWorkspaceBundle} from '../UI04/bundle.ts';
+import {installWorkspaceBundle} from '../UI04/bundle.ts';import {idleAgentWork} from '../UI04/agent-work.ts';
 import {assignmentDesignFixture} from '../../unit/UI05/assignment-design-original-fixture.ts';
 async function setup(page:Page){
  const f=assignmentDesignFixture(),draft=f.detail.draft,confirmed=f.detail.confirmed!,pid=f.detail.projectId,aid=draft.ref.id,at=draft.observedAt;
@@ -13,7 +13,7 @@ async function setup(page:Page){
   if(path===base+`assignment-drafts/${aid}/versions/1`)value=draft;else if(path===base+`assignment-drafts/${aid}/versions/1/decision`)value=decision;else if(path===base+`assignments/${aid}/versions/1`)value=confirmed;else if(path===base+`assignments/${aid}/versions/1/execution-preparation-state`)value=state;else if(path===base+`assignments/${aid}/versions/1/result-pages`)value={projectId:pid,assignmentRef:confirmed.ref,items:[],hasMore:false,nextCursor:null,selectionState:'NOT_SELECTED',observedAt:at};else if(path===base+`work-plans/${f.plan.ref.id}/versions/2`)value=f.plan;
   else if(path===base+`documents/${f.document.id}/versions/2`){metadata++;if(mode==='DELAY')await new Promise<void>(resolve=>release=resolve);if(mode==='DENIED')return r.fulfill({status:403,json:{code:'ACCESS_DENIED'}});value=mode==='HASH'?{...f.document,contentHash:'0'.repeat(64)}:f.document;}
   else if(path===base+`files/${f.fileId}`){bytes++;return r.fulfill({contentType:'application/octet-stream',body:f.bytes});}
-  else{unknown.push(path);return r.abort();}return r.fulfill({json:value});
+  else if(idleAgentWork(r.request(),pid))value=idleAgentWork(r.request(),pid);else{unknown.push(path);return r.abort();}return r.fulfill({json:value});
  });
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.method()!=='GET')writes.push(r.url());if(new URL(r.url()).origin!=='https://localhost:3830')unknown.push(r.url());});
  await page.goto('https://localhost:3830/'+sessionDetailHref(pid,draft.ref));await page.getByRole('button',{name:'고정 계획 업무 원문 보기',exact:true}).click();await expect(panel(page)).toBeVisible();

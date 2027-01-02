@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {stageDocumentFixture} from '../../unit/UI06/stage-document-fixture.ts';
-import {installWorkspaceBundle} from '../UI04/bundle.ts';
+import {installWorkspaceBundle} from '../UI04/bundle.ts';import {showPane} from '../UI04/panes.ts';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
 async function fixture(page:Page){
  const f=stageDocumentFixture(),writes:any[]=[],unknown:string[]=[],errors:string[]=[],outside:string[]=[],mid='66666666-6666-4666-8666-666666666666';let saved:any=null,release=()=>{};const gate=new Promise<void>(r=>release=r);
@@ -8,7 +8,7 @@ async function fixture(page:Page){
  await page.route('**/api/v1/session',r=>r.fulfill({json:{...f.session,user:{id:f.userId,displayName:'위치 편집 QA'}}}));await page.route('**/api/v1/auth/setup',r=>r.fulfill({json:{setupRequired:false,policyVersion:1}}));
  for(const kind of ['forms','methodologies'])await page.route(new RegExp('/api/v1/'+kind+'(?:\\?.*)?$'),r=>r.fulfill({json:{items:[],hasMore:false,nextCursor:null,observedAt:f.application.observedAt,baselineVersion:null}}));
  await page.route('**/api/v1/user-common/commands',async r=>{const c=r.request().postDataJSON();writes.push(c);const ref={id:mid,version:1,contentHash:contentHash(canonicalJson(c.payload.graph))};saved={ref,name:c.payload.name,purpose:c.payload.purpose,scope:'USER_COMMON',systemCode:null,graph:c.payload.graph,confirmation:null,validation:{validForConfirmation:false,issues:[]},runtimeReadiness:'PROJECT_BINDINGS_REQUIRED'};await gate;return r.fulfill({json:{scopeKind:'USER_COMMON',ownerUserId:f.userId,commandId:c.commandId,status:'APPLIED',operationId:mid,targetId:mid,version:1,data:{ref,status:'DRAFT'},serverReceivedAt:f.application.observedAt}});});await page.route('**/api/v1/methodologies/'+mid+'/versions/1',r=>r.fulfill({json:saved}));
- await page.goto('/#/methodologies');const payload={name:'드래그 절차',purpose:'단계 위치를 직접 편집',scope:'USER_COMMON',reason:'사용자 정의 배치',graph:f.application.snapshot.graph};await page.getByLabel('방법론 초안 JSON 가져오기',{exact:true}).setInputFiles({name:'drag-method.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(payload))});await expect(page.getByLabel('단계 이름 편집',{exact:true})).toHaveValue('설계 단계');return{f,payload,writes,unknown,errors,outside,release};
+ await page.goto('/#/methodologies');await showPane(page,'방법론 작업','작성·개정');const payload={name:'드래그 절차',purpose:'단계 위치를 직접 편집',scope:'USER_COMMON',reason:'사용자 정의 배치',graph:f.application.snapshot.graph};await page.getByLabel('방법론 초안 JSON 가져오기',{exact:true}).setInputFiles({name:'drag-method.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(payload))});await expect(page.getByLabel('단계 이름 편집',{exact:true})).toHaveValue('설계 단계');return{f,payload,writes,unknown,errors,outside,release};
 }
 const canvas=(page:Page)=>page.getByRole('group',{name:'방법론 공간형 흐름도',exact:true});
 async function begin(page:Page){const node=canvas(page).getByRole('button',{name:'흐름도 단계 DESIGN: 설계 단계',exact:true});await node.scrollIntoViewIfNeeded();const b=await node.boundingBox();if(!b)throw Error('NODE_NOT_VISIBLE');const scale=await canvas(page).evaluate(n=>(n as SVGSVGElement).getScreenCTM()!.a);await page.mouse.move(b.x+40,b.y+20);await page.mouse.down();return{x:b.x+40,y:b.y+20,scale,node};}

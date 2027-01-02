@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
 import {contentCriteria} from '../../../apps/web/src/features/workspace/assignment-confirmation-api.ts';
+import {idleAgentWork} from '../UI04/agent-work.ts';
 import {sessionDetailHref} from '../../../apps/web/src/shell/routes.ts';
 import {installWorkspaceBundle} from '../UI04/bundle.ts';
 import {resultFixture} from '../../unit/UI05/result-view-fixture.ts';
@@ -25,7 +26,7 @@ for(const mode of ['NORMAL','DENY','LEAVE','PLAN_ORIGINAL','PLAN_DENY'])test('IS
   else if(p===base+'assignments/'+aid+'/versions/1/result-pages')body={...f.page,nextCursor:null,selectionState:'NOT_SELECTED'};
   else if(p===base+'results/'+f.entry.ref.id)body=f.entry;
   else if(p===base+'approvals')body={items:[],hasMore:false,nextCursor:null,observedAt:at};
-  else{unexpected.push(p);return route.abort();}return route.fulfill({json:body});
+  else if(idleAgentWork(route.request(),pid))body=idleAgentWork(route.request(),pid);else{unexpected.push(p);return route.abort();}return route.fulfill({json:body});
  });
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.method()!=='GET')writes.push(r.url());if(new URL(r.url()).origin!=='https://localhost:3830')unexpected.push(r.url());});
  await page.goto('https://localhost:3830/'+sessionDetailHref(pid,draftRef));await page.getByRole('button',{name:'제출 원문 '+f.entry.ref.id,exact:true}).click();

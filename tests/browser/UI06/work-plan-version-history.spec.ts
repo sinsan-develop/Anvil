@@ -10,6 +10,7 @@ async function setup(page:Page){
  await page.route('**/api/v1/session',r=>r.fulfill({json:{user:{id:pid,displayName:'보관 계획 QA'},clientId:pid,csrfToken:'A'.repeat(43)}}));await page.route('**/api/v1/auth/setup',r=>r.fulfill({json:{setupRequired:false,policyVersion:1}}));
  await page.route(`**/api/v1/projects/${pid}/**`,async r=>{const path=new URL(r.request().url()).pathname,base=`/api/v1/projects/${pid}/`;let value:unknown;
   if(path===base+'documents')value={items:[],hasMore:false,nextCursor:null,observedAt:at};
+  else if(path===base+'design-index'&&new URL(r.request().url()).search===`?documentId=${ref.id}&version=1`)value={documentRef:ref,items:[],screenRegions:[],status:'NOT_INDEXED',observedAt:at};
   else if(path===base+'work-plans')value={items:[{ref:plan(3).ref,status:'DRAFT',title:'보관 계획 원문',documentRef:ref,designRef:ref,issueCount:0,updatedAt:at,integrity:'NOT_RECHECKED'}],hasMore:false,nextCursor:null,observedAt:at};
   else if(path===base+`work-plans/${id}/versions/3`)value=plan(3);
   else if(path===base+`work-plans/${id}/versions/1`||path===base+`work-plans/${id}/versions/2`){reads++;const version=Number(path.at(-1));if(mode==='DELAY')await new Promise<void>(resolve=>release=resolve);if(mode==='DENIED')return r.fulfill({status:403,json:{code:'ACCESS_DENIED'}});value=mode==='TAMPER'?{...plan(version),reason:'변조된 원문'}:plan(version);}

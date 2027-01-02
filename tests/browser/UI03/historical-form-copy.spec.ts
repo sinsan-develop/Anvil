@@ -1,4 +1,4 @@
-import {test,expect,type Page} from '@playwright/test';
+import {test,expect,type Page} from '@playwright/test';import {showPane} from '../UI04/panes.ts';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
@@ -55,7 +55,7 @@ async function fixture(page:Page){
   }
   unknown.push(req.method()+' '+pathname);return route.fulfill({status:503,json:{code:'UNEXPECTED_QA_API'}});
  });
- await page.goto('/#/methodologies');await expect(page.getByRole('article',{name:'선택 양식 원본',exact:true})).toBeVisible();
+ await page.goto('/#/methodologies');await showPane(page,'방법론 작업','공식 양식');await expect(page.getByRole('article',{name:'선택 양식 원본',exact:true})).toBeVisible();
  return{current,historical,originalSnapshot,copies,writes,reads,errors,unknown,offOrigin,sentCsrf,setMode:(next:string)=>{mode=next;},releaseComparison:()=>releaseComparison?.(),releaseCopy:()=>releaseCopy?.()};
 }
 const comparison=(page:Page)=>page.getByRole('region',{name:'저장 양식 버전 비교',exact:true});

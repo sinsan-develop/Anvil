@@ -1,5 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-import {installWorkspaceBundle as installLegacyWorkspaceBundle} from '../UI04/bundle.ts';
+import {installWorkspaceBundle as installLegacyWorkspaceBundle} from '../UI04/bundle.ts';import {showPane} from '../UI04/panes.ts';
 import {readFile,readdir} from 'node:fs/promises';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
 async function installWorkspaceBundle(page:Page){
@@ -33,7 +33,7 @@ async function fixture(page:Page,mode:string,initialPolicy?:ReturnType<typeof ba
  await page.route(`**/api/v1/projects/${pid}/source-read-grants?*`,r=>r.fulfill({json:{view:'SOURCE_READ_GRANTS',items:[],hasMore:false,nextCursor:null,observedAt:at}}));
  await page.route(`**/api/v1/projects/${pid}/conversations?*`,r=>r.fulfill({json:{items:[],hasMore:false,nextCursor:null,observedAt:at}}));
  await page.route(`**/api/v1/projects/${pid}/commands`,r=>{const c=r.request().postDataJSON();writes.push(c);expect(c.operation).toBe('savePermissionPolicy');if(mode==='REAUTH')return r.fulfill({status:412,json:{code:'REAUTHENTICATION_REQUIRED'}});let receipt=receipts.get(c.commandId);if(!receipt){const ref={id,version:c.expectedVersion+1,contentHash:contentHash(canonicalJson(c.payload))};policy={ref,...c.payload,createdAt:at};receipt={operationId:id,commandId:c.commandId,projectId:pid,status:'APPLIED',targetId:id,version:ref.version,data:{status:'POLICY_SAVED',ref},serverReceivedAt:at};receipts.set(c.commandId,receipt);}if(mode==='LOSS'&&writes.length===1)return r.abort('connectionreset');return r.fulfill({json:receipt});});
- await page.goto(`/#/projects/${pid}/connections`);return{unknown,errors,writes,bump:()=>{policy=base();}};
+ await page.goto(`/#/projects/${pid}/connections`);await showPane(page,'도구·환경 작업','행동 정책');return{unknown,errors,writes,bump:()=>{policy=base();}};
 }
 for(const mode of ['INITIAL','EDIT','LOSS','REAUTH','STALE','LATE_SEND'])test('MATERIAL_POLICY_'+mode,async({page})=>{
  if(mode==='LATE_SEND')await page.addInitScript(()=>{const digest=crypto.subtle.digest.bind(crypto.subtle);let count=0;crypto.subtle.digest=async(algorithm,bytes)=>{const result=await digest(algorithm,bytes),text=new TextDecoder().decode(bytes as ArrayBuffer);if(text.includes('"operation":"savePermissionPolicy"')&&++count===2){(globalThis as any).candidatePolicySendReady=true;await new Promise<void>(resolve=>{(globalThis as any).candidatePolicyReleaseSend=resolve;});setTimeout(()=>{(globalThis as any).candidatePolicySendReturned=true;},0);}return result;};});
@@ -46,7 +46,7 @@ for(const mode of ['INITIAL','EDIT','LOSS','REAUTH','STALE','LATE_SEND'])test('M
   const send=panel.getByRole('button',{name:'보존 자료 정책 명령 전송',exact:true});await expect(send).toBeVisible();expect(f.writes).toHaveLength(0);await send.click();
   if(mode==='LOSS'||mode==='LATE_SEND'){
    if(mode==='LOSS')await expect(panel.getByRole('alert')).toContainText('CONNECTION_LOST');else await page.waitForFunction(()=>(globalThis as any).candidatePolicySendReady===true);
-   await page.evaluate(projectId=>{location.hash='/projects/'+projectId+'/workspace';},pid);await expect(page.getByRole('heading',{name:'정책 프로젝트',exact:true})).toBeVisible();await page.evaluate(projectId=>{location.hash='/projects/'+projectId+'/connections';},pid);await expect(panel.getByLabel('자료 정책 변경 이유',{exact:true})).toHaveValue('본인 자료 작성만 명시 허용');
+   await page.evaluate(projectId=>{location.hash='/projects/'+projectId+'/workspace';},pid);await expect(page.getByRole('heading',{name:'정책 프로젝트',exact:true})).toBeVisible();await page.evaluate(projectId=>{location.hash='/projects/'+projectId+'/connections';},pid);await showPane(page,'도구·환경 작업','행동 정책');await expect(panel.getByLabel('자료 정책 변경 이유',{exact:true})).toHaveValue('본인 자료 작성만 명시 허용');
    if(mode==='LATE_SEND'){await page.evaluate(()=>(globalThis as any).candidatePolicyReleaseSend());await page.waitForFunction(()=>(globalThis as any).candidatePolicySendReturned===true);await expect(panel.getByText('결과 미확인 · 원 명령/입력 보존, 다른 명령 자동 생성·정책 삭제 없음',{exact:true})).toBeVisible();expect(f.writes).toHaveLength(0);}
    await expect(panel.getByLabel('자료 정책 변경 이유',{exact:true})).toBeDisabled();await panel.getByRole('button',{name:'같은 자료 정책 명령 결과 확인',exact:true}).click();
   }
@@ -58,7 +58,7 @@ for(const mode of ['INITIAL','EDIT','LOSS','REAUTH','STALE','LATE_SEND'])test('M
 
 
 for(const disposition of ['AUTO','DENY','REQUIRE_APPROVAL'])test('MATERIAL_DETACH_POLICY_'+disposition,async({page})=>{
- const f=await fixture(page,'EDIT'),panel=page.getByRole('region',{name:'문서·방법론 권한 정책 편집',exact:true});await panel.getByRole('button',{name:'자료 정책 작성 준비',exact:true}).click();const action=panel.getByLabel('자료 정책 행동: 문서 소스 연결 해제',{exact:true});await expect(action).not.toBeChecked();await action.check();await panel.getByRole('combobox',{name:'자료 정책 처리',exact:true}).selectOption(disposition);await panel.getByLabel('자료 정책 만료 UTC',{exact:true}).fill(new Date(Date.now()+600000).toISOString());await panel.getByLabel('자료 정책 변경 이유',{exact:true}).fill('본인 연결 분리 정책');await panel.getByLabel('자료 정책 범위와 기존 규칙 보존 확인',{exact:true}).check();await expect(panel.getByText(/UI08에서 정확 원명령의 일회 승인을/)).toBeVisible();await panel.getByRole('button',{name:'자료 정책 명령 준비',exact:true}).click();await expect(panel.getByRole('button',{name:'보존 자료 정책 명령 전송',exact:true})).toBeVisible();expect(f.writes).toHaveLength(0);await panel.getByRole('button',{name:'보존 자료 정책 명령 전송',exact:true}).click();await expect(panel.getByRole('status')).toContainText('자료 정책 저장 확인');expect(f.writes).toHaveLength(1);const rules=f.writes[0].payload.rules;expect(rules.slice(0,2)).toMatchObject([{ruleId:'DOC',operations:['saveDocumentDraft']},{ruleId:'CANDIDATE',operations:['registerConnection']}]);expect(rules[2]).toMatchObject({subjectRef:{kind:'HUMAN',userId:uid},operations:['detachDocumentSource'],targetScopes:[{kind:'PROJECT',projectId:pid}],disposition});expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);
+ const f=await fixture(page,'EDIT'),panel=page.getByRole('region',{name:'문서·방법론 권한 정책 편집',exact:true});await panel.getByRole('button',{name:'자료 정책 작성 준비',exact:true}).click();const action=panel.getByLabel('자료 정책 행동: 문서 소스 연결 해제',{exact:true});await expect(action).not.toBeChecked();await action.check();await panel.getByRole('combobox',{name:'자료 정책 처리',exact:true}).selectOption(disposition);await panel.getByLabel('자료 정책 만료 UTC',{exact:true}).fill(new Date(Date.now()+600000).toISOString());await panel.getByLabel('자료 정책 변경 이유',{exact:true}).fill('본인 연결 분리 정책');await panel.getByLabel('자료 정책 범위와 기존 규칙 보존 확인',{exact:true}).check();await panel.locator('p',{hasText:/문서 소스 연결 해제 정책은 파일·원문 삭제나 새 소스 읽기 허가가 아닙니다/}).getByRole('button',{name:'설명',exact:true}).click();await expect(panel.getByText(/UI08에서 정확 원명령의 일회 승인을/)).toBeVisible();await panel.getByRole('button',{name:'자료 정책 명령 준비',exact:true}).click();await expect(panel.getByRole('button',{name:'보존 자료 정책 명령 전송',exact:true})).toBeVisible();expect(f.writes).toHaveLength(0);await panel.getByRole('button',{name:'보존 자료 정책 명령 전송',exact:true}).click();await expect(panel.getByRole('status')).toContainText('자료 정책 저장 확인');expect(f.writes).toHaveLength(1);const rules=f.writes[0].payload.rules;expect(rules.slice(0,2)).toMatchObject([{ruleId:'DOC',operations:['saveDocumentDraft']},{ruleId:'CANDIDATE',operations:['registerConnection']}]);expect(rules[2]).toMatchObject({subjectRef:{kind:'HUMAN',userId:uid},operations:['detachDocumentSource'],targetScopes:[{kind:'PROJECT',projectId:pid}],disposition});expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);
 });
 
 test('MATERIAL_POLICY_APPROVAL_RECURSION',async({page})=>{
@@ -69,7 +69,7 @@ test('MATERIAL_POLICY_APPROVAL_RECURSION',async({page})=>{
  await panel.getByLabel('자료 정책 행동: 일회 승인 요청',{exact:true}).check();
  await expect(panel.getByRole('combobox',{name:'자료 정책 처리',exact:true}).locator('option[value="REQUIRE_APPROVAL"]')).toHaveJSProperty('disabled',true);
  await expect(panel.getByRole('combobox',{name:'자료 정책 처리',exact:true})).toHaveValue('DENY');
- await expect(panel.getByLabel('자료 정책 행동: 도구 후보 저장',{exact:true})).toHaveCount(0);
+ await expect(panel.getByLabel('자료 정책 행동: 도구 후보·별도 연결 정의 저장',{exact:true})).toHaveCount(0);
  expect(f.writes).toEqual([]);expect(f.unknown).toEqual([]);expect(f.errors).toEqual([]);
 });
 
@@ -79,7 +79,7 @@ for(const mode of ['AUTO','DENY','REQUIRE_APPROVAL','READ_EDIT','READ_MIXED_EDIT
  const f=await fixture(page,'EDIT',prior),panel=page.getByRole('region',{name:'문서·방법론 권한 정책 편집',exact:true}),candidate=page.getByRole('region',{name:'후보 저장 권한 정책 편집',exact:true});
  await candidate.getByRole('button',{name:'후보 정책 작성 준비',exact:true}).click();await expect(candidate.getByLabel('후보 정책 행동: 알림 읽음 표시',{exact:true})).toHaveCount(0);
  await panel.getByRole('button',{name:'자료 정책 작성 준비',exact:true}).click();
- const action=panel.getByLabel('자료 정책 행동: 알림 읽음 표시',{exact:true}),notice=panel.getByText(/알림 읽음 표시는 승인 결정이 아닙니다/);
+ const action=panel.getByLabel('자료 정책 행동: 알림 읽음 표시',{exact:true}),notice=panel.locator('p',{hasText:/알림 읽음 표시는 승인 결정이 아닙니다/});
  await expect(action).not.toBeChecked();await expect(panel.getByRole('combobox',{name:'자료 정책 처리',exact:true})).toHaveValue('DENY');await expect(notice).toHaveCount(0);expect(f.writes).toEqual([]);
  if(editing){await panel.getByRole('combobox',{name:'편집할 자료 전용 규칙',exact:true}).selectOption('READ');await expect(action).toBeChecked();await expect(panel.getByLabel('자료 정책 행동: 문서 초안 저장',{exact:true})).toHaveJSProperty('checked',mode==='READ_MIXED_EDIT');}else await action.check();
  await expect(notice).toContainText('현재 제어·서버 정책을 다시 검사');

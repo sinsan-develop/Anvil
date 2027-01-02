@@ -9,11 +9,17 @@ const data = (id = pid) => ({ id, name: id === pid ? 'Anvil 원본' : '다른 �
   controlState: { actorId: other, clientId: pid, generation: 1, status: 'HELD' } });
 const documentId = 'a6f30000-0000-4000-8000-000000000098', artifactId = 'a6f30000-0000-4000-8000-000000000099';
 const documentBody = '# 요구 원문\r\n<script>window.WORKSPACE_DOCUMENT_EXECUTED=1</script>\r\n', documentBytes = Buffer.from(documentBody);
+const formStandard = '<script>window.WORKSPACE_FORM_EXECUTED=1</script>\n원본 기준', standardRef = { id: other, version: 1, contentHash: createHash('sha256').update(formStandard).digest('hex') };
+const formDefinition = { formCode: 'AF01', name: '고정 요구사항 양식', purpose: '단계에서 작성할 문서의 기준', scope: 'SYSTEM', authorRole: '단계 책임자', reviewerRole: '검토자', confirmerRole: '사용자', requiredInputs: ['원본 요구'],
+  items: [{ itemId: 'R1', title: '요구 목록', required: true, repeated: true, valueType: 'RECORDS', fields: [{ fieldId: 'R-ID', title: '요구 ID', required: true, valueType: 'TEXT' }], authoringRules: ['근거와 이유를 기록'], reviewCriteria: ['누락 요구 확인'] }],
+  authoringStandardRef: standardRef };
+const formRef = { id: artifactId, version: 1, contentHash: createHash('sha256').update(canonicalJson(formDefinition)).digest('hex') };
+const pinnedForm = { ref: formRef, definition: formDefinition, authoringStandard: { ref: standardRef, content: formStandard }, validation: { formatOnly: true, contentReview: 'NOT_PERFORMED', userAcceptance: 'NOT_PERFORMED' } };
 const document = { id: documentId, version: 2, title: '원문을 보존하는 요구사항', confirmed: false, contentHash: 'b'.repeat(64),
-  formRef: { id: artifactId, version: 1, contentHash: 'a'.repeat(64) }, stageNodeRef: null, stageBinding: null,
+  formRef, stageNodeRef: null, stageBinding: null,
   content: { body: { artifactId, bytes: documentBytes.length, contentHash: createHash('sha256').update(documentBytes).digest('hex'), mediaType: 'text/markdown;charset=utf-8' }, attachments: [], sections: [], sourceRefs: [] },
   validation: { validForConfirmation: false, issues: [] }, statusHistory: [],
-  contentReviewCriteria: { criteriaVersion: 1, formRef: { id: artifactId, version: 1, contentHash: 'a'.repeat(64) }, items: [] }, contentReviews: [] };
+  contentReviewCriteria: { criteriaVersion: 1, formRef, items: [] }, contentReviews: [] };
 const documents = { items: [{ id: documentId, title: document.title, headVersion: 2, confirmedVersion: null, updatedAt: '2026-10-17T01:02:03Z' }], hasMore: false, nextCursor: null, observedAt: '2026-10-17T01:02:03Z' };
 const graph = { nodes: [
   { nodeId: 'N1', name: '요구 검토', purpose: '무엇을 만들지 확인', kind: 'HUMAN', position: { x: 0, y: 0 }, role: 'USER', inputs: [], outputs: [{ itemId: '요구사항 정의서', formRef: document.formRef, required: true, reviewCriteria: ['원문 대조'] }], taskScope: { included: ['요구 확인'], excluded: ['코딩'] }, completionCriteria: ['요구 검토 기록'], approvalBoundary: ['요구 확정'], mode: 'CASE_BY_CASE', limitPolicyRef: null, recordRequirements: ['검토 이력'] },
@@ -25,6 +31,7 @@ async function setup(page: Page) {
   const unexpected: string[] = [], writes: string[] = [], errors: string[] = [];
   await page.route('**/api/v1/**', route => { unexpected.push(route.request().url()); return route.abort(); });
   await installWorkspaceBundle(page);
+  for(const id of [pid,other])await page.route(`**/api/v1/projects/${id}/conversations?limit=50`,route=>{expect(route.request().method()).toBe('GET');return route.fulfill({json:{items:[],hasMore:false,nextCursor:null,observedAt:'2026-10-17T01:02:03Z'}});});
   await page.route('**/api/v1/session', route => route.fulfill({ json: { user: { id: other, displayName: 'QA' }, clientId: pid, csrfToken: 'A'.repeat(43) } }));
   page.on('request', request => { if (request.method() !== 'GET') writes.push(request.method()); if (new URL(request.url()).origin !== 'https://localhost:3830') unexpected.push(request.url()); }); page.on('pageerror', error => errors.push(error.message));
   return { unexpected, writes, errors };
@@ -32,16 +39,11 @@ async function setup(page: Page) {
 
 async function applicationSetup(page: Page) {
   const facts = await setup(page);
-  await page.route(`**/api/v1/projects/${pid}/conversations?limit=50`,route=>{expect(route.request().method()).toBe('GET');return route.fulfill({json:{items:[],hasMore:false,nextCursor:null,observedAt:'2026-10-17T01:02:03Z'}});});
   await page.route('**/api/v1/projects/' + pid, route => route.fulfill({ json: { ...data(), currentMethodologyRef: application.applicationRef } }));
   await page.route(`**/api/v1/projects/${pid}/methodology-application`, route => route.fulfill({ json: application }));
   await page.goto(`/#/projects/${pid}/workspace`);
   return facts;
 }
-
-const pinnedForm = { ref: document.formRef, definition: { formCode: 'AF01', name: '고정 요구사항 양식', purpose: '단계에서 작성할 문서의 기준', scope: 'SYSTEM', authorRole: '단계 책임자', reviewerRole: '검토자', confirmerRole: '사용자', requiredInputs: ['원본 요구'],
-  items: [{ itemId: 'R1', title: '요구 목록', required: true, repeated: true, valueType: 'RECORDS', fields: [{ fieldId: 'R-ID', title: '요구 ID', required: true, valueType: 'TEXT' }], authoringRules: ['근거와 이유를 기록'], reviewCriteria: ['누락 요구 확인'] }],
-  authoringStandardRef: { id: other, version: 1, contentHash: 'd'.repeat(64) } }, authoringStandard: { ref: { id: other, version: 1, contentHash: 'd'.repeat(64) }, content: '<script>window.WORKSPACE_FORM_EXECUTED=1</script>\n원본 기준' }, validation: { formatOnly: true, contentReview: 'NOT_PERFORMED', userAcceptance: 'NOT_PERFORMED' } };
 
 // 결함 검출: 참조 대신 최신양식 사용, 조회거절 뒤 오래된본문 잔류, 단계변경 뒤 앞선 양식 혼동.
 test('단계 양식의 고정 버전 항목·작성·검수 기준을 읽고 단계 전환 시 앞선 원본을 치운다', async ({ page }) => {
@@ -280,7 +282,8 @@ test('조회 전용 소스 선언은 서버가 숨긴 원문을 요구하거나 
   const facts = await setup(page);
   await page.route('**/api/v1/projects/' + pid, route => route.fulfill({ json: { ...data(), participation: 'VIEWER', sourceMode: 'EXISTING', sourceDeclaration: null } }));
   await page.goto(`/#/projects/${pid}/workspace`);
-  await expect(page.getByText('기존 소스 사용자 선언 있음 · 원문은 소유자에게만 표시됩니다.', { exact: true })).toBeVisible();
+  const declared = page.getByRole('paragraph').filter({ hasText: '기존 소스 사용자 선언 있음' }); await expect(declared).toBeVisible();
+  await declared.getByRole('button', { name: '설명', exact: true }).click(); await expect(declared.getByText('원문은 소유자에게만 표시됩니다.', { exact: true })).toBeVisible();
   await expect(page.getByRole('group', { name: '기존 소스 사용자 선언 · 실제 관측 미확인', exact: true })).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0); expect(facts).toEqual({ unexpected: [], writes: [], errors: [] });
 });

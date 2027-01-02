@@ -1,7 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {buildOfficialForms} from '../../../apps/server/modules/documents/forms.ts';
-import {installWorkspaceBundle} from '../UI04/bundle.ts';
+import {installWorkspaceBundle} from '../UI04/bundle.ts';import {showPane} from '../UI04/panes.ts';
 test('FORM_ORDER_SAVE 항목과 반복열의 순서만 명시 이동하고 별도 저장/재조회에서 안정ID·내용을 보존한다',async({page})=>{
  const s=await setup(page);await page.getByRole('button',{name:'반복 필드 '+s.removed.fieldId+' 왼쪽 이동',exact:true}).isDisabled().then(v=>expect(v).toBe(true));
  await page.getByRole('button',{name:'반복 필드 '+s.removed.fieldId+' 오른쪽 이동',exact:true}).click();await page.getByRole('button',{name:'양식 항목 '+s.row.itemId+' 위로 이동',exact:true}).click();expect(s.writes).toHaveLength(0);
@@ -44,7 +44,7 @@ async function setup(page:Page){
  await page.route(new RegExp(`/api/v1/forms/${id}/versions/[12]$`),r=>r.fulfill({json:{ref:{id,version,contentHash:'b'.repeat(64)},definition:saved,authoringStandard:{ref:catalog.standard.ref,content:catalog.standard.body.toString('utf8')},validation:{formatOnly:true,contentReview:'NOT_PERFORMED',userAcceptance:'NOT_PERFORMED'}}}));
  await page.route('**/api/v1/user-common/commands',r=>{const body=r.request().postDataJSON();writes.push(body);if(uncertain)return r.fulfill({status:503,json:{code:'STORAGE_UNAVAILABLE'}});expect(body.operation).toBe('saveFormDraft');saved=body.payload.definition;version=2;return r.fulfill({json:{scopeKind:'USER_COMMON',ownerUserId:uid,operationId:'a6f30000-0000-4000-8000-000000000088',commandId:body.commandId,status:'APPLIED',targetId:id,version,data:{ref:{id,version,contentHash:'b'.repeat(64)},status:'DRAFT'},serverReceivedAt:new Date().toISOString()}});});
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(new URL(r.url()).origin!=='https://localhost:3830')unknown.push(r.url());if(r.method()!=='GET'&&!r.url().endsWith('/user-common/commands'))unknown.push(r.url());});
- await page.goto('/#/methodologies');await page.getByRole('button',{name:'이 공통 양식 편집',exact:true}).click();await page.getByRole('button',{name:row.title+' 편집',exact:true}).click();await page.getByLabel('양식 개정 이유',{exact:true}).fill('필드 선택 조정');
+ await page.goto('/#/methodologies');await showPane(page,'방법론 작업','공식 양식');await page.getByRole('button',{name:'이 공통 양식 편집',exact:true}).click();await page.getByRole('button',{name:row.title+' 편집',exact:true}).click();await page.getByLabel('양식 개정 이유',{exact:true}).fill('필드 선택 조정');
  return{row,removed,kept,original:structuredClone(definition),writes,setUncertain(){uncertain=true;},clean(){expect(unknown).toEqual([]);expect(errors).toEqual([]);}};
 }
 test('FORM_FIELD_REMOVE 취소는 입력 불변·선택 제거는 POST0이고 별도 저장/재조회에만 반영한다',async({page})=>{

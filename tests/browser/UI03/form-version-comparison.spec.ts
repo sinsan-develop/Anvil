@@ -2,7 +2,7 @@ import {test,expect,type Page} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {buildOfficialForms} from '../../../apps/server/modules/documents/forms.ts';
 import {canonicalJson,contentHash} from '../../../contracts/canonical.ts';
-import {installWorkspaceBundle} from '../UI04/bundle.ts';
+import {installWorkspaceBundle} from '../UI04/bundle.ts';import {showPane} from '../UI04/panes.ts';
 const forms=buildOfficialForms(await readFile(new URL('../../../docs/design/공식산출물_양식정의.md',import.meta.url)),await readFile(new URL('../../../docs/design/문서작성_공통기준.md',import.meta.url)));
 const uid='a6f30390-0000-4000-8000-000000000001';
 function version(n:number){const definition={...structuredClone(forms.forms[0]!.definition),scope:'USER_COMMON',name:n===1?'이전 양식 이름':'현재 양식 이름',purpose:n===1?'과거 목적 <svg onload="window.FORM_EXECUTED=1">':'현재 목적'};return{ref:{id:forms.forms[0]!.ref.id,version:n,contentHash:contentHash(canonicalJson(definition))},definition,authoringStandard:{ref:forms.standard.ref,content:forms.standard.body.toString('utf8')},validation:{formatOnly:true,contentReview:'NOT_PERFORMED',userAcceptance:'NOT_PERFORMED'}};}
@@ -17,7 +17,7 @@ async function fixture(page:Page){
  await page.route('**/api/v1/forms',r=>r.fulfill({json:{items:[{ref:current.ref,formCode:current.definition.formCode,name:current.definition.name,scope:'USER_COMMON'}],hasMore:false,nextCursor:null,observedAt:new Date().toISOString(),baselineVersion:null}}));
  await page.route(`**/api/v1/forms/${current.ref.id}/versions/2`,r=>r.fulfill({json:current}));
  await page.route(`**/api/v1/forms/${current.ref.id}/versions/1`,async r=>{if(mode==='HOLD'){arrival();await hold;}if(mode==='DENY')return r.fulfill({status:403,json:{code:'ACCESS_DENIED'}});const old=version(1);return r.fulfill({json:mode==='HASH'?{...old,ref:{...old.ref,contentHash:'0'.repeat(64)}}:old});});
- await page.goto('/#/methodologies');await expect(page.getByRole('article',{name:'선택 양식 원본',exact:true})).toBeVisible();return{errors,unknown,writes,offOrigin,arrived,release,setMode:(v:string)=>{mode=v;}};
+ await page.goto('/#/methodologies');await showPane(page,'방법론 작업','공식 양식');await expect(page.getByRole('article',{name:'선택 양식 원본',exact:true})).toBeVisible();return{errors,unknown,writes,offOrigin,arrived,release,setMode:(v:string)=>{mode=v;}};
 }
 const panel=(p:Page)=>p.getByRole('region',{name:'저장 양식 버전 비교',exact:true});
 const clean=(s:Awaited<ReturnType<typeof fixture>>)=>{expect(s.errors).toEqual([]);expect(s.unknown).toEqual([]);expect(s.writes).toEqual([]);expect(s.offOrigin).toEqual([]);};
