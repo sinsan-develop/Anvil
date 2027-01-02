@@ -50,21 +50,21 @@ for(const mode of ['NORMAL','HASH','DENIED','CLOSE_LATE']as const)test('ASSIGNME
  await page.getByRole('button',{name:'임무 초안 목록 조회',exact:true}).click();await page.getByRole('button',{name:'임무 버전 열기: 2',exact:true}).click();expect(reads).toEqual([]);
  await page.getByRole('button',{name:'직전 임무와 변경 비교',exact:true}).click();const comparison=page.getByRole('region',{name:'임무 개정 값 비교',exact:true});
  if(mode==='CLOSE_LATE'){await expect.poll(()=>reads.length).toBe(1);const before=await page.evaluate(()=>(globalThis as any).__revisionDigest??0);await page.getByRole('button',{name:'임무 비교 닫기',exact:true}).click();release();await expect.poll(()=>page.evaluate(()=>(globalThis as any).__revisionParsed??0)).toBe(1);await expect.poll(()=>page.evaluate(()=>(globalThis as any).__revisionDigest??0)).toBe(before+1);await expect(comparison).toHaveCount(0);}
- else if(mode==='HASH'||mode==='DENIED'){await expect(page.getByRole('alert')).toContainText(mode==='HASH'?'ASSIGNMENT_INTEGRITY_FAILED':'REVISION_DENIED');await expect(comparison).toHaveCount(0);await expect(page.getByText('보이면 안 되는 변조',{exact:true})).toHaveCount(0);}
+ else if(mode==='HASH'||mode==='DENIED'){await expect(page.getByRole('alert').filter({hasText:mode==='HASH'?'ASSIGNMENT_INTEGRITY_FAILED':'REVISION_DENIED'})).toHaveCount(1);await expect(comparison).toHaveCount(0);await expect(page.getByText('보이면 안 되는 변조',{exact:true})).toHaveCount(0);}
  else{await expect(comparison).toContainText('이전 목표');await expect(comparison).toContainText(q.current.snapshot.definition.goal);await expect(comparison).toContainText('이전 이유');await expect(comparison).toContainText('개정 이유');await expect(comparison).toContainText('변경 항목 2개');expect(await page.evaluate(()=>(globalThis as any).revisionExecuted)).toBeUndefined();await page.getByRole('button',{name:'임무 비교 닫기',exact:true}).click();await expect(comparison).toHaveCount(0);}
  expect(reads).toHaveLength(1);expect(f.commands).toEqual([]);expect(f.unexpected).toEqual([]);expect(f.errors).toEqual([]);
 });
 test('LINKED_TASK 경로 hash와 보관 계획이 다르면 기존 계획으로 대체하지 않는다',async({page})=>{
- const f=await setup(page,false,taskPath().replace(planRef.contentHash,'0'.repeat(64)));await page.getByRole('button',{name:'연결된 계획 업무 확인',exact:true}).click();await expect(page.getByRole('alert')).toContainText('RESPONSE_INVALID');await expect(page.getByRole('button',{name:'선택 업무로 임무 초안 준비',exact:true})).toHaveCount(0);expect(f.commands).toEqual([]);expect(f.unexpected).toEqual([]);expect(f.errors).toEqual([]);
+ const f=await setup(page,false,taskPath().replace(planRef.contentHash,'0'.repeat(64)));await page.getByRole('button',{name:'연결된 계획 업무 확인',exact:true}).click();await expect(page.getByRole('alert').filter({hasText:'RESPONSE_INVALID'})).toHaveCount(1);await expect(page.getByRole('button',{name:'선택 업무로 임무 초안 준비',exact:true})).toHaveCount(0);expect(f.commands).toEqual([]);expect(f.unexpected).toEqual([]);expect(f.errors).toEqual([]);
 });
 test('LINKED_TASK 미확인 저장 명령은 경로 이동 뒤에도 보존하고 같은 명령으로만 확인한다',async({page})=>{
- const f=await setup(page,true);await prepare(page);await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByRole('alert')).toContainText('CONNECTION_LOST');const command=structuredClone(f.commands[0]);await page.evaluate(h=>{location.hash=h;},taskPath().slice(1));await page.getByRole('button',{name:'적용 절차 조회',exact:true}).click();await expect(page.getByRole('button',{name:'연결된 계획 업무 확인',exact:true})).toBeDisabled();await expect(page.getByRole('textbox',{name:'임무 목표',exact:true})).toHaveValue('사용 가능한 실제 기능');await page.getByRole('button',{name:'같은 임무 명령 결과 확인',exact:true}).click();await expect(page.getByText('임무 초안 저장 확인',{exact:true})).toBeVisible();expect(f.commands).toHaveLength(2);expect(f.commands[1]).toEqual(command);expect(f.unexpected).toEqual([]);expect(f.errors).toEqual([]);
+ const f=await setup(page,true);await prepare(page);await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByRole('alert').filter({hasText:'CONNECTION_LOST'})).toHaveCount(1);const command=structuredClone(f.commands[0]);await page.evaluate(h=>{location.hash=h;},taskPath().slice(1));await page.getByRole('button',{name:'적용 절차 조회',exact:true}).click();await expect(page.getByRole('button',{name:'연결된 계획 업무 확인',exact:true})).toBeDisabled();await expect(page.getByRole('textbox',{name:'임무 목표',exact:true})).toHaveValue('사용 가능한 실제 기능');await page.getByRole('button',{name:'같은 임무 명령 결과 확인',exact:true}).click();await expect(page.getByText('임무 초안 저장 확인',{exact:true})).toBeVisible();expect(f.commands).toHaveLength(2);expect(f.commands[1]).toEqual(command);expect(f.unexpected).toEqual([]);expect(f.errors).toEqual([]);
 });
 test('LINKED_TASK 고정 업무를 명시 확인한 뒤 기존 임무 초안으로 저장·조회한다',async({page})=>{
  const f=await setup(page,false,taskPath());expect(f.commands).toEqual([]);await page.getByRole('button',{name:'연결된 계획 업무 확인',exact:true}).click();await expect(page.getByRole('combobox',{name:'임무의 계획 업무',exact:true})).toHaveValue('FN01');expect(f.commands).toEqual([]);await page.getByRole('button',{name:'선택 업무로 임무 초안 준비',exact:true}).click();await page.getByRole('textbox',{name:'임무 목표',exact:true}).fill('설계 업무에서 이어진 목표');await page.getByRole('textbox',{name:'임무 통합 책임',exact:true}).fill('검수 통합');await page.getByRole('textbox',{name:'임무 저장 이유',exact:true}).fill('고정 계획 업무의 명시 준비');await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByText('임무 초안 저장 확인',{exact:true})).toBeVisible();await page.getByRole('button',{name:'저장 버전 재조회',exact:true}).click();await expect(page.getByText('저장 버전 재조회 확인',{exact:true})).toBeVisible();await expect(page.getByRole('region',{name:'저장한 임무 초안',exact:true})).toContainText('설계 업무에서 이어진 목표');expect(f.commands).toHaveLength(1);expect(f.commands[0].payload.definition.taskRef).toEqual({planRef,taskCode:'FN01',applicationRef,nodeId:'N1'});expect(f.stored.snapshot.ready).toBe(false);expect(f.stored.snapshot.dispatchPerformed).toBe(false);expect(f.unexpected).toEqual([]);expect(f.errors).toEqual([]);
 });
 test('LINKED_TASK 없는 고정 업무는 첫 카드로 대체하거나 초안을 만들지 않는다',async({page})=>{
- const f=await setup(page,false,taskPath('FN_MISSING'));await page.getByRole('button',{name:'연결된 계획 업무 확인',exact:true}).click();await expect(page.getByRole('alert')).toContainText('LINKED_PLAN_TASK_UNVERIFIED');await expect(page.getByRole('button',{name:'선택 업무로 임무 초안 준비',exact:true})).toHaveCount(0);expect(f.commands).toEqual([]);expect(f.unexpected).toEqual([]);expect(f.errors).toEqual([]);
+ const f=await setup(page,false,taskPath('FN_MISSING'));await page.getByRole('button',{name:'연결된 계획 업무 확인',exact:true}).click();await expect(page.getByRole('alert').filter({hasText:'LINKED_PLAN_TASK_UNVERIFIED'})).toHaveCount(1);await expect(page.getByRole('button',{name:'선택 업무로 임무 초안 준비',exact:true})).toHaveCount(0);expect(f.commands).toEqual([]);expect(f.unexpected).toEqual([]);expect(f.errors).toEqual([]);
 });
 
 for(const mode of ['BUDGET','ENVIRONMENT','BOTH'])test('ASSIGNMENT_SELECTION_CLEAR_'+mode,async({page})=>{
@@ -77,18 +77,18 @@ for(const mode of ['BUDGET','ENVIRONMENT','BOTH'])test('ASSIGNMENT_SELECTION_CLE
  await page.getByRole('button',{name:'임무 초안 목록 조회',exact:true}).click();await page.getByRole('button',{name:'임무 버전 열기: 1',exact:true}).click();await page.getByRole('button',{name:'현재 버전으로 개정 준비',exact:true}).click();
  if(mode!=='ENVIRONMENT'){await page.getByRole('button',{name:'초안 예산 선택 해제',exact:true}).click();await expect(page.getByLabel('임무 예산 정책 선택',{exact:true})).toContainText('초안 예산 참조 없음 · 미검증');await expect(page.getByRole('button',{name:'초안 예산 선택 해제',exact:true})).toBeDisabled();}
  if(mode!=='BUDGET'){await page.getByRole('button',{name:'초안 환경 선택 해제',exact:true}).click();await expect(page.getByLabel('임무 환경 후보 선택',{exact:true})).toContainText('초안 환경 참조 없음 · 미검증');await expect(page.getByRole('button',{name:'초안 환경 선택 해제',exact:true})).toBeDisabled();}
- expect(commands).toHaveLength(0);await expect(page.getByRole('textbox',{name:'임무 목표',exact:true})).toHaveValue(definition.goal);await page.getByRole('textbox',{name:'임무 저장 이유',exact:true}).fill('선택 해제 후 별도 저장');await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByRole('status')).toContainText('임무 초안 저장 확인');const expected=structuredClone(definition);if(mode!=='ENVIRONMENT')expected.budgetRef=null as any;if(mode!=='BUDGET')expected.environmentRef=null as any;expect(commands).toHaveLength(1);expect(commands[0].payload.definition).toEqual(expected);expect(commands[0].payload.baseRef).toEqual(reference);expect(facts.commands).toHaveLength(0);expect(facts.unexpected).toEqual([]);expect(facts.errors).toEqual([]);
+ expect(commands).toHaveLength(0);await expect(page.getByRole('textbox',{name:'임무 목표',exact:true})).toHaveValue(definition.goal);await page.getByRole('textbox',{name:'임무 저장 이유',exact:true}).fill('선택 해제 후 별도 저장');await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByRole('status').filter({hasText:'임무 초안 저장 확인'})).toHaveCount(1);const expected=structuredClone(definition);if(mode!=='ENVIRONMENT')expected.budgetRef=null as any;if(mode!=='BUDGET')expected.environmentRef=null as any;expect(commands).toHaveLength(1);expect(commands[0].payload.definition).toEqual(expected);expect(commands[0].payload.baseRef).toEqual(reference);expect(facts.commands).toHaveLength(0);expect(facts.unexpected).toEqual([]);expect(facts.errors).toEqual([]);
 });
 
 for(const mode of ['NORMAL','DENIED','HASH'])test('ASSIGNMENT_HISTORY_'+mode,async({page})=>{
- const facts=await setup(page);await prepare(page);await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByRole('status')).toContainText('임무 초안 저장 확인');const old=structuredClone(facts.stored),snapshot={...old.snapshot,definition:{...old.snapshot.definition,goal:'개정된 보관 목표'},reason:'두 번째 보관',previousRef:old.ref},nextRef={id:draftId,version:2,contentHash:contentHash(canonicalJson(snapshot))};
+ const facts=await setup(page);await prepare(page);await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByRole('status').filter({hasText:'임무 초안 저장 확인'})).toHaveCount(1);const old=structuredClone(facts.stored),snapshot={...old.snapshot,definition:{...old.snapshot.definition,goal:'개정된 보관 목표'},reason:'두 번째 보관',previousRef:old.ref},nextRef={id:draftId,version:2,contentHash:contentHash(canonicalJson(snapshot))};
  await page.route(`**/api/v1/projects/${pid}/assignment-drafts?*`,r=>r.fulfill({json:{items:[{ref:nextRef,status:'DRAFT',goal:snapshot.definition.goal,taskRef:snapshot.definition.taskRef,issueCount:1,updatedAt:at,ready:false,executionAuthorized:false}],hasMore:false,nextCursor:null,observedAt:at}}));
  await page.route(`**/api/v1/projects/${pid}/assignment-drafts/${draftId}/versions/2`,r=>r.fulfill({json:{projectId:pid,ref:nextRef,snapshot,headVersion:2,sourceCurrentness:'NOT_RECHECKED',observedAt:at}}));
  const open=async()=>{await page.getByRole('button',{name:'임무 초안 목록 조회',exact:true}).click();await page.getByRole('button',{name:'임무 버전 열기: 2',exact:true}).click();};await open();await page.getByRole('button',{name:'현재 버전으로 개정 준비',exact:true}).click();await page.getByRole('textbox',{name:'임무 목표',exact:true}).fill('아직 저장하지 않은 입력');await open();
  await page.route(`**/api/v1/projects/${pid}/assignment-drafts/${draftId}/versions/1`,r=>mode==='DENIED'?r.fulfill({status:403,json:{code:'PROJECT_OPERATION_DENIED'}}):r.fulfill({json:{projectId:pid,ref:mode==='HASH'?{...old.ref,contentHash:'b'.repeat(64)}:old.ref,snapshot:old.snapshot,headVersion:2,sourceCurrentness:'NOT_RECHECKED',observedAt:at}}));
  await page.getByRole('button',{name:'이전 임무 초안 원문 열기',exact:true}).click();const shown=page.getByRole('region',{name:'저장한 임무 초안',exact:true});
  if(mode==='NORMAL'){await expect(shown).toContainText('고정 버전 1');await expect(shown).toContainText('사용 가능한 실제 기능');await expect(shown).toContainText('실제 배정·Agent 실행 아님');await expect(page.getByRole('button',{name:'이전 임무 초안 원문 열기',exact:true})).toHaveCount(0);}
- else {await expect(page.getByRole('alert')).toContainText(mode==='DENIED'?'PROJECT_OPERATION_DENIED':'RESPONSE_INVALID');await expect(shown).toHaveCount(0);}
+ else {await expect(page.getByRole('alert').filter({hasText:mode==='DENIED'?'PROJECT_OPERATION_DENIED':'RESPONSE_INVALID'})).toHaveCount(1);await expect(shown).toHaveCount(0);}
  await expect(page.getByRole('textbox',{name:'임무 목표',exact:true})).toHaveValue('아직 저장하지 않은 입력');expect(facts.commands).toHaveLength(1);expect(facts.unexpected).toEqual([]);expect(facts.errors).toEqual([]);
 });
 
@@ -110,9 +110,9 @@ for(const mode of ['FILE','ROOT','ALL','LOSS'])test('ASSIGNMENT_SCOPE_REDUCTION_
  if(mode==='FILE'||mode==='LOSS')await editor.getByRole('button',{name:'소스 범위 1에서 src/a.ts 제외',exact:true}).click();
  else {await editor.getByRole('button',{name:'소스 범위 1 전체 제외',exact:true}).click();if(mode==='ALL')await editor.getByRole('button',{name:'소스 범위 1 전체 제외',exact:true}).click();}
  const expected=structuredClone(scopes);if(mode==='FILE'||mode==='LOSS')expected[0]!.targets.splice(0,1);else expected.splice(0,mode==='ALL'?2:1);
- if(mode==='ALL')await expect(editor.getByText('선택 범위 없음 · 범위 미충족이며 전체 접근 허가가 아닙니다.',{exact:true})).toBeVisible();
+ if(mode==='ALL'){const empty=editor.getByText('선택 범위 없음');await expect(empty).toBeVisible();await empty.getByRole('button',{name:'설명',exact:true}).click();await expect(page.getByText('범위 미충족이며 전체 접근 허가가 아닙니다.',{exact:true})).toBeVisible();}
  expect(commands).toHaveLength(0);await page.getByRole('textbox',{name:'임무 저장 이유',exact:true}).fill('불필요한 범위만 축소');await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();
- if(mode==='LOSS'){await expect(page.getByRole('alert')).toContainText('CONNECTION_LOST');await expect(editor.getByRole('button',{name:'소스 범위 1 전체 제외',exact:true})).toBeDisabled();await page.getByRole('button',{name:'같은 임무 명령 결과 확인',exact:true}).click();await expect(page.getByText('임무 초안 저장 확인',{exact:true})).toBeVisible();expect(commands).toHaveLength(2);expect(commands[1]).toEqual(commands[0]);}
+ if(mode==='LOSS'){await expect(page.getByRole('alert').filter({hasText:'CONNECTION_LOST'})).toHaveCount(1);await expect(editor.getByRole('button',{name:'소스 범위 1 전체 제외',exact:true})).toBeDisabled();await page.getByRole('button',{name:'같은 임무 명령 결과 확인',exact:true}).click();await expect(page.getByText('임무 초안 저장 확인',{exact:true})).toBeVisible();expect(commands).toHaveLength(2);expect(commands[1]).toEqual(commands[0]);}
  else {await expect(page.getByText('임무 초안 저장 확인',{exact:true})).toBeVisible();expect(commands).toHaveLength(1);}
  expect(commands[0].payload.definition).toEqual({...definition,allowedScopes:expected});await expect(page.getByText((mode==='ALL'?'SOURCE_SCOPE_MISSING':'SOURCE_SCOPE_UNVERIFIED')+' · allowedScopes',{exact:true})).toBeVisible();expect(facts.unexpected).toEqual([]);expect(facts.errors).toEqual([]);
 });
@@ -125,13 +125,13 @@ for(const mode of ['NORMAL','EXPIRED','HASH','DETAIL_DENIED','PAGE_DENIED'])test
  await page.route('**/api/v1/projects/'+pid+'/connection-candidates/'+id+'/versions/1',r=>mode==='DETAIL_DENIED'?r.fulfill({status:403,json:{code:'PROJECT_READ_DENIED'}}):r.fulfill({json:mode==='HASH'?{...view,ref:{...candidateRef,contentHash:'0'.repeat(64)}}:view}));
  const panel=page.getByLabel('임무 환경 후보 선택',{exact:true});await panel.getByRole('button',{name:'환경 후보 목록 조회',exact:true}).click();await panel.getByRole('button',{name:'환경 원문 대조 후 초안 선택: WSL 대상 후보',exact:true}).click();
  if(['EXPIRED','HASH','DETAIL_DENIED'].includes(mode)){
-  await expect(page.getByRole('alert')).toContainText(mode==='EXPIRED'?'ASSIGNMENT_ENVIRONMENT_CANDIDATE_UNAVAILABLE':mode==='HASH'?'RESPONSE_INVALID':'PROJECT_READ_DENIED');await expect(panel).toContainText('초안 환경 참조 없음');await expect(panel.getByLabel('대조한 환경 후보',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({hasText:mode==='EXPIRED'?'ASSIGNMENT_ENVIRONMENT_CANDIDATE_UNAVAILABLE':mode==='HASH'?'RESPONSE_INVALID':'PROJECT_READ_DENIED'})).toHaveCount(1);await expect(panel).toContainText('초안 환경 참조 없음');await expect(panel.getByLabel('대조한 환경 후보',{exact:true})).toHaveCount(0);
  }else{
   await expect(panel.getByLabel('초안 환경 고정 참조',{exact:true})).toContainText(candidateRef.contentHash);await expect(panel.getByLabel('대조한 환경 후보',{exact:true})).toContainText('NOT_READY');expect(facts.commands).toHaveLength(0);
   if(mode==='PAGE_DENIED'){
-   await panel.getByRole('button',{name:'환경 후보 다음 목록',exact:true}).click();await expect(page.getByRole('alert')).toContainText('PROJECT_READ_DENIED');await expect(panel.getByRole('button',{name:'환경 원문 대조 후 초안 선택: WSL 대상 후보',exact:true})).toHaveCount(0);await expect(panel.getByLabel('대조한 환경 후보',{exact:true})).toHaveCount(0);await expect(panel.getByLabel('초안 환경 고정 참조',{exact:true})).toContainText(candidateRef.contentHash);expect(queries.at(-1)).toBe('limit=50&kind=ENVIRONMENT_CANDIDATE&cursor=ENV-NEXT');
+   await panel.getByRole('button',{name:'환경 후보 다음 목록',exact:true}).click();await expect(page.getByRole('alert').filter({hasText:'PROJECT_READ_DENIED'})).toHaveCount(1);await expect(panel.getByRole('button',{name:'환경 원문 대조 후 초안 선택: WSL 대상 후보',exact:true})).toHaveCount(0);await expect(panel.getByLabel('대조한 환경 후보',{exact:true})).toHaveCount(0);await expect(panel.getByLabel('초안 환경 고정 참조',{exact:true})).toContainText(candidateRef.contentHash);expect(queries.at(-1)).toBe('limit=50&kind=ENVIRONMENT_CANDIDATE&cursor=ENV-NEXT');
   }else{
-   await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByRole('status')).toContainText('임무 초안 저장 확인');expect(facts.commands[0].payload.definition.environmentRef).toEqual(candidateRef);expect(facts.stored.snapshot.ready).toBe(false);expect(facts.stored.snapshot.executionAuthorized).toBe(false);await expect(page.getByLabel('임무 고정 조건',{exact:true})).toContainText(candidateRef.contentHash);
+   await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByRole('status').filter({hasText:'임무 초안 저장 확인'})).toHaveCount(1);expect(facts.commands[0].payload.definition.environmentRef).toEqual(candidateRef);expect(facts.stored.snapshot.ready).toBe(false);expect(facts.stored.snapshot.executionAuthorized).toBe(false);await expect(page.getByLabel('임무 고정 조건',{exact:true})).toContainText(candidateRef.contentHash);
   }
  }
  expect(queries[0]).toBe('limit=50&kind=ENVIRONMENT_CANDIDATE');expect(facts.commands).toHaveLength(mode==='NORMAL'?1:0);expect(facts.unexpected).toEqual([]);expect(facts.errors).toEqual([]);
@@ -145,69 +145,69 @@ for(const mode of ['NORMAL','REVOKED','HASH','READ_DENIED'])test('ASSIGNMENT_BUD
  await page.route('**/api/v1/projects/'+pid+'/limit-policies/'+id+'/versions/*',r=>r.fulfill({json:{projectId:pid,ref:policyRef,snapshot}}));
  await panel.getByLabel('선택 예산 정책 ID',{exact:true}).fill(id);await panel.getByLabel('선택 예산 정책 버전',{exact:true}).fill(String(policyRef.version));await panel.getByLabel('선택 예산 정책 hash',{exact:true}).fill(mode==='HASH'?'0'.repeat(64):policyRef.contentHash);
  await panel.getByRole('button',{name:'임무 예산 고정 버전 조회',exact:true}).click();
- if(mode==='HASH'){await expect(page.getByRole('alert')).toContainText('LIMIT_POLICY_RESPONSE_INVALID');await expect(panel.getByLabel('선택 전 예산 보관본',{exact:true})).toHaveCount(0);await expect(panel).toContainText('초안 예산 참조 없음');}
+ if(mode==='HASH'){await expect(page.getByRole('alert').filter({hasText:'LIMIT_POLICY_RESPONSE_INVALID'})).toHaveCount(1);await expect(panel.getByLabel('선택 전 예산 보관본',{exact:true})).toHaveCount(0);await expect(panel).toContainText('초안 예산 참조 없음');}
  else{
   await expect(panel.getByLabel('선택 전 예산 보관본',{exact:true})).toContainText('현재 유효성 미검증');
   if(mode==='REVOKED'){await expect(panel.getByRole('button',{name:'이 보관 예산을 임무 초안에 선택',exact:true})).toBeDisabled();await expect(panel).toContainText('초안 예산 참조 없음');}
   else{
    await panel.getByRole('button',{name:'이 보관 예산을 임무 초안에 선택',exact:true}).click();await expect(panel.getByLabel('초안 예산 고정 참조',{exact:true})).toContainText('BUDGET_UNVERIFIED');expect(facts.commands).toHaveLength(0);
-   if(mode==='READ_DENIED'){await page.route('**/api/v1/projects/'+pid+'/limit-policies/'+id+'/versions/*',r=>r.fulfill({status:403,json:{code:'PROJECT_OPERATION_DENIED'}}));await panel.getByRole('button',{name:'임무 예산 고정 버전 조회',exact:true}).click();await expect(page.getByRole('alert')).toContainText('PROJECT_OPERATION_DENIED');await expect(panel.getByLabel('선택 전 예산 보관본',{exact:true})).toHaveCount(0);await expect(panel.getByLabel('초안 예산 고정 참조',{exact:true})).toContainText(policyRef.contentHash);}
-   else{await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByRole('status')).toContainText('임무 초안 저장 확인');expect(facts.commands[0].payload.definition.budgetRef).toEqual(policyRef);expect(facts.stored.snapshot.ready).toBe(false);expect(facts.stored.snapshot.executionAuthorized).toBe(false);await expect(page.getByLabel('임무 고정 조건',{exact:true})).toContainText(policyRef.contentHash);}
+   if(mode==='READ_DENIED'){await page.route('**/api/v1/projects/'+pid+'/limit-policies/'+id+'/versions/*',r=>r.fulfill({status:403,json:{code:'PROJECT_OPERATION_DENIED'}}));await panel.getByRole('button',{name:'임무 예산 고정 버전 조회',exact:true}).click();await expect(page.getByRole('alert').filter({hasText:'PROJECT_OPERATION_DENIED'})).toHaveCount(1);await expect(panel.getByLabel('선택 전 예산 보관본',{exact:true})).toHaveCount(0);await expect(panel.getByLabel('초안 예산 고정 참조',{exact:true})).toContainText(policyRef.contentHash);}
+   else{await page.getByRole('button',{name:'임무 초안 저장',exact:true}).click();await expect(page.getByRole('status').filter({hasText:'임무 초안 저장 확인'})).toHaveCount(1);expect(facts.commands[0].payload.definition.budgetRef).toEqual(policyRef);expect(facts.stored.snapshot.ready).toBe(false);expect(facts.stored.snapshot.executionAuthorized).toBe(false);await expect(page.getByLabel('임무 고정 조건',{exact:true})).toContainText(policyRef.contentHash);}
   }
  }
  expect(facts.commands).toHaveLength(mode==='NORMAL'?1:0);expect(facts.unexpected).toEqual([]);expect(facts.errors).toEqual([]);
 });
 test('임무 초안을 계획에서 작성·저장하고 고정 원문 재조회하되 실행으로 표시하지 않는다', async ({ page }) => {
   const facts = await setup(page); await prepare(page); await page.getByRole('button', { name: '임무 초안 저장', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('임무 초안 저장 확인'); await expect(page.getByRole('region', { name: '저장한 임무 초안', exact: true })).toContainText('실제 배정·Agent 실행 아님');
+  await expect(page.getByRole('status').filter({hasText:'임무 초안 저장 확인'})).toHaveCount(1); await expect(page.getByRole('region', { name: '저장한 임무 초안', exact: true })).toContainText('실제 배정·Agent 실행 아님');
   await page.getByRole('button', { name: '저장 버전 재조회', exact: true }).click(); await expect(page.getByText('저장 버전 재조회 확인', { exact: true })).toBeVisible();
   expect(facts.commands).toHaveLength(1); expect(facts.commands[0].payload.definition.goal).toBe('사용 가능한 실제 기능'); expect(facts.unexpected).toEqual([]); expect(facts.errors).toEqual([]);
 });
 test('임무 응답 유실은 원입력과 같은 명령을 보존하고 새 임무 자동 생성하지 않는다', async ({ page }) => {
   const facts = await setup(page, true); await prepare(page); await page.getByRole('button', { name: '임무 초안 저장', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('CONNECTION_LOST'); await expect(page.getByRole('textbox', { name: '임무 목표', exact: true })).toHaveValue('사용 가능한 실제 기능'); expect(facts.commands).toHaveLength(1);
-  await page.getByRole('button', { name: '같은 임무 명령 결과 확인', exact: true }).click(); await expect(page.getByRole('status')).toContainText('임무 초안 저장 확인');
+  await expect(page.getByRole('alert').filter({hasText:'CONNECTION_LOST'})).toHaveCount(1); await expect(page.getByRole('textbox', { name: '임무 목표', exact: true })).toHaveValue('사용 가능한 실제 기능'); expect(facts.commands).toHaveLength(1);
+  await page.getByRole('button', { name: '같은 임무 명령 결과 확인', exact: true }).click(); await expect(page.getByRole('status').filter({hasText:'임무 초안 저장 확인'})).toHaveCount(1);
   expect(facts.commands).toHaveLength(2); expect(facts.commands[1]).toEqual(facts.commands[0]); expect(facts.unexpected).toEqual([]); expect(facts.errors).toEqual([]);
 });
 test('이미 저장됐을 수 있는 임무는 재확인 제어권409로 원 명령 거절이 확정되지 않는다', async ({ page }) => {
   const facts = await setup(page, true); await prepare(page); await page.getByRole('button', { name: '임무 초안 저장', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('CONNECTION_LOST');
+  await expect(page.getByRole('alert').filter({hasText:'CONNECTION_LOST'})).toHaveCount(1);
   await page.route(`**/api/v1/projects/${pid}`, route => route.fulfill({ json: { ...project, controlState: { ...project.controlState, generation: 2 } } }));
-  await page.getByRole('button', { name: '같은 임무 명령 결과 확인', exact: true }).click(); await expect(page.getByRole('alert')).toContainText('CONTROL_GENERATION_CONFLICT');
+  await page.getByRole('button', { name: '같은 임무 명령 결과 확인', exact: true }).click(); await expect(page.getByRole('alert').filter({hasText:'CONTROL_GENERATION_CONFLICT'})).toHaveCount(1);
   await expect(page.getByRole('button', { name: '거절 명령 확인 후 입력 수정', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '같은 임무 명령 결과 확인', exact: true })).toBeVisible(); await expect(page.getByRole('textbox', { name: '임무 목표', exact: true })).toHaveValue('사용 가능한 실제 기능');
   expect(facts.commands).toHaveLength(1); expect(facts.unexpected).toEqual([]); expect(facts.errors).toEqual([]);
 });
 test('임무 미저장 입력은 화면 이동 후 같은 주체에게 보존되고 자동 전송되지 않는다', async ({ page }) => {
   const facts = await setup(page); await prepare(page);
-  await page.evaluate(value => { location.hash = `/projects/${value}/session`; }, pid); await expect(page.getByRole('heading', { name: '아직 연결되지 않은 화면', exact: true })).toBeVisible();
+  await page.evaluate(value => { location.hash = `/projects/${value}/session`; }, pid); await expect(page.getByRole('heading', { name: '단계책임자·실행', exact: true })).toBeVisible();
   await page.evaluate(value => { location.hash = `/projects/${value}/workspace`; }, pid); await expect(page.getByRole('heading', { name: '임무 프로젝트', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '적용 절차 조회', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '임무 목표', exact: true })).toHaveValue('사용 가능한 실제 기능'); expect(facts.commands).toHaveLength(0); expect(facts.unexpected).toEqual([]); expect(facts.errors).toEqual([]);
 });
 test('임무 고정 원문 조회 거절은 앞선 저장 원문을 현재 조회처럼 남기지 않는다', async ({ page }) => {
-  const facts = await setup(page); await prepare(page); await page.getByRole('button', { name: '임무 초안 저장', exact: true }).click(); await expect(page.getByRole('status')).toContainText('임무 초안 저장 확인');
+  const facts = await setup(page); await prepare(page); await page.getByRole('button', { name: '임무 초안 저장', exact: true }).click(); await expect(page.getByRole('status').filter({hasText:'임무 초안 저장 확인'})).toHaveCount(1);
   await page.route(`**/api/v1/projects/${pid}/assignment-drafts/${draftId}/versions/1`, route => route.fulfill({ status: 403, json: { code: 'PROJECT_READ_DENIED' } }));
-  await page.getByRole('button', { name: '저장 버전 재조회', exact: true }).click(); await expect(page.getByRole('alert')).toContainText('PROJECT_READ_DENIED');
+  await page.getByRole('button', { name: '저장 버전 재조회', exact: true }).click(); await expect(page.getByRole('alert').filter({hasText:'PROJECT_READ_DENIED'})).toHaveCount(1);
   await expect(page.getByRole('region', { name: '저장한 임무 초안', exact: true })).toHaveCount(0); expect(facts.commands).toHaveLength(1); expect(facts.unexpected).toEqual([]); expect(facts.errors).toEqual([]);
 });
 
 test('저장한 임무의 고정 조건 전체를 읽고 미연결 참조를 실행 허가로 표시하지 않는다', async ({ page }) => {
   const facts = await setup(page); await prepare(page);
   await page.getByRole('textbox', { name: '임무 필요 능력 · 한 줄 한 항목', exact: true }).fill('파일 수정\n핵심 검증');
-  await page.getByRole('button', { name: '임무 초안 저장', exact: true }).click(); await expect(page.getByRole('status')).toContainText('임무 초안 저장 확인');
+  await page.getByRole('button', { name: '임무 초안 저장', exact: true }).click(); await expect(page.getByRole('status').filter({hasText:'임무 초안 저장 확인'})).toHaveCount(1);
   const detail = page.getByRole('region', { name: '임무 고정 조건', exact: true }); await expect(detail).toBeVisible();
   for (const value of ['단계책임자', '합의한 요구', '처리·저장·조회', '핵심 동작', '저장됨', '개발', '운영 배포', '파일 수정', '핵심 검증', '책임자가 검수하고 통합', '작업 지시를 준비']) await expect(detail.getByText(value, { exact: true })).toBeVisible();
   await expect(detail.getByText(`${planId} · v1 · ${planRef.contentHash}`, { exact: true }).first()).toBeVisible();
   await expect(detail.getByText('FN01 · N1', { exact: true })).toBeVisible(); await expect(detail.getByText('미연결 · 미검증', { exact: true })).toHaveCount(3);
-  await expect(detail.getByText('등록 범위 없음 · 실행 허가 아님', { exact: true })).toBeVisible(); await expect(detail.locator('textarea,input,button')).toHaveCount(0);
+  await expect(detail.getByText('등록 범위 없음 · 실행 허가 아님', { exact: true })).toBeVisible(); await expect(detail.locator('textarea,input,select,button:not([aria-label="설명"])')).toHaveCount(0);
   await page.getByRole('button', { name: '저장 버전 재조회', exact: true }).click(); await expect(page.getByText('저장 버전 재조회 확인', { exact: true })).toBeVisible(); await expect(detail.getByText('핵심 검증', { exact: true })).toBeVisible();
   expect(facts.commands).toHaveLength(1); expect(facts.unexpected).toEqual([]); expect(facts.errors).toEqual([]);
 });
 
 for (const kind of ['계획', '임무'] as const) for (const next of [false, true]) test(`${kind} 목록 ${next ? '다음 쪽' : '재조회'} 대기·거절 시 앞선 요약을 치우고 원입력·미확인 명령을 보존한다`, async ({ page }) => {
   const facts = await setup(page, kind === '임무'); await prepare(page);
-  if (kind === '임무') { await page.getByRole('button', { name: '임무 초안 저장', exact: true }).click(); await expect(page.getByRole('alert')).toContainText('CONNECTION_LOST'); }
+  if (kind === '임무') { await page.getByRole('button', { name: '임무 초안 저장', exact: true }).click(); await expect(page.getByRole('alert').filter({hasText:'CONNECTION_LOST'})).toHaveCount(1); }
   const path = kind === '계획' ? 'work-plans' : 'assignment-drafts', label = kind === '계획' ? '계획 목록 조회' : '임무 초안 목록 조회';
   const item = kind === '계획' ? { ref: planRef, status: 'DRAFT', title: '합의한 계획', documentRef: plan.documentRef, designRef: plan.designRef, issueCount: 0, updatedAt: at, integrity: 'NOT_RECHECKED' } : { ref: facts.stored.ref, status: 'DRAFT', goal: facts.stored.snapshot.definition.goal, taskRef: facts.stored.snapshot.definition.taskRef, issueCount: 1, updatedAt: at, ready: false, executionAuthorized: false };
   const row = page.getByRole('button', { name: kind === '계획' ? '계획 열기: 합의한 계획' : '임무 버전 열기: 1', exact: true });
@@ -217,7 +217,7 @@ for (const kind of ['계획', '임무'] as const) for (const next of [false, tru
   await page.route(`**/api/v1/projects/${pid}/${path}?*`, async route => { queries.push(route.request().url()); await responseReady; return route.fulfill({ status: 403, json: { code: 'PROJECT_READ_DENIED' } }); });
   await page.getByRole('button', { name: next ? `${kind} 다음 목록` : label, exact: true }).click();
   try { await expect(row).toHaveCount(0); } finally { release(); }
-  await expect(page.getByRole('alert')).toContainText('PROJECT_READ_DENIED'); await expect(row).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({hasText:'PROJECT_READ_DENIED'})).toHaveCount(1); await expect(row).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: '임무 목표', exact: true })).toHaveValue('사용 가능한 실제 기능');
   expect(queries).toHaveLength(1); expect(new URL(queries[0]!).searchParams.get('cursor')).toBe(next ? 'next-page' : null);
   expect(facts.commands).toHaveLength(kind === '임무' ? 1 : 0);
